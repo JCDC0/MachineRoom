@@ -1,0 +1,190 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { familyTopOptions } from '../src/Stage.jsx'
+import { createRoom } from '../src/engine/room.js'
+import { loadAgents } from '../src/live/source.js'
+import { makeTree } from '../src/model/paths.js'
+import { buildActivities } from '../src/model/pipeline.js'
+import { apply, createState } from '../src/model/state.js'
+import { getJson, readFrames, startLaneBridge } from './helpers/bridge.js'
+import { removeTempDir } from './helpers/tempRoot.js'
+import { createTestDom } from './helpers/uiDom.js'
+
+vi.mock('three', async (importOriginal) => ({
+  ...await importOriginal(),
+  WebGLRenderer: class {
+    domElement = document.createElement('canvas')
+    setClearColor() {}
+    setPixelRatio() {}
+    setSize() {}
+    render() {}
+    dispose() {}
+    forceContextLoss() {}
+  },
+}))
+
+vi.mock('three/addons/renderers/CSS3DRenderer.js', async (importOriginal) => ({
+  ...await importOriginal(),
+  CSS3DRenderer: class {
+    domElement = document.createElement('div')
+    setSize() {}
+    render() {}
+  },
+}))
+
+const tree = makeTree({ root: 'demo', files: ['src/a.js'] })
+let room
+
+afterEach(() => {
+  room?.dispose()
+  room = null
+  vi.unstubAllGlobals()
+})
+
+function makeRoom(agents) {
+  const { window, document } = createTestDom()
+  const gradient = { addColorStop() {} }
+  const context = {
+    measureText: (value) => ({ width: String(value).length * 10 }),
+    createRadialGradient: () => gradient,
+    createLinearGradient: () => gradient,
+    clearRect() {},
+    fillRect() {},
+    strokeRect() {},
+    fillText() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    stroke() {},
+    fill() {},
+    arc() {},
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+  }
+  const create = document.createElement.bind(document)
+  document.createElement = (tag) => {
+    const element = create(tag)
+    element.dataset = {}
+    element.append = (...children) => children.forEach((child) => element.appendChild(child))
+    element.replaceChildren = (...children) => {
+      for (const child of [...element.childNodes]) element.removeChild(child)
+      element.append(...children)
+    }
+    element.remove = () => element.parentNode?.removeChild(element)
+    element.classList = { add() {}, remove() {} }
+    if (tag === 'canvas') element.getContext = () => context
+    return element
+  }
+  Object.assign(window, { innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1 })
+  vi.stubGlobal('window', window)
+  vi.stubGlobal('document', document)
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  let frame
+  vi.stubGlobal('requestAnimationFrame', (callback) => {
+    frame = callback
+    return 1
+  })
+  vi.stubGlobal('cancelAnimationFrame', () => { frame = null })
+  const state = createState(tree, agents)
+  const sound = { play: vi.fn(() => true), voice: vi.fn(), stopVoice: vi.fn(), stopRoom: vi.fn() }
+  room = createRoom({
+    surface: create('div'), gl: create('div'), css: create('div'), rootName: tree.rootName,
+    agents, getState: () => state, sound,
+  })
+  let now = performance.now()
+  return {
+    state,
+    sound,
+    push(activity) {
+      apply(state, activity)
+      room.onActivity(activity)
+    },
+    tick(count) {
+      for (let index = 0; index < count; index += 1) {
+        now += 16
+        frame(now)
+      }
+    },
+  }
+}
+
+it('lands the first file touch of a configured lane before a roster refresh', () => {
+  const starter = { key: 'orchestrator', name: 'Orchestrator', parser: 'claude' }
+  const { state, push, tick, sound } = makeRoom([starter])
+  const agentDescriptor = { id: 'agent-opencode', key: 'opencode', name: 'OpenCode', parser: 'opencode' }
+  expect(state.agents.has('opencode')).toBe(false)
+  const base = { agent: 'opencode', agentDescriptor, runId: 'lane-run' }
+  push({ ...base, time: 1000, type: 'run.queued' })
+  push({ ...base, time: 1001, type: 'run.start' })
+  push({
+    ...base, time: 1002, type: 'tool.start', id: 'first-read', tool: 'read', label: 'read src/a.js',
+    touches: [{ kind: 'file', mode: 'read', path: 'src/a.js' }],
+  })
+  tick(70)
+  expect(sound.play.mock.calls.map(([kind]) => kind)).toContain('read')
+})
+
+it('uses the family session IDs to seat a lane starter after bridge history trims', async () => {
+  const session = { id: 'agent-opencode-session', key: 'opencode-session', name: 'OpenCode session', parser: 'opencode' }
+  let emit
+  const started = await startLaneBridge({
+    bridge: {
+      sessionsSource: { readers: [(shared) => {
+        emit = shared.emit
+        return { agent: session, tick() {} }
+      }] },
+    },
+  })
+  const { url, projectRoot, runsDir } = started
+  try {
+    const sessionId = 'session-from-this-project'
+    const createdAt = new Date().toISOString()
+    const payload = { agentId: session.id, runId: 'ended-session', session: sessionId }
+    emit({ id: 'session-start', type: 'heartbeat.run.status', createdAt, payload: { ...payload, status: 'running' } })
+    emit({ id: 'session-end', type: 'heartbeat.run.status', createdAt, payload: { ...payload, status: 'succeeded' } })
+    for (let seq = 0; seq < 500; seq += 1) {
+      emit({ id: `history-${seq}`, type: 'heartbeat.run.event', createdAt, payload: { agentId: session.id, seq } })
+    }
+
+    const name = 'opencode-P757-20261128-120000'
+    const startedBy = { harness: 'opencode', session: sessionId }
+    writeFileSync(join(runsDir, `${name}.meta.json`), JSON.stringify({ project: projectRoot, startedBy }))
+    started.writeLog(name, '{}\n')
+    const frames = await readFrames(url, (list) => list.some((frame) => frame.payload?.status === 'running' &&
+      frame.payload.runId === `run-${name}`))
+    expect(frames.some((frame) => frame.payload?.session === sessionId)).toBe(false)
+
+    async function choose(top) {
+      const result = await getJson(`${url}/api/family/top`, {
+        method: 'POST',
+        headers: { Origin: url, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ top, confirmed: true }),
+      })
+      expect(result.status).toBe(200)
+      return (await getJson(`${url}/api/family`)).body
+    }
+    const pinned = await choose(session.key)
+    expect(pinned.nodes.find((node) => node.id === 'opencode')?.parent).toBe(`session:${session.key}`)
+    const family = await choose('')
+    const roster = await loadAgents(url)
+    const { state, push, tick } = makeRoom(roster)
+    for (const activity of buildActivities(frames, { agents: roster, tree })) push(activity)
+    expect(state.agents.get(session.key).sessions).toBeNull()
+    expect(state.agents.get('opencode')).toMatchObject({ startedBy, status: 'working' })
+    room.setChosenTop(family.top, familyTopOptions(family))
+    tick(1)
+    expect(room.setChosenTop(family.top, familyTopOptions(family))).toBe(session.key)
+    expect(state.agents.get(session.key).sessions).toEqual(new Set([sessionId]))
+  } finally {
+    await started.stop()
+    removeTempDir(runsDir)
+    removeTempDir(projectRoot)
+  }
+})
