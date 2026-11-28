@@ -314,6 +314,8 @@ describe('the OpenCode session reader', () => {
       'heartbeat.run.log',
       'heartbeat.run.log',
     ])
+    expect(frames[0].payload.session).toBe('ses-1')
+    expect(statusFrames(frames)[0].payload.session).toBe('ses-1')
     expect(statusFrames(frames)[0].payload).toMatchObject({
       agentId: 'agent-opencode-session',
       status: 'running',

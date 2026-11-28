@@ -327,6 +327,27 @@ describe('the stereo room sounds', () => {
     expect(sound.beep('message', left)).toBe(true)
   })
 
+  it('stops held voices while hidden and starts them again when visible', () => {
+    const saved = globalThis.document
+    globalThis.document = { hidden: true }
+    try {
+      sound.voice('star:1', 'star', left)
+      expect(made('oscillator')).toHaveLength(0)
+      globalThis.document.hidden = false
+      sound.voice('star:1', 'star', left)
+      const [source] = made('oscillator')
+      expect(source).toBeDefined()
+      globalThis.document.hidden = true
+      sound.voice('star:1', 'star', left)
+      expect(source.stop.mock.lastCall[0]).toBeLessThan(0.1)
+      globalThis.document.hidden = false
+      sound.voice('star:1', 'star', left)
+      expect(made('oscillator')).toHaveLength(4)
+    } finally {
+      globalThis.document = saved
+    }
+  })
+
   it('replaces the oldest of four stars and keeps it silent on later moves', () => {
     for (let index = 0; index < 5; index += 1) sound.voice(index, 'star', left)
     const sources = made('oscillator').filter((node) => node.type === 'sine')

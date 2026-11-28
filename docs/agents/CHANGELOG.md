@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- OpenCode session frames carry their root session ID, and hidden tabs start no held sounds (review 78, findings 2 and 6).
+
 - A call that fails on a file or folder plays a low, cold fault tone at that card, at most once every 0.6 second.
 - The family tree and room match lane starters to exact project session IDs (review 77, finding 6).
 
