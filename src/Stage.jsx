@@ -1102,6 +1102,7 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
       try {
         const next = await loadAgents(live.bridge)
         if (!active || !isLatest()) return
+        roomRef.current?.keepRoster?.(next)
         if (!diffRoster(liveRosterRef.current, next).changed) return
         liveRosterRef.current = next
         learnRosterRef.current?.(next)
