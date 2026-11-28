@@ -162,9 +162,10 @@ beforeEach(() => {
 
 describe('the top options Stage hands the room from the family answer', () => {
   it('passes the pin and a saved main conversation only when the answer says so', () => {
-    expect(familyTopOptions({ top: 'orchestrator', pinned: true, mainHasConversation: true })).toEqual({ pinned: true, mainHasConversation: true })
-    expect(familyTopOptions({ top: 'orchestrator', pinned: 'yes', mainHasConversation: 1 })).toEqual({ pinned: false, mainHasConversation: false })
-    expect(familyTopOptions(null)).toEqual({ pinned: false, mainHasConversation: false })
+    expect(familyTopOptions({ top: 'orchestrator', pinned: true, mainHasConversation: true })).toEqual({ pinned: true, mainHasConversation: true, sessionIds: {} })
+    expect(familyTopOptions({ top: 'orchestrator', pinned: 'yes', mainHasConversation: 1 })).toEqual({ pinned: false, mainHasConversation: false, sessionIds: {} })
+    expect(familyTopOptions(null)).toEqual({ pinned: false, mainHasConversation: false, sessionIds: {} })
+    expect(familyTopOptions({ sessionIds: { 'hermes-session': ['s1', 2, ''], bad: 'x' } }).sessionIds).toEqual({ 'hermes-session': ['s1'] })
   })
 
   it('mounts Stage, passes the pinned top options on refresh, and keeps them when a later family refresh fails', async () => {
@@ -194,7 +195,7 @@ describe('the top options Stage hands the room from the family answer', () => {
       expect(harness.rooms).toHaveLength(1)
       expect(harness.rooms[0].topCalls.at(-1)).toEqual({
         top: 'claude-session',
-        options: { pinned: true, mainHasConversation: true },
+        options: { pinned: true, mainHasConversation: true, sessionIds: {} },
       })
 
       fake.emit({ topic: 'family' })
@@ -203,7 +204,7 @@ describe('the top options Stage hands the room from the family answer', () => {
       expect(fake.family).toHaveBeenCalledTimes(2)
       expect(harness.rooms[0].topCalls.at(-1)).toEqual({
         top: 'claude-session',
-        options: { pinned: true, mainHasConversation: true },
+        options: { pinned: true, mainHasConversation: true, sessionIds: {} },
       })
     })
   })
@@ -242,7 +243,7 @@ describe('the top options Stage hands the room from the family answer', () => {
       expect(harness.rooms).toHaveLength(2)
       expect(harness.rooms[1].topCalls.at(-1)).toEqual({
         top: 'claude-session',
-        options: { pinned: true, mainHasConversation: true },
+        options: { pinned: true, mainHasConversation: true, sessionIds: {} },
       })
     })
   })

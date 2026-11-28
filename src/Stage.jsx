@@ -50,7 +50,14 @@ const NONE = []
 const UNPINNED = Object.freeze({ pinned: false, mainHasConversation: false })
 
 export function familyTopOptions(answer) {
-  return { pinned: answer?.pinned === true, mainHasConversation: answer?.mainHasConversation === true }
+  const sessionIds = {}
+  const given = answer?.sessionIds
+  if (given && typeof given === 'object' && !Array.isArray(given)) {
+    for (const [key, list] of Object.entries(given)) {
+      if (Array.isArray(list)) sessionIds[key] = list.filter((id) => typeof id === 'string' && id !== '')
+    }
+  }
+  return { pinned: answer?.pinned === true, mainHasConversation: answer?.mainHasConversation === true, sessionIds }
 }
 
 export async function refreshFamily(client, isCurrent, onAnswer) {
