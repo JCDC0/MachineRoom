@@ -140,7 +140,7 @@ export function createPipeline({ agents, tree }) {
       } else if (RUN_END.has(payload.status)) {
         const entry = parsers.get(runId)
         if (entry) {
-          entry.parser.flush(time).forEach(emit)
+          entry.parser.flush(time, payload.status).forEach(emit)
           parsers.delete(runId)
         }
         lastRunTime.delete(runId)

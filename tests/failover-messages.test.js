@@ -1,10 +1,12 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { branchFor, buildPrompt } from '../src/briefs/briefs.js'
 import { unattendedPrompt } from '../src/briefs/run.js'
+import { machineroomHarness } from '../src/harnesses/machineroom.js'
 import { gitPath } from '../server/programPath.js'
 import { startLane } from '../scripts/run-lane.mjs'
 import { makeTempDir } from './helpers/tempRoot.js'
@@ -190,6 +192,87 @@ describe('failover messaging', { timeout: 60000 }, () => {
       else process.env.MACHINEROOM_LANE_TICKET = savedTicket
       if (savedBridge === undefined) delete process.env.MACHINEROOM_BRIDGE
       else process.env.MACHINEROOM_BRIDGE = savedBridge
+      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('does not trigger quota failover when a held native inbox reply mentions quota', async () => {
+    const base = makeTempDir('machine-room-failover-quota-reply-')
+    const saved = {
+      MACHINEROOM_LANE_TICKET: process.env.MACHINEROOM_LANE_TICKET,
+      MACHINEROOM_BRIDGE: process.env.MACHINEROOM_BRIDGE,
+      MACHINEROOM_API_URL: process.env.MACHINEROOM_API_URL,
+      MACHINEROOM_API_KEY: process.env.MACHINEROOM_API_KEY,
+    }
+    let delivered
+    const inboxRead = new Promise((resolve) => {
+      delivered = resolve
+    })
+    const server = createServer((req, res) => {
+      let body = ''
+      req.on('data', (chunk) => {
+        body += chunk
+      })
+      req.on('end', async () => {
+        if (req.url === '/api/orchestrator/messages') {
+          delivered()
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({
+            messages: [{ from: 'lane:main', text: 'Check the quota docs next.', at: '2026-11-28T10:00:00.000Z', interrupt: false }],
+          }))
+          return
+        }
+        await inboxRead
+        await new Promise((done) => setTimeout(done, 100))
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ choices: [{ index: 0, error: { message: 'Upstream exploded.' }, finish_reason: 'error' }] }))
+      })
+    })
+    await new Promise((done) => server.listen(0, '127.0.0.1', done))
+    const url = `http://127.0.0.1:${server.address().port}`
+    try {
+      const first = join(base, '.worktrees', 'first')
+      const backup = join(base, '.worktrees', 'backup')
+      const runs = join(base, 'runs')
+      const okCount = join(base, 'ok-count.txt')
+      const backupEnv = join(base, 'backup-env.json')
+      const promptFile = join(base, 'backup-prompt.txt')
+      makeRepo(first)
+      makeRepo(backup, 'run', okEnvScript(okCount, backupEnv, promptFile))
+      mkdirSync(runs, { recursive: true })
+      const lanes = {
+        native: { name: 'Native lane', worktree: first, fallback: 'agy', forbidden: [], cli: { harness: 'machineroom', model: 'test/model' } },
+        agy: { name: 'Backup lane', worktree: backup, forbidden: [], cli: { harness: 'opencode', bin: process.execPath, model: 'fake/ok' } },
+      }
+      process.env.MACHINEROOM_LANE_TICKET = TICKET_VALUE
+      process.env.MACHINEROOM_BRIDGE = url
+      process.env.MACHINEROOM_API_URL = `${url}/v1`
+      process.env.MACHINEROOM_API_KEY = 'test-key'
+
+      const { result, logs } = await runFailover({
+        laneKey: 'native',
+        lane: lanes.native,
+        lanes,
+        runs,
+        prompt: 'Do it.',
+        name: 'quota-reply',
+      })
+      expect(result.code, logs.join('\n')).toBe(1)
+      expect(count(okCount)).toBe(0)
+      const logText = readFileSync(join(runs, 'quota-reply.log'), 'utf8')
+      expect(machineroomHarness.limited(logText)).toBe('')
+      expect(machineroomHarness.reply(logText)).toBe('Upstream exploded.\nPending inbox messages:\nlane:main: Check the quota docs next.')
+      const resultEvent = logText.split(/\r?\n/).filter((line) => line.trim().startsWith('{')).map((line) => JSON.parse(line)).find((entry) => entry.type === 'result')
+      expect(resultEvent?.result).toBe('Upstream exploded.')
+      expect(resultEvent?.pendingReplies).toEqual(['lane:main: Check the quota docs next.'])
+      expect(readRecords(runs)[0]?.failover).toBeUndefined()
+    } finally {
+      server.close()
+      server.closeAllConnections?.()
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
       rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })

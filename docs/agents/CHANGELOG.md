@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Stopped Codex runs end open calls failed and pair id-less items by type and order, native replies survive failed requests in `pendingReplies` without triggering failover, and the Hermes session reader forwards MCP server names from structured tool results (P771).
 - A slow or failed git check no longer hides a project run in another worktree until a restart, and Main's stop waits up to five seconds for its lanes to go before it reports one still running (P764).
 - Roster edits refresh agent titles and models, and decimal model numbers no longer hide lane numbers (P759).
 - Test helpers raise default spawn, HTTP and end-to-end waits, add safe JSONL line reading and isolated git env, and slow tests use explicit readiness waits and retried temp cleanup (P763).

@@ -401,6 +401,69 @@ describe('codex parser', () => {
     ), 5000)
     expect(parser.flush(5500)).toMatchObject([{ type: 'tool.end', id: 'e2', ok: true }])
   })
+
+  it('ends open calls with ok false when flushed with a non-succeeded run status', () => {
+    for (const status of ['failed', 'cancelled', 'timed_out']) {
+      const parser = createCodexParser(ctx)
+      parser.push(lines(
+        { type: 'turn.started' },
+        { type: 'item.started', item: { id: 'c1', type: 'command_execution', command: 'npm test', status: 'in_progress' } }
+      ), 1000)
+      expect(parser.flush(2000, status), status).toMatchObject([{ type: 'tool.end', id: 'c1', ok: false }])
+    }
+
+    const succeeded = createCodexParser(ctx)
+    succeeded.push(lines(
+      { type: 'turn.started' },
+      { type: 'item.started', item: { id: 'c2', type: 'command_execution', command: 'npm test', status: 'in_progress' } }
+    ), 1000)
+    expect(succeeded.flush(2000, 'succeeded')).toMatchObject([{ type: 'tool.end', id: 'c2', ok: true }])
+
+    const turnFailed = createCodexParser(ctx)
+    turnFailed.push(lines(
+      { type: 'item.started', item: { id: 'c3', type: 'command_execution', command: 'npm test', status: 'in_progress' } },
+      { type: 'turn.failed' }
+    ), 1000)
+    expect(turnFailed.flush(2000, 'succeeded')).toMatchObject([{ type: 'tool.end', id: 'c3', ok: false }])
+  })
+
+  it('pairs id-less starts and ends by item type and order without creating a second call', () => {
+    const parser = createCodexParser(ctx)
+    const webFail = parser.push(lines(
+      { type: 'item.started', item: { type: 'web_search', query: 'vitest docs', status: 'in_progress' } },
+      { type: 'item.failed', item: { type: 'web_search', query: 'vitest docs', status: 'failed' } }
+    ), 1000)
+    expect(webFail).toHaveLength(2)
+    expect(webFail[0]).toMatchObject({ type: 'tool.start', tool: 'web', label: 'vitest docs' })
+    expect(webFail[1]).toMatchObject({ type: 'tool.end', id: webFail[0].id, ok: false })
+    expect(parser.flush(1500)).toEqual([])
+
+    const started = parser.push(lines(
+      { type: 'item.started', item: { type: 'command_execution', command: 'node -v', status: 'in_progress' } },
+      { type: 'item.started', item: { type: 'web_search', query: 'node docs', status: 'in_progress' } },
+      { type: 'item.started', item: { type: 'file_change', path: 'src/math.js', kind: 'update', status: 'in_progress' } },
+      { type: 'item.started', item: { type: 'command_execution', command: 'npm test', status: 'in_progress' } },
+      { type: 'item.started', item: { type: 'mcp_tool_call', server: 'node_repl', tool: 'js', status: 'in_progress' } }
+    ), 2000)
+    expect(started).toHaveLength(5)
+    const [cmd1, web1, file1, cmd2, mcp1] = started
+
+    const ended = parser.push(lines(
+      { type: 'item.failed', item: { type: 'web_search' } },
+      { type: 'item.completed', item: { type: 'command_execution', exit_code: 0 } },
+      { type: 'item.failed', item: { type: 'file_change' } },
+      { type: 'item.completed', item: { type: 'mcp_tool_call', status: 'completed' } },
+      { type: 'item.completed', item: { type: 'command_execution', exit_code: 1 } }
+    ), 2500)
+    expect(ended).toEqual([
+      { time: 2500, type: 'tool.end', id: web1.id, ok: false, agent: 'agent' },
+      { time: 2500, type: 'tool.end', id: cmd1.id, ok: true, agent: 'agent' },
+      { time: 2500, type: 'tool.end', id: file1.id, ok: false, agent: 'agent' },
+      { time: 2500, type: 'tool.end', id: mcp1.id, ok: true, agent: 'agent' },
+      { time: 2500, type: 'tool.end', id: cmd2.id, ok: false, agent: 'agent' },
+    ])
+    expect(parser.flush(3000)).toEqual([])
+  })
 })
 
 describe('opencode parser', () => {

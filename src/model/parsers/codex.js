@@ -4,13 +4,40 @@ function isWrite(kind) {
   return /^(add|create|new|write)/i.test(String(kind ?? ''))
 }
 
+function statusOk(status) {
+  if (status === undefined || status === null || status === '') return true
+  if (typeof status === 'boolean') return status
+  if (typeof status === 'object') {
+    if (typeof status.ok === 'boolean') return status.ok
+    if (typeof status.status === 'string') return status.status === 'succeeded'
+    return true
+  }
+  return status === 'succeeded'
+}
+
 export function createCodexParser(ctx) {
   const out = []
   const calls = new Map()
   let counter = 0
   let runOk = true
-  const anonymousMcp = new Map()
+  const anonymous = new Map()
   const parentKey = ctx?.agentKey ?? 'agent'
+
+  function itemId(item, prefix, isComplete) {
+    if (item.id != null && String(item.id) !== '') return String(item.id)
+    const key = String(item.type ?? prefix)
+    const pending = anonymous.get(key) ?? []
+    if (isComplete) {
+      const id = pending.length ? pending.shift() : `${prefix}-${(counter += 1)}`
+      if (pending.length) anonymous.set(key, pending)
+      else anonymous.delete(key)
+      return id
+    }
+    const id = `${prefix}-${(counter += 1)}`
+    pending.push(id)
+    anonymous.set(key, pending)
+    return id
+  }
 
   function startCall(id, tool, label, touches, time, outsidePath, callKey, callName) {
     const call = { id, tool, label, touches, started: true }
@@ -24,7 +51,7 @@ export function createCodexParser(ctx) {
   }
 
   function handleCommand(item, isComplete, time, failed) {
-    const id = String(item.id ?? `cmd-${(counter += 1)}`)
+    const id = itemId(item, 'cmd', isComplete)
     const command = typeof item.command === 'string' ? item.command : ''
     if (!calls.has(id)) {
       const touches = commandTouch(ctx, command)
@@ -42,7 +69,7 @@ export function createCodexParser(ctx) {
   }
 
   function handleFileChange(item, isComplete, time, failed) {
-    const id = String(item.id ?? `file-${(counter += 1)}`)
+    const id = itemId(item, 'file', isComplete)
     const changes = Array.isArray(item.changes) ? item.changes : []
     if (changes.length === 0 && (item.path || item.file)) {
       changes.push({ path: item.path || item.file, kind: item.kind ?? 'update' })
@@ -76,7 +103,7 @@ export function createCodexParser(ctx) {
   }
 
   function handleWebSearch(item, isComplete, time, failed) {
-    const id = String(item.id ?? `web-${(counter += 1)}`)
+    const id = itemId(item, 'web', isComplete)
     const query = typeof item.query === 'string' ? item.query : ''
     if (!calls.has(id)) {
       const label = shorten(query || 'web search')
@@ -89,12 +116,7 @@ export function createCodexParser(ctx) {
   }
 
   function handleMcp(item, isComplete, time, failed) {
-    const key = JSON.stringify([item.server ?? '', item.tool ?? ''])
-    const pending = anonymousMcp.get(key) ?? []
-    const id = String(item.id ?? (isComplete && pending.length ? pending.shift() : `mcp-${(counter += 1)}`))
-    if (item.id == null && !isComplete) pending.push(id)
-    if (pending.length) anonymousMcp.set(key, pending)
-    else anonymousMcp.delete(key)
+    const id = itemId(item, 'mcp', isComplete)
     if (!calls.has(id)) {
       const label = mcpLabelOf('mcp_call_tool', { server: item.server, tool: item.tool })
       startCall(id, 'mcp', label, [], time, undefined, JSON.stringify([item.type, item.server ?? '', item.tool ?? '']), item.type)
@@ -137,14 +159,15 @@ export function createCodexParser(ctx) {
       reader.push(chunk, time)
       return [...out]
     },
-    flush(time) {
+    flush(time, status) {
       out.length = 0
       reader.flush(time)
+      const ok = runOk && statusOk(status)
       for (const [id] of calls) {
-        out.push({ ...toolEnd({ time, id, ok: runOk }), agent: parentKey })
+        out.push({ ...toolEnd({ time, id, ok }), agent: parentKey })
       }
       calls.clear()
-      anonymousMcp.clear()
+      anonymous.clear()
       return [...out]
     },
   }

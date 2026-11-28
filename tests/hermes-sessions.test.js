@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createHermesSessionsReader, HERMES_SESSION_AGENT, hermesHome } from '../server/hermes-sessions.js'
 import { laneAgents } from '../server/lanes-source.js'
 import { laneStarterTop } from '../src/model/laneStarter.js'
+import { callPlace } from '../src/model/online.js'
 import { createHermesParser } from '../src/model/parsers/hermes.js'
 import { makeTree } from '../src/model/paths.js'
 import { createPipeline } from '../src/model/pipeline.js'
@@ -539,5 +540,58 @@ describe('the Hermes session reader', () => {
     expect(harnessByKey.hermes.createSessionsReader).toBe(createHermesSessionsReader)
     const { SESSION_HARNESSES } = await import('../server/harnesses/index.js')
     expect(SESSION_HARNESSES.some((harness) => harness.key === 'hermes')).toBe(true)
+  })
+
+  it('forwards MCP server names from structured tool results so underscore servers stay intact', () => {
+    const { projectRoot, runsFolder, dbPath } = setup()
+    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder })
+    reader.tick()
+
+    addSession(dbPath, { id: 'ses-mcp', cwd: projectRoot })
+    addMessage(dbPath, { sessionId: 'ses-mcp', role: 'assistant', calls: [call('mcp_list_tools', {}, 'c1')], timestamp: 6001 })
+    addMessage(dbPath, {
+      sessionId: 'ses-mcp',
+      role: 'tool',
+      content: JSON.stringify({ tools: [{ server: 'node_repl', name: 'js' }] }),
+      toolCallId: 'c1',
+      toolName: 'mcp_list_tools',
+      timestamp: 6002,
+    })
+    addMessage(dbPath, { sessionId: 'ses-mcp', role: 'assistant', calls: [call('mcp_node_repl_js', { code: '1 + 1' }, 'c2')], timestamp: 6003 })
+    addMessage(dbPath, { sessionId: 'ses-mcp', role: 'tool', content: '2', toolCallId: 'c2', toolName: 'mcp_node_repl_js', timestamp: 6004 })
+    addMessage(dbPath, { sessionId: 'ses-mcp', role: 'assistant', calls: [call('read_file', { path: 'mcp.json' }, 'c3')], timestamp: 6005 })
+    addMessage(dbPath, {
+      sessionId: 'ses-mcp',
+      role: 'tool',
+      content: JSON.stringify({ servers: ['ignored_file_server'] }),
+      toolCallId: 'c3',
+      toolName: 'read_file',
+      timestamp: 6006,
+    })
+    reader.tick()
+
+    const sent = lines(frames)
+    expect(sent).toContainEqual({ hermes: 'tools', servers: ['node_repl'] })
+    expect(sent.filter((entry) => entry.hermes === 'tools')).toEqual([{ hermes: 'tools', servers: ['node_repl'] }])
+
+    const parser = createHermesParser({ rootName: 'project', rootPath: projectRoot, files: ['mcp.json'], dirs: [], agentKey: 'hermes-session' })
+    const activities = []
+    for (const frame of logFrames(frames)) activities.push(...parser.push(frame.payload.chunk, Date.parse(frame.payload.ts)))
+    const nodeCall = activities.find((activity) => activity.type === 'tool.start' && activity.id === 'c2')
+    expect(nodeCall).toMatchObject({ tool: 'mcp', label: 'mcp node_repl js' })
+    expect(callPlace(nodeCall)).toEqual({ kind: 'mcp', server: 'node_repl' })
+
+    addMessage(dbPath, { sessionId: 'ses-mcp', role: 'user', content: 'Run again.', timestamp: 6010 })
+    addMessage(dbPath, { sessionId: 'ses-mcp', role: 'assistant', calls: [call('mcp_node_repl_js', { code: '2 + 2' }, 'c4')], timestamp: 6011 })
+    reader.tick()
+
+    const secondRunId = statusFrames(frames).filter((frame) => frame.payload.status === 'running')[1].payload.runId
+    const secondRunFrames = logFrames(frames).filter((frame) => frame.payload.runId === secondRunId)
+    const secondParser = createHermesParser({ rootName: 'project', rootPath: projectRoot, files: [], dirs: [], agentKey: 'hermes-session' })
+    const secondActivities = []
+    for (const frame of secondRunFrames) secondActivities.push(...secondParser.push(frame.payload.chunk, Date.parse(frame.payload.ts)))
+    const secondCall = secondActivities.find((activity) => activity.type === 'tool.start' && activity.id === 'c4')
+    expect(secondCall).toMatchObject({ tool: 'mcp', label: 'mcp node_repl js' })
+    expect(callPlace(secondCall)).toEqual({ kind: 'mcp', server: 'node_repl' })
   })
 })

@@ -1581,15 +1581,12 @@ async function main() {
 
   const finish = (isError, result, exitCode = isError ? 1 : 0) => {
     const pending = heldLines.splice(0)
-    const base = String(result ?? '')
-    const finalResult = pending.length > 0
-      ? base !== '' ? `${base}\nPending inbox messages:\n${pending.join('\n')}` : `Pending inbox messages:\n${pending.join('\n')}`
-      : result
     writeJson({
       type: 'result',
       subtype: isError ? 'error' : 'success',
       is_error: isError,
-      result: finalResult,
+      result,
+      ...(pending.length > 0 ? { pendingReplies: pending } : {}),
       usage: { input_tokens: inputTokens, output_tokens: outputTokens },
       ...(cachedInputTokens === null ? {} : { cached_input_tokens: cachedInputTokens }),
       ...(providers.size === 0 ? {} : { providers: Object.fromEntries(providers) }),
@@ -1614,11 +1611,14 @@ async function main() {
         return
       }
       if (step > 0) heldLines.push(...(await readLaneInbox(seenInbox)).lines)
-      if (heldLines.length > 0) messages.push({ role: 'user', content: inboxText(heldLines.splice(0)) })
-      boundMessages(messages, limit)
+      const sendingCount = heldLines.length
+      const requestMessages = sendingCount > 0
+        ? [...messages, { role: 'user', content: inboxText(heldLines) }]
+        : [...messages]
+      boundMessages(requestMessages, limit)
       const payload = {
         model: options.model,
-        messages,
+        messages: requestMessages,
         tools: toolsForMode(PERMISSION_MODE),
         tool_choice: 'auto',
         max_tokens: MAX_TOKENS,
@@ -1655,6 +1655,8 @@ async function main() {
       const providerError = providerErrorOf(data, choice)
       if (providerError !== '') throw new Error(sanitize(providerError, key))
       const message = replyOf(data)
+      if (sendingCount > 0) heldLines.splice(0, sendingCount)
+      messages.splice(0, messages.length, ...requestMessages)
       const usage = usageOf(data)
       const provider = typeof data?.provider === 'string' ? sanitize(data.provider.trim(), key) : ''
       inputTokens += usage.input
