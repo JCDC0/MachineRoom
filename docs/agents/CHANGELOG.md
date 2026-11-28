@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Test workers use separate temporary folders, and cleanup checks thread folders by process ID (P762).
+
 - Resumed Antigravity children respawn after retirement, Codex item.failed and error lines fail all tool kinds, mr-agent reports held inbox replies on every exit, Hermes boxed MCP requires an mcp verb with local URLs and known underscore server names kept, and the Stage family-top test mounts Stage (P760).
 
 - Overflow folders fan out beyond the ring tops and their children (review 78, finding 5).

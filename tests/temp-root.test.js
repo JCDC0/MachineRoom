@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { Worker, threadId } from 'node:worker_threads'
 import { afterAll, describe, expect, it } from 'vitest'
 import { cleanTempRoot, staleFolders } from './helpers/cleanTemp.js'
 import { TEMP_ROOT, makeTempDir } from './helpers/tempRoot.js'
@@ -16,9 +17,9 @@ afterAll(() => {
 })
 
 describe('makeTempDir', () => {
-  it('puts the folder under the root in the process id folder', () => {
+  it('puts the folder under the root in the process and thread folder', () => {
     const dir = track(makeTempDir('temp-root-'))
-    expect(dirname(dir)).toBe(realpathSync.native(join(TEMP_ROOT, String(process.pid))))
+    expect(dirname(dir)).toBe(realpathSync.native(join(TEMP_ROOT, `${process.pid}-${threadId}`)))
     expect(existsSync(dir)).toBe(true)
     expect(basename(dir).startsWith('temp-root-')).toBe(true)
   })
@@ -32,11 +33,41 @@ describe('makeTempDir', () => {
   })
 })
 
+describe('testRunsFolder', () => {
+  it('gives each worker thread a different runs folder', async () => {
+    const root = track(makeTempDir('temp-root-workers-'))
+    const workerSource = `
+      const { parentPort, workerData } = require('node:worker_threads')
+      import(workerData.module).then(({ testRunsFolder }) => {
+        parentPort.postMessage(testRunsFolder(process.pid, workerData.root))
+      })
+    `
+    const runWorker = () => new Promise((resolve, reject) => {
+      const worker = new Worker(workerSource, {
+        eval: true,
+        workerData: { module: new URL('./helpers/tempRoot.js', import.meta.url).href, root },
+      })
+      let folder
+      worker.on('message', (value) => { folder = value })
+      worker.on('error', reject)
+      worker.on('exit', (code) => code === 0 && folder ? resolve(folder) : reject(new Error(`Worker exited with code ${code}`)))
+    })
+    const [first, second] = await Promise.all([runWorker(), runWorker()])
+    expect(first).not.toBe(second)
+    expect(dirname(first)).toMatch(new RegExp(`[\\\\/]${process.pid}-[0-9]+$`))
+    expect(dirname(second)).toMatch(new RegExp(`[\\\\/]${process.pid}-[0-9]+$`))
+  })
+})
+
 describe('staleFolders', () => {
   it('deletes the folders of dead processes and keeps the live and unreadable names', () => {
     const names = ['100', '200', 'live', 'abc', '12x', '', '-4', '0']
     const alive = (pid) => pid === 200
     expect(staleFolders(names, alive)).toEqual(['100'])
+  })
+
+  it('checks thread folders by process id', () => {
+    expect(staleFolders(['100-3', '200-3'], (pid) => pid === 200)).toEqual(['100-3'])
   })
 
   it('keeps a name whose check throws', () => {

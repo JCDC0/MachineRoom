@@ -1,13 +1,14 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { threadId } from 'node:worker_threads'
 
 export const TEMP_ROOT = join(tmpdir(), 'machineroom-tests')
 
 const made = new Set()
 
 export function processTempRoot(pid = process.pid, root = TEMP_ROOT) {
-  const dir = join(root, String(pid))
+  const dir = join(root, `${pid}-${threadId}`)
   if (!made.has(dir)) {
     mkdirSync(dir, { recursive: true })
     made.add(dir)
