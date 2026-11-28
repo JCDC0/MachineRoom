@@ -48,7 +48,8 @@ export function diffRoster(previous, next) {
   const keptBefore = [...before.keys()].filter((key) => after.has(key))
   const keptAfter = [...after.keys()].filter((key) => before.has(key))
   const reordered = keptBefore.join('\n') !== keptAfter.join('\n')
-  return { added, removed, reordered, changed: added.length > 0 || removed.length > 0 || reordered }
+  const edited = keptAfter.some((key) => ['harness', 'name', 'model', 'effort'].some((field) => before.get(key)[field] !== after.get(key)[field]))
+  return { added, removed, reordered, changed: added.length > 0 || removed.length > 0 || reordered || edited }
 }
 
 export function toAgents(rawAgents) {

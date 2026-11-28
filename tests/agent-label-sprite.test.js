@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DOING_LABEL_Y, MODEL_LABEL_Y, NAME_LABEL_Y, createAgents } from '../src/engine/agents.js'
+import { diffRoster } from '../src/live/source.js'
 import { textSprite } from '../src/engine/sprites.js'
 
 const drawn = []
@@ -80,7 +81,9 @@ describe('agent labels', () => {
     agents.setLabels(new Map([['agy-4', 'Hydrogen']]))
     expect(view.callout.title.textContent).toBe('ANTIGRAVITY HYDROGEN 4')
     drawn.length = 0
-    agents.setRoster([{ key: 'agy-4', name: 'agy-4', shape: 'codex', harness: 'codex' }])
+    const before = [{ key: 'agy-4', name: 'agy-4', shape: 'agy', harness: 'agy' }]
+    const next = [{ key: 'agy-4', name: 'agy-4', shape: 'codex', harness: 'codex' }]
+    if (diffRoster(before, next).changed) agents.setRoster(next)
     expect(view.callout.title.textContent).toBe('CODEX HYDROGEN 4')
     expect(drawn).toContain('CODEX HYDROGEN 4')
     drawn.length = 0

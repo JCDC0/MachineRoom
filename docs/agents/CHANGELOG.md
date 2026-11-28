@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Roster edits refresh agent titles and models, and decimal model numbers no longer hide lane numbers (P759).
 - Test workers use separate temporary folders, and cleanup checks thread folders by process ID (P762).
 - Lane frames carry their agent so the room can draw the first touch, and project session IDs keep the starter seat after history trims (P757).
 
