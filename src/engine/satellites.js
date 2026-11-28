@@ -218,7 +218,10 @@ export function createSatellites(scene) {
     const isNew = !browserSeen
     browserSeen = true
     if (callKey !== null && callKey !== undefined) browserActiveCalls.add(callKey)
-    if (still() && browserReveal < 1) browserReveal = 1
+    if (still() && browserReveal < 1) {
+      browserReveal = 1
+      browserTraced = true
+    }
     applyBrowserVisual()
     return { isNew }
   }
@@ -232,6 +235,7 @@ export function createSatellites(scene) {
   function revealBrowser(share = 1) {
     browserSeen = true
     browserReveal = Math.min(1, Math.max(0, Number(share) || 0))
+    if (browserReveal >= 1) browserTraced = true
     applyBrowserVisual()
     return browserReveal
   }
@@ -284,7 +288,7 @@ export function createSatellites(scene) {
         params,
         reveal: isStill ? 1 : 0,
         glow: 0,
-        traced: false,
+        traced: isStill,
         activeCalls: new Set(),
       }
       applyNodeVisual(node)
@@ -294,6 +298,7 @@ export function createSatellites(scene) {
     if (callKey !== null && callKey !== undefined) node.activeCalls.add(callKey)
     if (still() && node.reveal < 1) {
       node.reveal = 1
+      node.traced = true
       applyNodeVisual(node)
     }
     return { node, isNew }
@@ -310,6 +315,7 @@ export function createSatellites(scene) {
     const node = nodes.get(server)
     if (!node) return false
     node.reveal = Math.min(1, Math.max(0, Number(share) || 0))
+    if (node.reveal >= 1) node.traced = true
     applyNodeVisual(node)
     return true
   }

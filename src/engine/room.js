@@ -565,8 +565,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     sound?.stopRoom?.()
     waitingTraces.clear()
     terminals.clearNotes()
-    webCalls.clear()
-    satelliteCalls.clear()
+    beamCalls.clear()
     pendingSatelliteTraces.clear()
     satellites.reset()
     touchLog.clear()
@@ -867,8 +866,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     if (followCardPath(path, followFocus.following())) followCard = { path: decision.path, at: decision.at }
   }
 
-  const webCalls = new Map()
-  const satelliteCalls = new Map()
+  const beamCalls = new Map()
   const pendingSatelliteTraces = new Map()
 
   function revealPendingSatellite(item) {
@@ -877,25 +875,65 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     else if (item.kind === 'mcp') satellites.revealMcp(item.server, 1)
   }
 
-  function hasAgentBeam(agentKey) {
-    for (const storedAgent of webCalls.values()) {
-      if (storedAgent === agentKey) return true
+  function startBeamCall(item) {
+    if (item.kind === 'internet') {
+      return agentSet.webStart(item.agent, internet.position, {
+        id: item.callKey,
+        kind: 'internet',
+        radius: INTERNET_RADIUS,
+        color: WEB,
+      })
     }
-    for (const item of satelliteCalls.values()) {
-      if (item.agent === agentKey) return true
+    if (item.kind === 'browser') {
+      const target = satellites.browserAnchor(starEnd)
+      return agentSet.webStart(item.agent, target, {
+        id: item.callKey,
+        kind: 'browser',
+        radius: BROWSER_RADIUS,
+        color: WEB,
+        follow: (out) => satellites.browserAnchor(out),
+      })
+    }
+    if (item.kind === 'mcp') {
+      const target = satellites.mcpAnchor(item.server, starEnd)
+      if (!target) return false
+      return agentSet.webStart(item.agent, target, {
+        id: item.callKey,
+        kind: 'mcp',
+        radius: MCP_NODE_RADIUS,
+        color: WHITE,
+        follow: (out) => satellites.mcpAnchor(item.server, out),
+      })
     }
     return false
   }
 
-  function dropAgentSatellites(agentKey) {
-    for (const [storedKey, storedAgent] of webCalls) {
-      if (storedAgent !== agentKey) continue
-      webCalls.delete(storedKey)
+  function syncAgentBeams() {
+    const agentsWithCalls = new Set()
+    for (const item of beamCalls.values()) agentsWithCalls.add(item.agent)
+    for (const agentKey of agentsWithCalls) {
+      agentSet.webEnd(agentKey)
+      for (const item of beamCalls.values()) {
+        if (item.agent === agentKey) startBeamCall(item)
+      }
     }
-    for (const [storedKey, item] of satelliteCalls) {
+  }
+
+  function hasInternetCall(state) {
+    if (!internet.online()) return false
+    for (const item of beamCalls.values()) {
+      if (item.kind !== 'internet') continue
+      const status = state.agents.get(item.agent)?.status
+      if (status === 'working' || status === 'queued') return true
+    }
+    return agentSet.webActive('internet') > 0
+  }
+
+  function dropAgentSatellites(agentKey) {
+    for (const [storedKey, item] of beamCalls) {
       if (item.agent !== agentKey) continue
-      satelliteCalls.delete(storedKey)
-      satellites.endCall(storedKey)
+      beamCalls.delete(storedKey)
+      if (item.kind !== 'internet') satellites.endCall(storedKey)
     }
     for (const [storedKey, item] of pendingSatelliteTraces) {
       if (item.agent !== agentKey) continue
@@ -910,48 +948,30 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     if (activity.type === 'tool.start') {
       const place = callPlace(activity)
       if (!place) return
-      if (place.kind === 'internet') {
-        if (typeof activity.id === 'string') webCalls.set(callKey, activity.agent)
-        agentSet.webStart(activity.agent, internet.position, { kind: 'internet', radius: INTERNET_RADIUS, color: WEB })
-        return
+      const tracked = typeof activity.id === 'string'
+      const item = place.kind === 'mcp'
+        ? { agent: activity.agent, kind: 'mcp', server: place.server, callKey: tracked ? callKey : '' }
+        : { agent: activity.agent, kind: place.kind, callKey: tracked ? callKey : '' }
+      if (tracked) {
+        const previous = beamCalls.get(callKey)
+        if (previous && previous.kind !== 'internet') satellites.endCall(callKey)
+        beamCalls.delete(callKey)
+        beamCalls.set(callKey, item)
       }
-      if (place.kind === 'browser') {
-        if (typeof activity.id === 'string') satelliteCalls.set(callKey, { agent: activity.agent, kind: 'browser' })
-        satellites.prepareBrowser(callKey)
-        const target = satellites.browserAnchor(starEnd)
-        agentSet.webStart(activity.agent, target, {
-          kind: 'browser',
-          radius: BROWSER_RADIUS,
-          color: WEB,
-          follow: (out) => satellites.browserAnchor(out),
-        })
-        return
-      }
-      if (place.kind === 'mcp') {
-        if (typeof activity.id === 'string') satelliteCalls.set(callKey, { agent: activity.agent, kind: 'mcp', server: place.server })
-        satellites.useMcp(place.server, callKey)
-        const target = satellites.mcpAnchor(place.server, starEnd)
-        if (target) {
-          agentSet.webStart(activity.agent, target, {
-            kind: 'mcp',
-            radius: MCP_NODE_RADIUS,
-            color: WHITE,
-            follow: (out) => satellites.mcpAnchor(place.server, out),
-          })
-        }
-      }
+      if (place.kind === 'browser') satellites.prepareBrowser(callKey)
+      else if (place.kind === 'mcp') satellites.useMcp(place.server, callKey)
+      startBeamCall(item)
       return
     }
     if (activity.type === 'tool.end') {
-      const hadWeb = webCalls.delete(callKey)
-      const hadSatellite = satelliteCalls.delete(callKey)
-      if (hadSatellite) satellites.endCall(callKey)
-      if ((hadWeb || hadSatellite) && !hasAgentBeam(activity.agent)) {
-        agentSet.webEnd(activity.agent)
-      }
+      const ended = beamCalls.get(callKey)
+      if (!ended) return
+      beamCalls.delete(callKey)
+      if (ended.kind !== 'internet') satellites.endCall(callKey)
+      agentSet.webEnd(activity.agent, callKey)
       return
     }
-    if (activity.type !== 'run.end' && activity.type !== 'agent.end') return
+    if (activity.type !== 'run.end' && activity.type !== 'agent.end' && activity.type !== 'error') return
     dropAgentSatellites(activity.agent)
   }
 
@@ -1075,6 +1095,8 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
         releaseTouchHold(item)
         return
       }
+      pendingFolderTraces.delete(cardDir)
+      if (item?.holdDir !== null && item?.holdDir !== undefined) pendingFolderTraces.delete(item.holdDir)
       item.holdDir = null
       traces.start({
         points,
@@ -1192,6 +1214,10 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
       const item = pendingTouches[index]
       if (!test(item)) continue
       pendingTouches.splice(index, 1)
+      if (item.traceKind === 'folder') {
+        const dir = item.touch.kind === 'file' ? dirname(item.touch.path) : item.touch.path
+        pendingFolderTraces.delete(dir)
+      }
       releaseTouchHold(item)
       if (land) showTouch(item.touch)
       else if (record) recordTouchTarget(item.touch)
@@ -1367,6 +1393,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
           const file = item.touch.kind === 'file' ? item.touch.path : null
           const view = agentSet.views.get(item.agent)
           if (view && (item.traceKind !== 'file' || cards.rowOutline(dir, file, []))) {
+            if (item.traceKind === 'folder') pendingFolderTraces.delete(dir)
             startTouchTrace(view.color, item.traceKind, dir, file, item)
           }
         }
@@ -1456,8 +1483,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
       })
       const faultAt = performance.now()
       if (sound && touches.length > 0 && faultAt - faultSoundAt >= FAULT_SOUND_GAP_MS) {
-        faultSoundAt = faultAt
-        sound.play('failed', soundAt(touches[0].path))
+        if (sound.play('failed', soundAt(touches[0].path)) === true) faultSoundAt = faultAt
       }
       hub.pulse(RED, 0.5)
       return
@@ -1547,7 +1573,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     }
     space.update(delta)
     hub.update(now / 1000, delta, camera, height)
-    internet.update(delta, agentSet.webActive('internet') > 0)
+    internet.update(delta, hasInternetCall(state))
     satellites.update(delta)
     if (gitTree.setTop(cards.bottom(''))) space.setLevels(gitTree.bottom())
     gitTree.update(delta)
@@ -1734,7 +1760,13 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     inspect,
     inspecting: () => inspected,
     touches: (path) => touchLog.get(path) ?? [],
-    webAgents: () => [...new Set(webCalls.values())],
+    webAgents: () => {
+      const keys = new Set()
+      for (const item of beamCalls.values()) {
+        if (item.kind === 'internet') keys.add(item.agent)
+      }
+      return [...keys]
+    },
     toggleTerminal(key) {
       if (key) terminals.toggle(key)
       else terminals.openAll(terminals.openKeys().length === 0)
@@ -1778,6 +1810,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     setOnline(next) {
       internet.setOnline(next)
       agentSet.setOnline(next)
+      syncAgentBeams()
     },
     setOptions(options = {}) {
       const next = {}

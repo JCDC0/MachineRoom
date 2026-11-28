@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The web beam tracks each agent's open web, browser and MCP calls in order, satellites revealed in full are not traced again, and the fault tone gap counts only heard tones (P756).
 - A call that fails on a file or folder plays a low, cold fault tone at that card, at most once every 0.6 second.
 - The family tree and room match lane starters to exact project session IDs (review 77, finding 6).
 
