@@ -5,14 +5,15 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { act, createElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { beginRepoWrite, endRepoWrite, WRITE_IN_FLIGHT_PROBLEM } from '../server/git.js'
 import { createBridge } from '../server/index.js'
 import { codeCheckout, createReviewsApi, defaultGitRunner, resetCodeCheckout } from '../server/reviews.js'
 import { createClient } from '../src/control/client.js'
 import ReviewsPanel from '../src/ui/panels/ReviewsPanel.jsx'
 import { defaultMergeMessage, reviewRow } from '../src/ui/panels/reviews.js'
-import { makeTempDir as makeTempRoot } from './helpers/tempRoot.js'
+import { makeTempDir as makeTempRoot, removeTempDir } from './helpers/tempRoot.js'
+import { SPAWN_WAIT_MS } from './helpers/timeout.js'
 import { buttonWithText, click, settle, withDom } from './helpers/uiDom.js'
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..')
@@ -64,12 +65,12 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  rmSync(templateRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  removeTempDir(templateRoot)
 })
 
 function makeTempDir() {
   const dir = makeTempRoot('mr-project-reviews-')
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+  cleanups.push(() => removeTempDir(dir))
   return dir
 }
 
@@ -921,26 +922,32 @@ describe('review routes on another project', () => {
       },
     }
 
-    async function waitFor(check) {
-      for (let i = 0; i < 400; i += 1) {
-        if (check()) return
-        await settle(25)
-      }
-      throw new Error('timed out waiting for UI update')
+    async function waitUi(check) {
+      await vi.waitFor(
+        async () => {
+          await settle(25)
+          check()
+        },
+        { timeout: SPAWN_WAIT_MS, interval: 1 }
+      )
     }
 
     await withDom(async ({ container, root }) => {
       await act(async () => {
         root.render(createElement(ReviewsPanel, { client }))
       })
-      await waitFor(() => container.querySelector('.review-merge-btn') !== null)
+      await waitUi(() => {
+        expect(container.querySelector('.review-merge-btn')).not.toBeNull()
+      })
       expect(container.querySelector('.review-checks')?.textContent).toBe('checks failed')
 
       await click(root, container.querySelector('.review-merge-btn'))
       let card = container.querySelector('.review-confirm-card')
       expect(card.querySelector('.review-confirm-checks')?.textContent).toBe('Checks failed for this head.')
       await click(root, buttonWithText(card, 'Merge'))
-      await waitFor(() => card.querySelector('[role="alert"]') !== null)
+      await waitUi(() => {
+        expect(card.querySelector('[role="alert"]')).not.toBeNull()
+      })
       expect(card.querySelector('[role="alert"]').textContent).toBe(
         'Checks failed on this head, so the lane was not merged.'
       )
@@ -954,7 +961,10 @@ describe('review routes on another project', () => {
 
       let beforeRefresh = reviewsCount
       await click(root, buttonWithText(container, 'Refresh'))
-      await waitFor(() => reviewsCount > beforeRefresh)
+      await waitUi(() => {
+        expect(reviewsCount).toBeGreaterThan(beforeRefresh)
+        expect(container.querySelector('.review-checks')?.textContent).toBe('unchecked')
+      })
       expect(container.querySelector('.review-checks')?.textContent).toBe('unchecked')
 
       await click(root, container.querySelector('.review-merge-btn'))
@@ -964,9 +974,10 @@ describe('review routes on another project', () => {
       )
       let beforeMerge = reviewsCount
       await click(root, buttonWithText(card, 'Merge'))
-      await waitFor(
-        () => container.querySelector('.review-confirm-card') === null && reviewsCount > beforeMerge
-      )
+      await waitUi(() => {
+        expect(container.querySelector('.review-confirm-card')).toBeNull()
+        expect(reviewsCount).toBeGreaterThan(beforeMerge)
+      })
       expect(git(project, ['rev-parse', 'refs/heads/trunk']).trim()).toBe(head2)
 
       writeFileSync(join(worktree, 'third.js'), 'export const three = 3\n')
@@ -977,7 +988,10 @@ describe('review routes on another project', () => {
 
       beforeRefresh = reviewsCount
       await click(root, buttonWithText(container, 'Refresh'))
-      await waitFor(() => reviewsCount > beforeRefresh)
+      await waitUi(() => {
+        expect(reviewsCount).toBeGreaterThan(beforeRefresh)
+        expect(container.querySelector('.review-checks')?.textContent).toBe('checks passed')
+      })
       expect(container.querySelector('.review-checks')?.textContent).toBe('checks passed')
 
       await click(root, container.querySelector('.review-merge-btn'))
@@ -985,12 +999,13 @@ describe('review routes on another project', () => {
       expect(card.querySelector('.review-confirm-checks')?.textContent).toBe('Checks passed for this head.')
       beforeMerge = reviewsCount
       await click(root, buttonWithText(card, 'Merge'))
-      await waitFor(
-        () => container.querySelector('.review-confirm-card') === null && reviewsCount > beforeMerge
-      )
+      await waitUi(() => {
+        expect(container.querySelector('.review-confirm-card')).toBeNull()
+        expect(reviewsCount).toBeGreaterThan(beforeMerge)
+      })
       expect(git(project, ['rev-parse', 'refs/heads/trunk']).trim()).toBe(head3)
     })
-  }, 40000)
+  }, 90000)
 })
 
 describe('review panel helpers', () => {

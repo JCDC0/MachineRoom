@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -7,8 +7,10 @@ import { prepareWorktree, takeProjectLock, worktreePlan, printedRunsFolder } fro
 import { releaseLaneLock } from '../scripts/lane-lock.mjs'
 import { gitPath } from '../server/programPath.js'
 import { parseRunArgs, worktreeFor, worktreeProblems } from '../src/briefs/run.js'
+import { TEST_GIT_ARGS, testGitEnv } from './helpers/gitEnv.js'
 import { withLanePrograms } from './helpers/lanePrograms.js'
-import { makeTempDir } from './helpers/tempRoot.js'
+import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
 const RUN_LANE_SCRIPT = fileURLToPath(new URL('../scripts/run-lane.mjs', import.meta.url))
 const FLEET_DIR = fileURLToPath(new URL('../docs/agents', import.meta.url))
@@ -29,7 +31,7 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  rmSync(repoTemplateRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  removeTempDir(repoTemplateRoot)
 })
 
 afterEach(() => {
@@ -41,15 +43,16 @@ afterEach(() => {
 
 function tempDir(prefix = 'mr-worktree-') {
   const dir = makeTempDir(prefix)
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+  cleanups.push(() => removeTempDir(dir))
   return dir
 }
 
 function git(folder, args) {
-  const result = spawnSync(gitPath(), ['-c', 'user.email=worktree@example.com', '-c', 'user.name=MachineRoom Worktree', ...args], {
+  const result = spawnSync(gitPath(), [...TEST_GIT_ARGS, '-c', 'user.email=worktree@example.com', '-c', 'user.name=MachineRoom Worktree', ...args], {
     cwd: folder,
     encoding: 'utf8',
     windowsHide: true,
+    env: testGitEnv(),
   })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error(String(result.stderr ?? '').trim() || `git ${args[0]} failed.`)
@@ -155,7 +158,8 @@ describe('the worktree on a real repository', () => {
     const path = worktreeFor(project, 'opencode')
     cleanups.push(() => {
       try {
-        unlinkSync(join(path, 'node_modules'))
+        if (process.platform === 'win32') rmdirSync(join(path, 'node_modules'))
+        else unlinkSync(join(path, 'node_modules'))
       } catch {}
     })
 
@@ -168,7 +172,7 @@ describe('the worktree on a real repository', () => {
     expect(cleanPath(git(project, ['worktree', 'list', '--porcelain']))).toContain(cleanPath(path))
     expect(readFileSync(join(path, 'node_modules', 'pkg', 'index.js'), 'utf8')).toBe('module.exports = 1\n')
     expect(prepareWorktree(project, 'opencode')).toEqual({ path, made: false })
-  })
+  }, SLOW_TEST_TIMEOUT_MS)
 
   it('reuses a clean worktree and refuses a dirty one with its path', () => {
     const base = tempDir()

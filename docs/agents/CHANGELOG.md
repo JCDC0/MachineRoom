@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Roster edits refresh agent titles and models, and decimal model numbers no longer hide lane numbers (P759).
+- Test helpers raise default spawn, HTTP and end-to-end waits, add safe JSONL line reading and isolated git env, and slow tests use explicit readiness waits and retried temp cleanup (P763).
 - Test workers use separate temporary folders, and cleanup checks thread folders by process ID (P762).
 - Lane frames carry their agent so the room can draw the first touch, and project session IDs keep the starter seat after history trims (P757).
 

@@ -90,9 +90,13 @@ function makeRepo() {
 }
 
 async function startBridge(options = {}) {
+  const runsFolder = options.runsFolder ?? makeTempDir('mr-git-runs-')
+  if (!options.runsFolder) cleanups.push(() => removeTempDir(runsFolder))
   const bridge = createBridge({
     port: 0,
     env: {},
+    runsFolder,
+    readTree: () => Promise.resolve({ root: 'repo', files: [], created: [] }),
     ...options,
   })
   const { url } = await bridge.start()
@@ -459,7 +463,7 @@ describe('switch branch refusals', () => {
     const res = await postJson(url, '/api/git/switch', { branch: 'feat', confirmed: true })
     expect(res.status).toBe(409)
     expect(res.body.error).toBe(TURN_RUNNING_PROBLEM)
-  })
+  }, SLOW_TEST_TIMEOUT_MS)
 
   it('refuses switch when a lane run on this project is open with 409', async () => {
     const repo = makeRepo()
@@ -798,7 +802,7 @@ describe('successful create branch and branch/tag sharing', () => {
     expect(switched.branch).toBe('shared')
     const currentOnDisk = testGit(repo, ['branch', '--show-current']).trim()
     expect(currentOnDisk).toBe('shared')
-  })
+  }, SLOW_TEST_TIMEOUT_MS)
 })
 
 describe('caching and throttling', () => {

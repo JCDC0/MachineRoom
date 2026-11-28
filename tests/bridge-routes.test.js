@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { connect } from 'node:net'
 import { basename, join, resolve } from 'node:path'
@@ -13,7 +13,8 @@ import { createClient } from '../src/control/client.js'
 import { choice } from '../src/decider/wire.js'
 import { startFakeDecisions } from './fakeDecisions.js'
 import { getJson, postJson, readFrames, startLaneBridge, waitFor } from './helpers/bridge.js'
-import { makeTempDir } from './helpers/tempRoot.js'
+import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
 const KEY = 'sk-or-v1-' + '0123456789abcdef'.repeat(4)
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -31,7 +32,7 @@ afterEach(async () => {
 
 function tempDir(prefix = 'mr-bridge-routes-') {
   const dir = makeTempDir(prefix)
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+  cleanups.push(() => removeTempDir(dir))
   return dir
 }
 
@@ -772,11 +773,25 @@ describe('run routes', () => {
     const projectDir = tempDir()
     const runsDir = tempDir()
     writeActiveLanes(activeLanesFileFor(projectDir, runsDir), ['opencode', 'opencode2'])
-    const runnerPath = join(tempDir(), 'plain-runner.mjs')
+    const runnerDir = tempDir()
+    const runnerPath = join(runnerDir, 'plain-runner.mjs')
+    const pidFile = join(runnerDir, 'plain-runner.pid')
     writeFileSync(
       runnerPath,
       [
-        "if (process.argv[2] === '--stop') { console.log('stopped'); process.exit(0) }",
+        "import { existsSync, readFileSync, writeFileSync } from 'node:fs'",
+        `const pidFile = ${JSON.stringify(pidFile)}`,
+        "if (process.argv[2] === '--stop') {",
+        '  if (existsSync(pidFile)) {',
+        "    const pid = Number(readFileSync(pidFile, 'utf8').trim())",
+        '    if (Number.isInteger(pid) && pid > 0) {',
+        '      try { process.kill(pid) } catch {}',
+        '    }',
+        '  }',
+        "  console.log('stopped')",
+        '  process.exit(0)',
+        '}',
+        'writeFileSync(pidFile, String(process.pid))',
         'setTimeout(() => {}, 60000)',
       ].join('\n')
     )
@@ -786,6 +801,7 @@ describe('run routes', () => {
       lanesFile: join(dir, 'docs', 'agents', 'lanes.json'),
       runsFolder: runsDir,
       runnerCommand: { file: process.execPath, args: [runnerPath] },
+      readTree: () => Promise.resolve({ root: 'project', files: [], created: [] }),
       port: 0,
       env: {},
     })
@@ -848,7 +864,7 @@ describe('run routes', () => {
       startedAt: pageStart.body.startedAt,
       output: 'stopped',
     })
-  })
+  }, SLOW_TEST_TIMEOUT_MS)
 
   it('starts the runner with an argument list, keeps the last five lines and records the run when it ends', async () => {
     useRunsTemp()

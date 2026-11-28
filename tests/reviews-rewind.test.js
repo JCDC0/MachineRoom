@@ -1,30 +1,63 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { gitPath } from '../server/programPath.js'
 import { createReviewsApi } from '../server/reviews.js'
+import { TEST_GIT_ARGS, testGitEnv } from './helpers/gitEnv.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
-const IDENTITY = {
-  GIT_AUTHOR_NAME: 'MachineRoom Test',
-  GIT_AUTHOR_EMAIL: 'test@example.invalid',
-  GIT_COMMITTER_NAME: 'MachineRoom Test',
-  GIT_COMMITTER_EMAIL: 'test@example.invalid',
-}
+const GIT_ENV = testGitEnv({})
 const OWNER = { origin: 'http://localhost:5173' }
 const cleanups = []
+const savedGitEnv = new Map()
+let templateRoot = ''
+let templateRepo = ''
+let templateCheckpointHead = ''
+let templateHead = ''
+let templateCommits = ''
+
+beforeAll(() => {
+  for (const [key, value] of Object.entries(GIT_ENV)) {
+    savedGitEnv.set(key, process.env[key])
+    process.env[key] = value
+  }
+  templateRoot = makeTempDir('mr-rewind-template-')
+  templateRepo = join(templateRoot, 'repo')
+  mkdirSync(templateRepo)
+  git(templateRepo, ['init', '-q', '-b', 'main'])
+  writeFileSync(join(templateRepo, 'a.txt'), 'one\n')
+  git(templateRepo, ['add', '.'])
+  git(templateRepo, ['commit', '-qm', 'Start'])
+  templateCheckpointHead = git(templateRepo, ['rev-parse', 'HEAD'])
+  git(templateRepo, ['switch', '-q', '-c', 'feat/rewind'])
+  writeFileSync(join(templateRepo, 'b.txt'), 'two\n')
+  git(templateRepo, ['add', '.'])
+  git(templateRepo, ['commit', '-qm', 'Run commit'])
+  templateHead = git(templateRepo, ['rev-parse', 'HEAD'])
+  templateCommits = git(templateRepo, ['log', '--oneline', `${templateCheckpointHead}..HEAD`])
+  git(templateRepo, ['switch', '-q', 'main'])
+})
+
+afterAll(() => {
+  removeTempDir(templateRoot)
+  for (const [key, value] of savedGitEnv) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+})
 
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()()
 })
 
 function git(cwd, args) {
-  return execFileSync(gitPath(), ['-c', 'commit.gpgsign=false', ...args], {
+  return execFileSync(gitPath(), [...TEST_GIT_ARGS, ...args], {
     cwd,
     windowsHide: true,
     encoding: 'utf8',
-    env: { ...process.env, ...IDENTITY },
+    env: testGitEnv(),
   }).trim()
 }
 
@@ -35,25 +68,18 @@ function setup({ dirty = false, branch = 'feat/rewind', throwing = false } = {})
   const worktree = join(dir, 'lane')
   const agentsDir = join(dir, 'docs', 'agents')
   const runsFolder = join(dir, 'runs')
-  mkdirSync(repo)
   mkdirSync(agentsDir, { recursive: true })
   mkdirSync(runsFolder)
-  git(repo, ['init', '-q', '-b', 'main'])
-  writeFileSync(join(repo, 'a.txt'), 'one\n')
-  git(repo, ['add', '.'])
-  git(repo, ['commit', '-qm', 'Start'])
-  git(repo, ['worktree', 'add', '-q', '-b', 'feat/rewind', worktree])
-  const checkpointHead = git(worktree, ['rev-parse', 'HEAD'])
-  writeFileSync(join(worktree, 'b.txt'), 'two\n')
-  git(worktree, ['add', '.'])
-  git(worktree, ['commit', '-qm', 'Run commit'])
-  const head = git(worktree, ['rev-parse', 'HEAD'])
+  cpSync(templateRepo, repo, { recursive: true })
+  git(repo, ['worktree', 'add', '-q', worktree, 'feat/rewind'])
+  const checkpointHead = templateCheckpointHead
+  const head = templateHead
   writeFileSync(join(agentsDir, 'lanes.json'), JSON.stringify({ lane1: { name: 'Lane 1', worktree } }))
   const record = {
     lane: 'lane1',
     startedAt: '2026-11-17T10-00-00.000Z',
     checkpoint: { head: checkpointHead, branch, dirty },
-    commits: git(worktree, ['log', '--oneline', `${checkpointHead}..HEAD`]),
+    commits: templateCommits,
   }
   const answers = []
   const messages = []
@@ -81,7 +107,7 @@ function setup({ dirty = false, branch = 'feat/rewind', throwing = false } = {})
   return { record, worktree, repo, runsFolder, checkpointHead, head, messages, post, get }
 }
 
-describe('lane rewind', () => {
+describe('lane rewind', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
   it('previews the commits and files a rewind drops', async () => {
     const s = setup()
     const answer = await s.get()

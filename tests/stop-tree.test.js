@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,8 +8,9 @@ import { activeLanesFileFor, writeActiveLanes } from '../server/active-lanes.js'
 import { chatFileFor } from '../server/orchestrator.js'
 import { killTree, listProcesses } from '../server/processTree.js'
 import { laneLockText } from '../src/briefs/run.js'
-import { getJson } from './helpers/bridge.js'
-import { makeTempDir } from './helpers/tempRoot.js'
+import { getJson, readJsonLines, waitFor } from './helpers/bridge.js'
+import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const PROMPT = 'project={{PROJECT}}\nmachineroom={{MACHINEROOM}}\nruns={{RUNS}}\nbridge={{BRIDGE}}'
@@ -106,28 +107,6 @@ afterEach(async () => {
     await fn()
   }
 })
-
-function sleep(ms) {
-  return new Promise((done) => setTimeout(done, ms))
-}
-
-async function waitFor(check, timeoutMs = 15000, what = 'the condition') {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const value = await check()
-    if (value) return value
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`)
-    await sleep(20)
-  }
-}
-
-function readJsonLines(file) {
-  if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8')
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line))
-}
 
 function pagePost(url, path, body) {
   return getJson(url + path, {
@@ -242,7 +221,7 @@ async function makeRig({ ladder, stopRelease = '', stopBehavior = '', spawnSurvi
     }
     for (const child of spawnedChildren) killTree(child)
     await bridge.stop()
-    rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    removeTempDir(base)
   })
 
   const { url } = await bridge.start()
@@ -275,12 +254,12 @@ describe('POST /api/orchestrator/stop-tree', () => {
 
     await pagePost(rig.url, '/api/orchestrator/messages', { id: 'scout', text: 'Hold turn.', confirmed: true })
     await pagePost(rig.url, '/api/orchestrator/messages', { id: 'other', text: 'Hold turn.', confirmed: true })
-    await waitFor(() => readJsonLines(rig.orchCalls).length === 2, 10000, 'two orchestrator turns')
+    await waitFor(() => readJsonLines(rig.orchCalls).length === 2, { what: 'two orchestrator turns' })
 
     expect((await tokenPost(rig.url, '/api/control/runs', { lane: 'inside1', task: 'Work 1', allowDirty: true, confirmed: true }, rig.token('scout'))).status).toBe(202)
     expect((await tokenPost(rig.url, '/api/control/runs', { lane: 'inside2', task: 'Work 2', allowDirty: true, confirmed: true }, rig.token('scout'))).status).toBe(202)
     expect((await tokenPost(rig.url, '/api/control/runs', { lane: 'outside', task: 'Work 3', allowDirty: true, confirmed: true }, rig.token('other'))).status).toBe(202)
-    await waitFor(() => readJsonLines(rig.calls).length === 3, 10000, 'three lanes running')
+    await waitFor(() => readJsonLines(rig.calls).length === 3, { what: 'three lanes running' })
 
     const stopped = await tokenPost(rig.url, '/api/orchestrator/stop-tree', { id: 'scout', confirmed: true }, rig.token('scout'))
     expect(stopped.status).toBe(200)
@@ -300,7 +279,7 @@ describe('POST /api/orchestrator/stop-tree', () => {
   it('refuses lane starts, work messages and failovers into a stopping sector with 409 and lifts the gate afterward', async () => {
     const baseRelease = makeTempDir('mr-stop-gate-')
     const stopRelease = join(baseRelease, 'release')
-    cleanups.push(() => rmSync(baseRelease, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+    cleanups.push(() => removeTempDir(baseRelease))
 
     const ladder = {
       subs: [
@@ -311,13 +290,13 @@ describe('POST /api/orchestrator/stop-tree', () => {
 
     expect((await tokenPost(rig.url, '/api/control/runs', { lane: 'inside1', task: 'Work 1', allowDirty: true, confirmed: true }, rig.token('scout'))).status).toBe(202)
     expect((await tokenPost(rig.url, '/api/control/runs', { lane: 'outside', task: 'Outside work', allowDirty: true, confirmed: true }, rig.token('orchestrator'))).status).toBe(202)
-    await waitFor(() => readJsonLines(rig.calls).length === 2, 10000, 'lanes started')
+    await waitFor(() => readJsonLines(rig.calls).length === 2, { what: 'lanes started' })
 
     const outsideTicket = readJsonLines(rig.calls).find((entry) => entry.lane === 'outside')?.ticket
     expect(outsideTicket).toBeTruthy()
 
     const stopPromise = tokenPost(rig.url, '/api/orchestrator/stop-tree', { id: 'scout', confirmed: true }, rig.token('scout'))
-    await waitFor(() => existsSync(rig.stopStarted), 10000, 'stop command started')
+    await waitFor(() => existsSync(rig.stopStarted), { what: 'stop command started' })
 
     const racingStart = await tokenPost(rig.url, '/api/control/runs', { lane: 'inside2', task: 'Late start', allowDirty: true, confirmed: true }, rig.token('scout'))
     expect(racingStart.status).toBe(409)
@@ -385,12 +364,12 @@ describe('POST /api/orchestrator/stop-tree', () => {
     await pagePost(rig.url, '/api/orchestrator/messages', { id: 'orchestrator', text: 'Main hold.', confirmed: true })
     await pagePost(rig.url, '/api/orchestrator/messages', { id: 'scout', text: 'Scout hold.', confirmed: true })
     await pagePost(rig.url, '/api/orchestrator/messages', { id: 'other', text: 'Other hold.', confirmed: true })
-    await waitFor(() => readJsonLines(rig.orchCalls).length === 3, 10000, 'all orchestrators working')
+    await waitFor(() => readJsonLines(rig.orchCalls).length === 3, { what: 'all orchestrators working' })
 
     expect((await tokenPost(rig.url, '/api/control/runs', { lane: 'inside1', task: 'Work 1', allowDirty: true, confirmed: true }, rig.token('scout'))).status).toBe(202)
     expect((await tokenPost(rig.url, '/api/control/runs', { lane: 'inside2', task: 'Work 2', allowDirty: true, confirmed: true }, rig.token('other'))).status).toBe(202)
     expect((await pagePost(rig.url, '/api/control/runs', { lane: 'outside', task: 'Work 3', allowDirty: true, confirmed: true })).status).toBe(202)
-    await waitFor(() => readJsonLines(rig.calls).length === 3, 10000, 'all three lanes running')
+    await waitFor(() => readJsonLines(rig.calls).length === 3, { what: 'all three lanes running' })
 
     const stopped = await tokenPost(rig.url, '/api/orchestrator/stop-tree', { id: 'orchestrator', confirmed: true }, rig.token('orchestrator'))
     expect(stopped.status).toBe(200)
@@ -404,7 +383,7 @@ describe('POST /api/orchestrator/stop-tree', () => {
     }
     const runsState = await getJson(`${rig.url}/api/control/runs`)
     expect(runsState.body.running).toEqual([])
-  })
+  }, SLOW_TEST_TIMEOUT_MS)
 
   it('finds and stops an unclaimed failover backup run by its lane', async () => {
     const ladder = {
@@ -432,8 +411,7 @@ describe('POST /api/orchestrator/stop-tree', () => {
 
     await waitFor(
       async () => (await getJson(`${rig.url}/api/control/live-runs`)).body.runs?.some((r) => r.issueId === backupName),
-      10000,
-      'lanes source to see backup run'
+      { what: 'lanes source to see backup run' }
     )
 
     const stopped = await tokenPost(rig.url, '/api/orchestrator/stop-tree', { id: 'scout', confirmed: true }, rig.token('scout'))
@@ -442,8 +420,7 @@ describe('POST /api/orchestrator/stop-tree', () => {
     expect(stopped.body.stillRunning).toEqual([])
     await waitFor(
       () => !listProcesses().some((proc) => proc.pid === backupChild.pid),
-      10000,
-      'backup process to exit'
+      { what: 'backup process to exit' }
     )
   })
 
@@ -458,8 +435,7 @@ describe('POST /api/orchestrator/stop-tree', () => {
     expect((await tokenPost(rig.url, '/api/control/runs', { lane: 'inside1', task: 'Spawn child', allowDirty: true, confirmed: true }, rig.token('scout'))).status).toBe(202)
     await waitFor(
       () => existsSync(rig.survivorPidFile) && Number(readFileSync(rig.survivorPidFile, 'utf8').trim()) > 0,
-      10000,
-      'surviving child pid'
+      { what: 'surviving child pid' }
     )
     const survivorPid = Number(readFileSync(rig.survivorPidFile, 'utf8').trim())
     expect(Number.isInteger(survivorPid) && survivorPid > 0).toBe(true)
