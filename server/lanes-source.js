@@ -192,7 +192,7 @@ export function mainCheckoutOf(folder) {
     if (!common) return ''
     return dirname(resolve(folder, common))
   } catch {
-    return ''
+    return null
   }
 }
 
@@ -436,10 +436,11 @@ export function createLanesSource(options = {}) {
   }
   const subOrchestrators = typeof options.subOrchestrators === 'function' ? options.subOrchestrators : () => []
   const worktreeRoots = new Set([pathKey(repoRoot)])
-  const mainCheckout = mainCheckoutOf(repoRoot)
+  const checkoutOf = options.mainCheckoutOf ?? mainCheckoutOf
+  const mainCheckout = checkoutOf(repoRoot)
   if (mainCheckout) worktreeRoots.add(pathKey(mainCheckout))
   const worktreeRunsShown = !roomRoot || worktreeRoots.has(pathKey(roomRoot))
-  const roomCheckout = roomRoot ? mainCheckoutOf(roomRoot) : ''
+  let roomCheckout = roomRoot ? checkoutOf(roomRoot) : ''
   const sameRepo = new Map()
   const quietMs = Number(options.quietMs ?? DEFAULT_QUIET_MS)
   const pollMs = Number(options.pollMs ?? DEFAULT_POLL_MS)
@@ -556,11 +557,13 @@ export function createLanesSource(options = {}) {
   }
 
   function inRoomRepo(project) {
-    if (!roomCheckout) return false
+    if (!roomCheckout && roomRoot) roomCheckout = checkoutOf(roomRoot)
+    if (!roomCheckout) return null
     const key = pathKey(project)
     if (!sameRepo.has(key)) {
-      const checkout = mainCheckoutOf(project)
-      sameRepo.set(key, Boolean(checkout) && pathKey(checkout) === pathKey(roomCheckout))
+      const checkout = checkoutOf(project)
+      if (!checkout) return null
+      sameRepo.set(key, pathKey(checkout) === pathKey(roomCheckout))
     }
     return sameRepo.get(key)
   }
@@ -708,10 +711,17 @@ export function createLanesSource(options = {}) {
     const meta = metaFor(path)
     const metaProject = meta?.project ?? ''
     const ownProject = metaProject !== '' && pathKey(metaProject) === pathKey(roomRoot)
-    if (metaProject !== '' && !ownProject && !inRoomRepo(metaProject)) {
-      waitingMeta.delete(key)
-      seen.add(key)
-      return
+    if (metaProject !== '' && !ownProject) {
+      const matches = inRoomRepo(metaProject)
+      if (matches === null) {
+        waitingMeta.set(key, { name, path })
+        return
+      }
+      if (!matches) {
+        waitingMeta.delete(key)
+        seen.add(key)
+        return
+      }
     }
     const agent = agentFor(name, meta, getAgentMap())
     if (metaProject === '' && (!agent || !worktreeRunsShown)) {

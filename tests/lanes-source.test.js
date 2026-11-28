@@ -10,7 +10,7 @@ import { gitPath } from '../server/programPath.js'
 import { buildActivities } from '../src/model/pipeline.js'
 import { makeTree } from '../src/model/paths.js'
 import { readFrames, startLaneBridge, waitFor } from './helpers/bridge.js'
-import { withoutRepoEnv } from './helpers/gitEnv.js'
+import { testGitEnv } from './helpers/gitEnv.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
 const realLanes = JSON.parse(readFileSync(new URL('../docs/agents/lanes.json', import.meta.url), 'utf8'))
@@ -44,7 +44,7 @@ function toolLine(path, { at = Date.now(), id = 'call-1', tool = 'read' } = {}) 
   })
 }
 
-function startSource({ runs, projectRoot = '', lanes, quietMs = 60000, pollMs = 20, repoRoot = projectRoot, now }) {
+function startSource({ runs, projectRoot = '', lanes, quietMs = 60000, pollMs = 20, scanMs, repoRoot = projectRoot, now }) {
   const frames = []
   const source = createLanesSource({
     folder: runs,
@@ -53,6 +53,7 @@ function startSource({ runs, projectRoot = '', lanes, quietMs = 60000, pollMs = 
     lanes,
     quietMs,
     pollMs,
+    ...(scanMs ? { scanMs } : {}),
     ...(now ? { now } : {}),
     onFrame: (frame) => frames.push(frame),
   })
@@ -81,7 +82,7 @@ function git(cwd, args) {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     windowsHide: true,
-    env: withoutRepoEnv(),
+    env: testGitEnv(),
   }).trim()
 }
 
@@ -847,7 +848,7 @@ describe('the V5 audit fixes in the lane source', () => {
     mkdirSync(other, { recursive: true })
     git(other, ['init'])
 
-    const { frames } = startSource({ runs, projectRoot: main, repoRoot: join(base, 'MachineRoom'), lanes: lanesFor({ opencode: join(base, 'MachineRoom-opencode') }) })
+    const { frames } = startSource({ runs, projectRoot: main, repoRoot: join(base, 'MachineRoom'), scanMs: 50, lanes: lanesFor({ opencode: join(base, 'MachineRoom-opencode') }) })
     writeFileSync(join(runs, 'opencode-elsewhere-20261024-140000.meta.json'), JSON.stringify({ project: other }))
     writeFileSync(join(runs, 'opencode-elsewhere-20261024-140000.log'), `${toolLine(`${other}\\src\\b.js`)}\n`)
     writeFileSync(join(runs, 'opencode-queue-20261024-140001.meta.json'), JSON.stringify({ project: worktree }))
@@ -857,6 +858,32 @@ describe('the V5 audit fixes in the lane source', () => {
       `${main.replace(/\\/g, '/')}/src/a.js`
     )
     expect(frames.some((frame) => frame.payload?.runId === 'run-opencode-elsewhere-20261024-140000')).toBe(false)
+  }, 60000)
+
+  it('retries a failed checkout lookup on the next scan', async () => {
+    const base = tempDir()
+    const runs = join(base, 'runs')
+    const main = join(base, 'project')
+    const worktree = join(base, 'worktree')
+    mkdirSync(runs, { recursive: true })
+    const log = 'opencode-retry-20261024-140001'
+    writeFileSync(join(runs, `${log}.meta.json`), JSON.stringify({ project: worktree }))
+    writeFileSync(join(runs, `${log}.log`), `${toolLine(`${worktree}/src/a.js`)}\n`)
+    const frames = []
+    let attempts = 0
+    const source = createLanesSource({
+      folder: runs, projectRoot: main, repoRoot: main,
+      lanes: lanesFor({ opencode: worktree }), scanMs: 50,
+      mainCheckoutOf: (folder) => folder === worktree && ++attempts === 1 ? null : main,
+      watchFolder: () => ({ on() {}, close() {} }),
+      onFrame: (frame) => frames.push(frame),
+    })
+    cleanups.push(() => source.stop())
+    source.start()
+    expect(logFrames(frames)).toHaveLength(0)
+    await waitFor(() => logFrames(frames).length === 1, { what: 'the retried project run' })
+    expect(attempts).toBe(2)
+    expect(logFrames(frames)).toHaveLength(1)
   })
 
   it('registers the lane parsers and agents when a lane is activated (X16)', async () => {

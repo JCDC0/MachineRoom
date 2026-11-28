@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A slow or failed git check no longer hides a project run in another worktree until a restart, and Main's stop waits up to five seconds for its lanes to go before it reports one still running (P764).
 - Roster edits refresh agent titles and models, and decimal model numbers no longer hide lane numbers (P759).
 - Test helpers raise default spawn, HTTP and end-to-end waits, add safe JSONL line reading and isolated git env, and slow tests use explicit readiness waits and retried temp cleanup (P763).
 - Test workers use separate temporary folders, and cleanup checks thread folders by process ID (P762).

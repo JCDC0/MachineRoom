@@ -86,7 +86,7 @@ const FAKE_RUNNER = [
   '  appendFileSync(state.calls, JSON.stringify({ lane, pid: process.pid, startedAt, ticket: process.env.MACHINEROOM_LANE_TICKET ?? "" }) + "\\n")',
   '}',
   'if (state.spawnSurvivorFor === lane && state.survivorScript) {',
-  '  const child = spawn(process.execPath, [state.survivorScript, state.survivorPidFile], { detached: true, stdio: "ignore", windowsHide: true })',
+  '  const child = spawn(process.execPath, [state.survivorScript, state.survivorPidFile, state.stopStarted, state.survivorDelay], { detached: true, stdio: "ignore", windowsHide: true })',
   '  child.unref()',
   '  while (!existsSync(state.survivorPidFile)) await new Promise((done) => setTimeout(done, 15))',
   '}',
@@ -94,9 +94,12 @@ const FAKE_RUNNER = [
 ].join('\n')
 
 const SURVIVOR_SCRIPT = [
-  "import { writeFileSync } from 'node:fs'",
+  "import { existsSync, writeFileSync } from 'node:fs'",
   'writeFileSync(process.argv[2], String(process.pid))',
-  'setTimeout(() => {}, 60000)',
+  'if (Number(process.argv[4]) > 0) {',
+  '  while (!existsSync(process.argv[3])) await new Promise((done) => setTimeout(done, 10))',
+  '  await new Promise((done) => setTimeout(done, Number(process.argv[4])))',
+  '} else setTimeout(() => {}, 60000)',
 ].join('\n')
 
 const cleanups = []
@@ -132,7 +135,7 @@ function lanePost(url, path, body, ticket) {
   })
 }
 
-async function makeRig({ ladder, stopRelease = '', stopBehavior = '', spawnSurvivorFor = '' } = {}) {
+async function makeRig({ ladder, stopRelease = '', stopBehavior = '', spawnSurvivorFor = '', survivorDelay = 0 } = {}) {
   const base = makeTempDir('mr-stop-tree-')
   const runs = join(base, 'runs')
   const projectRoot = join(base, 'project')
@@ -169,6 +172,7 @@ async function makeRig({ ladder, stopRelease = '', stopBehavior = '', spawnSurvi
       stopRelease,
       stopBehavior,
       spawnSurvivorFor,
+      survivorDelay,
       survivorScript,
       survivorPidFile,
     })
@@ -446,4 +450,14 @@ describe('POST /api/orchestrator/stop-tree', () => {
     expect(stopped.body.stoppedLanes).toEqual([])
     expect(stopped.body.stillRunning).toEqual(['inside1'])
   })
+
+  it('waits for a slow child to stop before reporting the lane', async () => {
+    const ladder = { subs: [{ id: 'scout', name: 'Scout', harness: 'claude', model: 'sonnet', lanes: ['inside1'], scope: ['src/**'], restricted: false, setBy: 'owner' }] }
+    const rig = await makeRig({ ladder, spawnSurvivorFor: 'inside1', survivorDelay: 300 })
+    expect((await tokenPost(rig.url, '/api/control/runs', { lane: 'inside1', task: 'Spawn child', allowDirty: true, confirmed: true }, rig.token('scout'))).status).toBe(202)
+    await waitFor(() => existsSync(rig.survivorPidFile), { what: 'child pid' })
+    const stopped = await tokenPost(rig.url, '/api/orchestrator/stop-tree', { id: 'scout', confirmed: true }, rig.token('scout'))
+    expect(stopped.body.stoppedLanes).toEqual(['inside1'])
+    expect(stopped.body.stillRunning).toEqual([])
+  }, SLOW_TEST_TIMEOUT_MS)
 })

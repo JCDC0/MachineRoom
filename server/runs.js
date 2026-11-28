@@ -1916,8 +1916,9 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
 
     let processesAfter = safeListProcesses()
     let byPidAfter = new Map((processesAfter ?? []).map((proc) => [proc.pid, proc]))
-    if (processesAfter === null || tracked.some((entry) => isTrackedLaneAlive(entry, processesAfter, byPidAfter))) {
-      await new Promise((done) => setTimeout(done, STOP_SETTLE_MS))
+    const stopDeadline = Date.now() + 5000
+    while ((processesAfter === null || tracked.some((entry) => isTrackedLaneAlive(entry, processesAfter, byPidAfter))) && Date.now() < stopDeadline) {
+      await new Promise((done) => setTimeout(done, Math.min(STOP_SETTLE_MS, Math.max(0, stopDeadline - Date.now()))))
       processesAfter = safeListProcesses()
       byPidAfter = new Map((processesAfter ?? []).map((proc) => [proc.pid, proc]))
     }
