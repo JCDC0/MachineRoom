@@ -499,12 +499,13 @@ export function agentTitle(agent, label = null) {
   let title = harness && (plain === harnessKey || plain === listed.toLowerCase()) ? harness : named
   if (harness && !title.toLowerCase().includes(harness.toLowerCase())) title = `${harness} ${title}`
   const number = /(\d+)$/.exec(key)?.[1]
-  if (number && !new RegExp(`(^|\\D)${number}(\\D|$)`).test(title)) title = `${title} ${number}`
+  if (number && !new RegExp(`(^|[^\\d.])${number}([^\\d.]|$)`).test(title)) title = `${title} ${number}`
   return title
 }
 
 export function agentModelText(rosterAgent, entry) {
-  return modelLabel({ model: entry?.model || rosterAgent?.model, effort: rosterAgent?.effort ?? entry?.effort })
+  const reported = entry?.model === (rosterAgent?.model ?? null) ? entry?.reportedModel : null
+  return modelLabel({ model: reported || rosterAgent?.model || entry?.model, effort: rosterAgent?.effort ?? entry?.effort })
 }
 
 export function doingText(entry) {

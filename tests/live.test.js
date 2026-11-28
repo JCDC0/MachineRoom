@@ -157,6 +157,13 @@ describe('the roster diff', () => {
     expect(diff.changed).toBe(false)
   })
 
+  it('detects edits to roster label fields', () => {
+    const before = { key: 'codex2', name: 'Coder', harness: 'codex', model: 'old', effort: 'low' }
+    for (const [field, value] of Object.entries({ name: 'New', harness: 'claude', model: 'new', effort: 'high' })) {
+      expect(diffRoster([before], [{ ...before, [field]: value }]).changed).toBe(true)
+    }
+  })
+
   it('reports a reorder of the same agents, since the slots follow the roster order', () => {
     const diff = diffRoster([lane('opencode'), lane('claude')], [lane('claude'), lane('opencode')])
     expect(diff.added).toEqual([])

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentModelText, agentTitle, doingText, modelLabel, nameLabel } from '../src/engine/agents.js'
-import { apply, createState } from '../src/model/state.js'
+import { addAgents, apply, createState } from '../src/model/state.js'
 
 describe('agent name label', () => {
   it('answers a short name in capitals', () => {
@@ -87,15 +87,20 @@ describe('modelLabel', () => {
 })
 
 describe('agentModelText', () => {
-  it('takes the model a session reported first and the roster model otherwise', () => {
-    const roster = [{ key: 'claude-session', name: 'Claude Code session' }]
-    const state = createState({ files: [], dirs: [], created: [] }, roster)
-    const entry = state.agents.get('claude-session')
-    expect(agentModelText(roster[0], entry)).toBe('')
-    apply(state, { type: 'agent.model', agent: 'claude-session', model: 'claude-opus-5-5', time: 1 })
-    expect(agentModelText(roster[0], entry)).toBe('CLAUDE-OPUS-5-5')
-    expect(agentModelText({ key: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }, entry)).toBe('CLAUDE-OPUS-5-5 · HIGH')
-    expect(agentModelText({ key: 'codex3', model: 'gpt-6.2-sol', effort: 'high' }, null)).toBe('GPT-6.2-SOL · HIGH')
+  it('uses a report until the roster model changes, then accepts a later report', () => {
+    const roster = { key: 'claude-session', name: 'Claude Code session', model: 'old', effort: 'low' }
+    const state = createState({ files: [], dirs: [], created: [] }, [roster])
+    const entry = state.agents.get(roster.key)
+    apply(state, { type: 'agent.model', agent: roster.key, model: 'reported', time: 1 })
+    expect(agentModelText(roster, entry)).toBe('REPORTED · LOW')
+    const next = { ...roster, model: 'new' }
+    addAgents(state, [next])
+    expect(agentModelText(next, entry)).toBe('NEW · LOW')
+    apply(state, { type: 'agent.model', agent: roster.key, model: 'later', time: 2 })
+    expect(agentModelText(next, entry)).toBe('LATER · LOW')
+    addAgents(state, [roster])
+    expect(agentModelText(roster, entry)).toBe('OLD · LOW')
+    expect(agentModelText({ model: 'gpt-6.2-sol', effort: 'high' }, null)).toBe('GPT-6.2-SOL · HIGH')
   })
 })
 
@@ -120,6 +125,8 @@ describe('agentTitle', () => {
 
   it('keeps the lane number when the label holds another number', () => {
     expect(agentTitle({ key: 'codex2', name: 'codex2', harness: 'codex' }, 'Neon 7')).toBe('Codex Neon 7 2')
+    expect(agentTitle({ key: 'codex2', name: 'codex2', harness: 'codex' }, 'GPT-6.2')).toBe('Codex GPT-6.2 2')
+    expect(agentTitle({ key: 'codex2', name: 'codex2', harness: 'codex' }, '2.5')).toBe('Codex 2.5 2')
     expect(agentTitle({ key: 'codex12', name: 'codex12', harness: 'codex' }, 'Codex 2')).toBe('Codex 2 12')
   })
 

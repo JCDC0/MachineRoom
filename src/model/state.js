@@ -29,6 +29,7 @@ function makeAgent(key, name, parent = null, depth = 0, runId = null, source = n
     id: typeof source?.id === 'string' ? source.id : null,
     harness: typeof source?.harness === 'string' ? source.harness : null,
     model: typeof source?.model === 'string' ? source.model : null,
+    reportedModel: null,
     status: 'idle',
     runId,
     spawnRunId: runId,
@@ -102,6 +103,13 @@ export function addAgents(state, list) {
     if (typeof agent.key !== 'string' || agent.key === '') continue
     if (!state.agents.has(agent.key)) {
       state.agents.set(agent.key, makeAgent(agent.key, agent.name, null, 0, null, agent))
+    } else if (Object.hasOwn(agent, 'model')) {
+      const entry = state.agents.get(agent.key)
+      const model = typeof agent.model === 'string' ? agent.model : null
+      if (entry.model !== model) {
+        entry.model = model
+        entry.reportedModel = null
+      }
     }
   }
 }
@@ -270,7 +278,7 @@ export function apply(state, activity) {
       finishChild(state, agent, activity)
       break
     case 'agent.model':
-      if (typeof activity.model === 'string' && activity.model) agent.model = activity.model
+      if (typeof activity.model === 'string' && activity.model) agent.reportedModel = activity.model
       break
     case 'run.queued':
       agent.status = 'queued'
