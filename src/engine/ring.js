@@ -241,22 +241,7 @@ export function layoutRing(entries, options = {}) {
     const spot = tagPosition(ringPoint(radius, angle), node, slot)
     positions.set(path, keepPlace(previous, path, lifted(spot, sprayed, path)))
   })
-  const angleOf = smallRingNow ? smallRingAngle : ringAngle
-  const overflowAngle = (angleOf(ringCount - 2, ringCount) + angleOf(ringCount - 1, ringCount)) / 2
-  const deepestChildStep = Math.max(0, ...ringTops.map((path) => {
-    const count = children.get(path).length
-    return count ? shotgunOffset(count - 1, count, spacing, radius).radiusStep : 0
-  }))
-  const overflowRadius = radius + deepestChildStep
-  overflow.forEach((path, index) => {
-    const node = nodes.get(path)
-    const off = shotgunOffset(index, overflow.length, spacing, overflowRadius)
-    const slot = `${ringSlot}>spray:${overflowRadius.toFixed(3)}>${index}/${overflow.length}${sprayedAt(sprayed, path) ? ':spray' : ''}`
-    const spot = tagPosition(ringPoint(overflowRadius + off.radiusStep, overflowAngle + off.angleOffset), node, slot)
-    positions.set(path, keepPlace(previous, path, lifted(spot, sprayed, path)))
-  })
-
-  const queue = [...tops]
+  const queue = [...ringTops]
   function placeChildren(parentPath) {
     const parent = positions.get(parentPath)
     const parentSpot = ringOf(parent)
@@ -273,5 +258,22 @@ export function layoutRing(entries, options = {}) {
     })
   }
   for (let at = 0; at < queue.length; at += 1) placeChildren(queue[at])
+
+  if (overflow.length) {
+    const angleOf = smallRingNow ? smallRingAngle : ringAngle
+    const overflowAngle = (angleOf(ringCount - 2, ringCount) + angleOf(ringCount - 1, ringCount)) / 2
+    let overflowRadius = radius
+    for (const spot of positions.values()) overflowRadius = Math.max(overflowRadius, ringOf(spot).radius)
+    overflow.forEach((path, index) => {
+      const node = nodes.get(path)
+      const off = shotgunOffset(index, overflow.length, spacing, overflowRadius)
+      const slot = `${ringSlot}>spray:${overflowRadius.toFixed(3)}>${index}/${overflow.length}${sprayedAt(sprayed, path) ? ':spray' : ''}`
+      const spot = tagPosition(ringPoint(overflowRadius + off.radiusStep, overflowAngle + off.angleOffset), node, slot)
+      positions.set(path, keepPlace(previous, path, lifted(spot, sprayed, path)))
+    })
+    queue.length = 0
+    queue.push(...overflow)
+    for (let at = 0; at < queue.length; at += 1) placeChildren(queue[at])
+  }
   return positions
 }
