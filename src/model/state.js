@@ -103,7 +103,7 @@ export function addAgents(state, list) {
     if (typeof agent.key !== 'string' || agent.key === '') continue
     if (!state.agents.has(agent.key)) {
       state.agents.set(agent.key, makeAgent(agent.key, agent.name, null, 0, null, agent))
-    } else {
+    } else if (Object.hasOwn(agent, 'model')) {
       const entry = state.agents.get(agent.key)
       const model = typeof agent.model === 'string' ? agent.model : null
       if (entry.model !== model) {
