@@ -243,11 +243,16 @@ export function layoutRing(entries, options = {}) {
   })
   const angleOf = smallRingNow ? smallRingAngle : ringAngle
   const overflowAngle = (angleOf(ringCount - 2, ringCount) + angleOf(ringCount - 1, ringCount)) / 2
+  const deepestChildStep = Math.max(0, ...ringTops.map((path) => {
+    const count = children.get(path).length
+    return count ? shotgunOffset(count - 1, count, spacing, radius).radiusStep : 0
+  }))
+  const overflowRadius = radius + deepestChildStep
   overflow.forEach((path, index) => {
     const node = nodes.get(path)
-    const off = shotgunOffset(index, overflow.length, spacing, radius)
-    const slot = `${ringSlot}>spray>${index}/${overflow.length}${sprayedAt(sprayed, path) ? ':spray' : ''}`
-    const spot = tagPosition(ringPoint(radius + off.radiusStep, overflowAngle + off.angleOffset), node, slot)
+    const off = shotgunOffset(index, overflow.length, spacing, overflowRadius)
+    const slot = `${ringSlot}>spray:${overflowRadius.toFixed(3)}>${index}/${overflow.length}${sprayedAt(sprayed, path) ? ':spray' : ''}`
+    const spot = tagPosition(ringPoint(overflowRadius + off.radiusStep, overflowAngle + off.angleOffset), node, slot)
     positions.set(path, keepPlace(previous, path, lifted(spot, sprayed, path)))
   })
 

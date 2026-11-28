@@ -127,6 +127,53 @@ describe('the flat ring', () => {
     }
   })
 
+  it('keeps overflow clear of the ring and its children at each spacing', () => {
+    const size = cardSize({ ...filesView(6), maxFiles: 6 })
+    const entries = [...topTree(14), ...['top-010/only', 'top-011/only'].map((path) => ({ path, ...size }))]
+    const floor = Math.hypot(size.width, size.height) + 2 * FOLDER_DRIFT_RADIUS
+    for (const spacing of [600, 1200, 2000]) {
+      const placed = layoutRing(entries, { spacing })
+      for (const path of ['top-012', 'top-013']) {
+        const card = placed.get(path)
+        for (const [otherPath, other] of placed) {
+          if (otherPath === path) continue
+          const distance = Math.hypot(card.x - other.x, card.z - other.z)
+          expect(distance, [spacing, path, otherPath].join(': ')).toBeGreaterThanOrEqual(floor - EPS)
+        }
+      }
+    }
+  })
+
+  it('records the gap between children of adjacent tops at minimum spacing', () => {
+    const entries = [...topTree(12), ...['top-000/a', 'top-000/b', 'top-001/a', 'top-001/b'].map((path) => ({ path, ...FILES }))]
+    const placed = layoutRing(entries, { spacing: 600 })
+    const a = placed.get('top-000/b')
+    const b = placed.get('top-001/a')
+    expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeCloseTo(343.6, 1)
+  })
+
+  it('puts overflow past the deepest row of a top child fan', () => {
+    const size = cardSize({ ...filesView(6), maxFiles: 6 })
+    const kids = Array.from({ length: 20 }, (_, index) => ({ path: 'top-010/c' + String(index).padStart(2, '0'), ...size }))
+    const entries = [...topTree(14), ...kids]
+    const placed = layoutRing(entries, { spacing: 600 })
+    const floor = Math.hypot(size.width, size.height) + 2 * FOLDER_DRIFT_RADIUS
+    for (const path of ['top-012', 'top-013']) {
+      for (const kid of kids) {
+        const a = placed.get(path)
+        const b = placed.get(kid.path)
+        expect(Math.hypot(a.x - b.x, a.z - b.z), kid.path).toBeGreaterThanOrEqual(floor - EPS)
+      }
+    }
+  })
+
+  it('moves the overflow band when a top gains children', () => {
+    const entries = topTree(14)
+    const before = layoutRing(entries)
+    const after = layoutRing([...entries, { path: 'top-010/only', ...FILES }], { previous: before })
+    expect(ringOf(after.get('top-012')).radius).toBeGreaterThan(ringOf(before.get('top-012')).radius)
+  })
+
   it('keeps the base ring still when the overflow grows', () => {
     const before = layoutRing(topTree(13))
     const after = layoutRing(topTree(16), { previous: before })
