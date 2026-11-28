@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { activeLanesFileFor, writeActiveLanes } from '../server/active-lanes.js'
@@ -7,8 +7,10 @@ import { createBridge } from '../server/index.js'
 import { killTree } from '../server/processTree.js'
 import { gitPath } from '../server/programPath.js'
 import { worktreeFor } from '../src/briefs/run.js'
-import { getJson, waitFor } from './helpers/bridge.js'
+import { getJson, readJsonLines, waitFor } from './helpers/bridge.js'
+import { TEST_GIT_ARGS, testGitEnv } from './helpers/gitEnv.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { E2E_WAIT_MS } from './helpers/timeout.js'
 
 const dirs = []
 const servers = []
@@ -21,6 +23,8 @@ function tempDir(prefix) {
 }
 
 function fakeCodexLaneScript(git) {
+  const gitEnvJson = JSON.stringify(testGitEnv({}))
+  const gitArgsJson = JSON.stringify(TEST_GIT_ARGS)
   return `'use strict'
 const { execFileSync } = require('node:child_process')
 const { readFileSync, writeFileSync } = require('node:fs')
@@ -32,8 +36,9 @@ const existing = (() => {
   try { return readFileSync(outFile, 'utf8') } catch { return '' }
 })()
 writeFileSync(outFile, existing + prompt + '\\n')
-execFileSync(${JSON.stringify(git)}, ['add', 'ladder-work.txt'], { cwd: process.cwd() })
-execFileSync(${JSON.stringify(git)}, ['commit', '-m', 'Fake codex lane commit'], { cwd: process.cwd() })
+const gitEnv = { ...process.env, ...${gitEnvJson} }
+execFileSync(${JSON.stringify(git)}, [...${gitArgsJson}, 'add', 'ladder-work.txt'], { cwd: process.cwd(), env: gitEnv })
+execFileSync(${JSON.stringify(git)}, [...${gitArgsJson}, 'commit', '-m', 'Fake codex lane commit'], { cwd: process.cwd(), env: gitEnv })
 const lines = [
   { type: 'thread.started', thread_id: 'thr_lane_1' },
   { type: 'item.started', item: { id: 'item_1', type: 'command_execution', command: 'apply edit', status: 'in_progress' } },
@@ -47,14 +52,17 @@ for (const line of lines) process.stdout.write(JSON.stringify(line) + '\\n')
 }
 
 function fakeOpencodeLaneScript(git) {
+  const gitEnvJson = JSON.stringify(testGitEnv({}))
+  const gitArgsJson = JSON.stringify(TEST_GIT_ARGS)
   return `'use strict'
 const { execFileSync } = require('node:child_process')
 const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const outFile = join(process.cwd(), 'opencode-work.txt')
 writeFileSync(outFile, 'opencode output\\n')
-execFileSync(${JSON.stringify(git)}, ['add', 'opencode-work.txt'], { cwd: process.cwd() })
-execFileSync(${JSON.stringify(git)}, ['commit', '-m', 'Fake opencode lane commit'], { cwd: process.cwd() })
+const gitEnv = { ...process.env, ...${gitEnvJson} }
+execFileSync(${JSON.stringify(git)}, [...${gitArgsJson}, 'add', 'opencode-work.txt'], { cwd: process.cwd(), env: gitEnv })
+execFileSync(${JSON.stringify(git)}, [...${gitArgsJson}, 'commit', '-m', 'Fake opencode lane commit'], { cwd: process.cwd(), env: gitEnv })
 const sid = 'ses_lane_opencode'
 const lines = [
   { type: 'step_start', timestamp: 1, sessionID: sid, part: { type: 'step-start' } },
@@ -203,24 +211,17 @@ function makeProject() {
   mkdirSync(project, { recursive: true })
   mkdirSync(runs, { recursive: true })
   const git = gitPath()
-  execFileSync(git, ['init', '-b', 'main'], { cwd: project })
-  execFileSync(git, ['config', 'user.name', 'Test'], { cwd: project })
-  execFileSync(git, ['config', 'user.email', 'test@example.com'], { cwd: project })
+  const gitOpts = { cwd: project, env: testGitEnv() }
+  execFileSync(git, [...TEST_GIT_ARGS, 'init', '-b', 'main'], gitOpts)
+  execFileSync(git, [...TEST_GIT_ARGS, 'config', 'user.name', 'Test'], gitOpts)
+  execFileSync(git, [...TEST_GIT_ARGS, 'config', 'user.email', 'test@example.com'], gitOpts)
   writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'ladder-test', private: true }, null, 2))
   writeFileSync(join(project, 'README.md'), 'ladder test project\n')
   writeFileSync(join(project, 'exec'), fakeCodexLaneScript(git))
   writeFileSync(join(project, 'run'), fakeOpencodeLaneScript(git))
-  execFileSync(git, ['add', '.'], { cwd: project })
-  execFileSync(git, ['commit', '-m', 'Initial commit'], { cwd: project })
+  execFileSync(git, [...TEST_GIT_ARGS, 'add', '.'], gitOpts)
+  execFileSync(git, [...TEST_GIT_ARGS, 'commit', '-m', 'Initial commit'], gitOpts)
   return { root, project, runs, git }
-}
-
-function readRecords(path) {
-  if (!existsSync(path)) return []
-  return readFileSync(path, 'utf8')
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => JSON.parse(line))
 }
 
 async function postAsPage(url, path, body) {
@@ -340,11 +341,11 @@ describe('ladder end to end on non-Claude harnesses', { timeout: 120000 }, () =>
     expect(sendRes.status).toBe(202)
 
     await waitFor(() => {
-      const entries = readRecords(orchLog)
+      const entries = readJsonLines(orchLog)
       return entries.some((entry) => entry.role === 'sub' && entry.action === 'inside_run')
-    }, { timeoutMs: 12000, what: 'codex sub starts sector lane run' })
+    }, { timeoutMs: E2E_WAIT_MS, what: 'codex sub starts sector lane run' })
 
-    const recordsAfterStart = readRecords(orchLog)
+    const recordsAfterStart = readJsonLines(orchLog)
     const outsideAttempt = recordsAfterStart.find((entry) => entry.role === 'sub' && entry.action === 'outside_run')
     expect(outsideAttempt.outside).toEqual(expect.objectContaining({ status: 403 }))
     const insideAttempt = recordsAfterStart.find((entry) => entry.role === 'sub' && entry.action === 'inside_run')
@@ -354,9 +355,9 @@ describe('ladder end to end on non-Claude harnesses', { timeout: 120000 }, () =>
     expect(subFirstTurn.argsPrefix.slice(0, 2)).toEqual(['exec', '--json'])
 
     await waitFor(() => {
-      const entries = readRecords(orchLog)
+      const entries = readJsonLines(orchLog)
       return entries.some((entry) => entry.role === 'sub' && entry.isWake === true)
-    }, { timeoutMs: 15000, what: 'lane run end wakes codex sub' })
+    }, { timeoutMs: E2E_WAIT_MS, what: 'lane run end wakes codex sub' })
 
     const worktreeFile = join(worktreeFor(project, 'codex'), 'ladder-work.txt')
     expect(existsSync(worktreeFile)).toBe(true)
@@ -370,7 +371,7 @@ describe('ladder end to end on non-Claude harnesses', { timeout: 120000 }, () =>
         (msg) => msg.from === 'orchestrator' && msg.text.includes('MAIN_ACK: received FINAL_SUB_REPORT'),
       )
       return Boolean(hasSubAnswer && hasMainAck)
-    }, { timeoutMs: 15000, what: 'sub:coder final answer reaches main orchestrator' })
+    }, { timeoutMs: E2E_WAIT_MS, what: 'sub:coder final answer reaches main orchestrator' })
 
     const mainState = await getJson(`${url}/api/orchestrator`)
     const subState = await getJson(`${url}/api/orchestrator?id=coder`)
@@ -378,7 +379,7 @@ describe('ladder end to end on non-Claude harnesses', { timeout: 120000 }, () =>
     expect(mainState.body.messages.filter((msg) => msg.from === 'room')).toEqual([])
     expect(mainState.body.messages.some((msg) => msg.from === 'sub:coder' && msg.text.includes('FINAL_SUB_REPORT'))).toBe(true)
 
-    const runsRecords = readRecords(join(runs, 'runs.jsonl'))
+    const runsRecords = readJsonLines(join(runs, 'runs.jsonl'))
     const laneRecord = runsRecords.find((record) => record.lane === 'codex')
     expect(laneRecord).toEqual(
       expect.objectContaining({
@@ -408,11 +409,11 @@ describe('ladder end to end on non-Claude harnesses', { timeout: 120000 }, () =>
     expect(subPromptRes.status).toBe(202)
 
     await waitFor(() => {
-      const entries = readRecords(orchLog)
+      const entries = readJsonLines(orchLog)
       return entries.some((entry) => entry.role === 'sub' && entry.action === 'inside_run_second')
     }, { timeoutMs: 12000, what: 'codex sub starts both sector lanes' })
 
-    const entries = readRecords(orchLog)
+    const entries = readJsonLines(orchLog)
     const outsideAttempt = entries.find((entry) => entry.role === 'sub' && entry.action === 'outside_run')
     const firstAttempt = entries.find((entry) => entry.role === 'sub' && entry.action === 'inside_run')
     const secondAttempt = entries.find((entry) => entry.role === 'sub' && entry.action === 'inside_run_second')
@@ -423,7 +424,7 @@ describe('ladder end to end on non-Claude harnesses', { timeout: 120000 }, () =>
     await waitFor(() => {
       const fileA = join(worktreeFor(project, 'codex'), 'ladder-work.txt')
       const fileB = join(worktreeFor(project, 'codex2'), 'ladder-work.txt')
-      const runsRecords = readRecords(join(runs, 'runs.jsonl'))
+      const runsRecords = readJsonLines(join(runs, 'runs.jsonl'))
       return (
         existsSync(fileA) &&
         existsSync(fileB) &&

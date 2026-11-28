@@ -59,8 +59,9 @@ import {
 } from '../server/orchestrator.js'
 import { briefProblems } from '../src/briefs/run.js'
 import { gitPath } from '../server/programPath.js'
-import { getJson } from './helpers/bridge.js'
-import { makeTempDir } from './helpers/tempRoot.js'
+import { getJson, readJsonLines, waitFor } from './helpers/bridge.js'
+import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { SLOW_TEST_TIMEOUT_MS, SPAWN_WAIT_MS } from './helpers/timeout.js'
 import { isHarnessAvailable } from '../server/agents-config.js'
 const assumeInstalled = (key, options) => key === 'claude' || key === 'opencode' || isHarnessAvailable(key, options)
 
@@ -197,31 +198,6 @@ function sleep(ms) {
   return new Promise((resolveWait) => setTimeout(resolveWait, ms))
 }
 
-async function waitFor(check, timeoutMs = 15000, what = 'the orchestrator') {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const value = await check()
-    if (value) return value
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`)
-    await sleep(15)
-  }
-}
-
-function readLines(file) {
-  if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8')
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== '')
-    .map((line) => {
-      try {
-        return JSON.parse(line)
-      } catch {
-        return null
-      }
-    })
-    .filter(Boolean)
-}
-
 const FAKE_AGENT_SCRIPT = [
   "import { appendFileSync } from 'node:fs'",
   'const args = process.argv.slice(2)',
@@ -316,7 +292,7 @@ function makeRig({ prompt = PROMPT, mode = 'reply', lanes = LANES, harness = 'cl
     masked,
     orchestrator,
     spawned,
-    calls: () => readLines(callsFile),
+    calls: () => readJsonLines(callsFile),
     answer: () => orchestrator.answer(),
     send(text) {
       return orchestrator.send({ text, confirmed: true })
@@ -325,14 +301,14 @@ function makeRig({ prompt = PROMPT, mode = 'reply', lanes = LANES, harness = 'cl
   cleanups.push(async () => {
     orchestrator.close()
     await sleep(20)
-    rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    removeTempDir(base)
   })
   return rig
 }
 
-async function waitIdle(rig, count, timeoutMs = 15000) {
+async function waitIdle(rig, count, timeoutMs = SPAWN_WAIT_MS) {
   try {
-    await waitFor(() => rig.answer().state === 'idle' && rig.calls().length === count, timeoutMs, `turn ${count} to end`)
+    await waitFor(() => rig.answer().state === 'idle' && rig.calls().length === count, { timeoutMs, what: `turn ${count} to end` })
   } catch (error) {
     error.message += ` State ${rig.answer().state}, ${rig.calls().length} calls.`
     throw error
@@ -366,7 +342,7 @@ function restoreRig(rig, { mode = 'reply', file = 'calls-restored.jsonl' } = {})
   return {
     orchestrator,
     callsFile,
-    calls: () => readLines(callsFile),
+    calls: () => readJsonLines(callsFile),
     answer: () => orchestrator.answer(),
     masked,
   }
@@ -460,7 +436,7 @@ function branchSetup(tag) {
       cleanups.push(async () => {
         orchestrator.close()
         await sleep(20)
-        rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+        removeTempDir(base)
       })
       return orchestrator
     },
@@ -468,7 +444,7 @@ function branchSetup(tag) {
 }
 
 function recordsOf(rig) {
-  return readLines(join(rig.runs, 'runs.jsonl'))
+  return readJsonLines(join(rig.runs, 'runs.jsonl'))
 }
 
 function frame(runId, status, lane = 'opencode7') {
@@ -613,8 +589,7 @@ describe('one orchestrator turn', () => {
     rig.send('Go.')
     await waitFor(
       () => rig.answer().messages[0]?.work?.steps?.length === 2,
-      15000,
-      'the working line to reach its second step'
+      { timeoutMs: 15000, what: 'the working line to reach its second step' }
     )
     const work = rig.answer().messages[0].work
     expect(work.state).toBe('working')
@@ -627,7 +602,7 @@ describe('one orchestrator turn', () => {
 
   it('starts a Codex orchestrator from the app program when codex is not on PATH', async () => {
     const localAppData = makeTempDir('mr-orchestrator-codex-')
-    cleanups.push(() => rmSync(localAppData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+    cleanups.push(() => removeTempDir(localAppData))
     const program = join(localAppData, 'OpenAI', 'Codex', 'bin', '0123456789abcdef', 'codex.exe')
     mkdirSync(dirname(program), { recursive: true })
     writeFileSync(program, '')
@@ -643,7 +618,7 @@ describe('one orchestrator turn', () => {
 
   it('starts a Codex sub orchestrator from the app program when its bin is codex', async () => {
     const localAppData = makeTempDir('mr-sub-orchestrator-codex-')
-    cleanups.push(() => rmSync(localAppData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+    cleanups.push(() => removeTempDir(localAppData))
     const program = join(localAppData, 'OpenAI', 'Codex', 'bin', '0123456789abcdef', 'codex.exe')
     mkdirSync(dirname(program), { recursive: true })
     writeFileSync(program, '')
@@ -789,7 +764,7 @@ describe('one orchestrator turn', () => {
     expect(existsSync(scratch)).toBe(false)
 
     rig.send('Plan the work.')
-    await waitFor(() => existsSync(scratch), 15000, 'the scratch folder')
+    await waitFor(() => existsSync(scratch), { timeoutMs: 15000, what: 'the scratch folder' })
     await waitIdle(rig, 1)
 
     const instruction = valueAfter(rig.calls()[0].args, '--append-system-prompt')
@@ -1136,7 +1111,7 @@ describe('autocompact', () => {
     const rig = makeRig()
     rig.behaviour.input = 160000
     rig.send('Build the room.')
-    await waitFor(() => rig.calls().length === 2 && rig.answer().state === 'idle', 15000, 'the compacted session')
+    await waitFor(() => rig.calls().length === 2 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the compacted session' })
 
     const calls = rig.calls()
     const sessionId = valueAfter(calls[0].args, '--session-id')
@@ -1160,7 +1135,7 @@ describe('autocompact', () => {
     rig.behaviour.cacheRead = 0
     rig.behaviour.cacheWrite = 0
     rig.send('And then run the tests.')
-    await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', 15000, 'the turn after compaction')
+    await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the turn after compaction' })
     const next = rig.calls()[2].args
     expect(next).not.toContain('--resume')
     const nextSession = valueAfter(next, '--session-id')
@@ -1177,7 +1152,7 @@ describe('autocompact', () => {
     })
     rig.behaviour.input = 180000
     rig.send('Build the room.')
-    await waitFor(() => rig.calls().length === 1 && rig.answer().state === 'idle', 15000, 'the turn to end')
+    await waitFor(() => rig.calls().length === 1 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the turn to end' })
     expect(rig.calls()).toHaveLength(1)
     expect(rig.answer()).toMatchObject({ contextTokens: 180000, autocompact: false, autocompactPercent: 80 })
     expect(rig.answer().messages.some((message) => message.text === COMPACTED_MESSAGE)).toBe(false)
@@ -1192,7 +1167,7 @@ describe('autocompact', () => {
     })
     rig.behaviour.input = 130000
     rig.send('Build the room.')
-    await waitFor(() => rig.calls().length === 2 && rig.answer().state === 'idle', 15000, 'the compacted session')
+    await waitFor(() => rig.calls().length === 2 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the compacted session' })
     expect(rig.calls()).toHaveLength(2)
     expect(rig.answer().autocompactValue).toBe(60)
   })
@@ -1208,7 +1183,7 @@ describe('autocompact', () => {
     expect(rig.answer()).toMatchObject({ autocompactMode: 'tokens', autocompactValue: 30000 })
     rig.behaviour.input = 35000
     rig.send('Build the room in tokens mode.')
-    await waitFor(() => rig.calls().length === 2 && rig.answer().state === 'idle', 15000, 'the compacted tokens session')
+    await waitFor(() => rig.calls().length === 2 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the compacted tokens session' })
     expect(rig.calls()).toHaveLength(2)
   })
 
@@ -1233,7 +1208,7 @@ describe('autocompact', () => {
 
     rig.behaviour.input = 500000
     rig.send('Claude turn reaching 500,000 tokens.')
-    await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', 15000, 'the compacted Claude session')
+    await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the compacted Claude session' })
 
     const calls = rig.calls()
     expect(calls).toHaveLength(3)
@@ -1249,7 +1224,7 @@ describe('autocompact', () => {
 
     rig.behaviour.input = 12
     rig.send('Turn after Claude compaction.')
-    await waitFor(() => rig.calls().length === 4 && rig.answer().state === 'idle', 15000, 'the turn after compaction')
+    await waitFor(() => rig.calls().length === 4 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the turn after compaction' })
 
     const nextCalls = rig.calls()
     expect(nextCalls).toHaveLength(4)
@@ -1273,7 +1248,7 @@ describe('autocompact', () => {
     rig.behaviour.input = 725456
 
     rig.send('First turn with multiple calls summing past 100,000 tokens.')
-    await waitFor(() => rig.calls().length === 1 && rig.answer().state === 'idle', 15000, 'the first turn to finish')
+    await waitFor(() => rig.calls().length === 1 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the first turn to finish' })
 
     expect(rig.calls()).toHaveLength(1)
     expect(rig.answer()).toMatchObject({
@@ -1296,7 +1271,7 @@ describe('autocompact', () => {
     rig.behaviour.input = 800000
 
     rig.send('Second turn whose last call passes the threshold.')
-    await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', 15000, 'the compacted turn')
+    await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the compacted turn' })
 
     expect(rig.calls()).toHaveLength(3)
     expect(rig.calls()[1].args).toContain('--resume')
@@ -1325,7 +1300,7 @@ describe('autocompact', () => {
 
     rig.behaviour.input = 500000
     rig.send('OpenCode turn reaching 500,000 tokens.')
-    await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', 15000, 'the compacted OpenCode session')
+    await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the compacted OpenCode session' })
 
     const calls = rig.calls()
     expect(calls).toHaveLength(3)
@@ -1342,7 +1317,7 @@ describe('autocompact', () => {
     rig.behaviour.input = 12
     rig.behaviour.sessionId = 'ses_fake_second'
     rig.send('Turn after OpenCode compaction.')
-    await waitFor(() => rig.calls().length === 4 && rig.answer().state === 'idle', 15000, 'the turn after OpenCode compaction')
+    await waitFor(() => rig.calls().length === 4 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the turn after OpenCode compaction' })
 
     const nextCalls = rig.calls()
     expect(nextCalls).toHaveLength(4)
@@ -1367,7 +1342,7 @@ describe('autocompact', () => {
     rig.orchestrator.setAutocompact({ rules: 'Track open runs and PRs.', confirmed: true })
     rig.behaviour.input = 165000
     rig.send('Work on the project.')
-    await waitFor(() => rig.calls().length === 2 && rig.answer().state === 'idle', 15000, 'the compacted session')
+    await waitFor(() => rig.calls().length === 2 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the compacted session' })
     expect(rig.calls()[1].args[1]).toBe(`${COMPACT_PROMPT}\n\nKeep these in the summary:\nTrack open runs and PRs.`)
   })
 
@@ -1469,7 +1444,7 @@ describe('autocompact', () => {
     const rig = makeRig()
     rig.behaviour.input = 170000
     rig.send('Turn 1: initial message.')
-    await waitFor(() => rig.calls().length === 2 && rig.answer().state === 'idle', 15000, 'initial compaction')
+    await waitFor(() => rig.calls().length === 2 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'initial compaction' })
 
     expect(rig.calls()).toHaveLength(2)
     await sleep(200)
@@ -1478,7 +1453,7 @@ describe('autocompact', () => {
 
     rig.behaviour.input = 12
     rig.send('Turn 3: next owner turn.')
-    await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', 15000, 'turn after compaction')
+    await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'turn after compaction' })
     expect(rig.calls()).toHaveLength(3)
   })
 
@@ -1491,7 +1466,7 @@ describe('autocompact', () => {
 
     rig.behaviour.mode = 'hold'
     rig.send('Start turn')
-    await waitFor(() => rig.answer().state === 'working', 5000, 'turn to start')
+    await waitFor(() => rig.answer().state === 'working', { timeoutMs: 5000, what: 'turn to start' })
 
     expect(rig.orchestrator.compact({ confirmed: true })).toEqual({
       status: 409,
@@ -1616,7 +1591,7 @@ describe('waking the orchestrator', () => {
     const sub = makeRig({ id: 'team-1' })
     write(sub, 'opencode7-queue-20261029-120000-1', 'team-1')
     sub.orchestrator.onFrame(frame('run-opencode7-queue-20261029-120000-1', 'succeeded'))
-    await waitFor(() => sub.calls().length === 1, 15000, 'the sub turn to start')
+    await waitFor(() => sub.calls().length === 1, { timeoutMs: 15000, what: 'the sub turn to start' })
 
     const main = makeRig()
     write(main, 'opencode7-queue-20261029-120001-1', '')
@@ -1651,7 +1626,7 @@ describe('waking the orchestrator', () => {
     )
 
     main.orchestrator.onFrame(frame('run-opencode7-del-1', 'succeeded'))
-    await waitFor(() => main.calls().length === 1, 15000, 'the main orchestrator to wake for deleted sub run')
+    await waitFor(() => main.calls().length === 1, { timeoutMs: 15000, what: 'the main orchestrator to wake for deleted sub run' })
     await waitIdle(main, 1)
 
     const roomMessage = main.answer().messages.find((m) => m.from === 'room' && m.text.includes('Run opencode7-del-1 on lane opencode7 ended: succeeded.'))
@@ -1673,7 +1648,7 @@ describe('waking the orchestrator', () => {
         record: { lane: 'opencode7', startedBy: '', note: longNote },
       },
     })
-    await waitFor(() => rig.calls().length === 1, 15000, 'the refused run turn')
+    await waitFor(() => rig.calls().length === 1, { timeoutMs: 15000, what: 'the refused run turn' })
     await waitIdle(rig, 1)
     const first = rig.answer().messages.find((m) => m.from === 'room')
     expect(first).toBeDefined()
@@ -1692,7 +1667,7 @@ describe('waking the orchestrator', () => {
         record: { lane: 'opencode7', startedBy: '' },
       },
     })
-    await waitFor(() => rig.calls().length === 2, 15000, 'the second refused run turn')
+    await waitFor(() => rig.calls().length === 2, { timeoutMs: 15000, what: 'the second refused run turn' })
     await waitIdle(rig, 2)
     const second = rig.answer().messages.filter((m) => m.from === 'room')[1]
     expect(second.text).toBe(`${prefix}no reason given`)
@@ -1709,8 +1684,7 @@ describe('waking the orchestrator', () => {
     rig.orchestrator.onFrame(frame('run-opencode7-merge-wait', 'succeeded'), { lane: 'opencode7', startedBy: 'orchestrator' })
     await waitFor(
       () => rig.answer().messages.some((m) => m.from === 'room' && m.text.includes('Run opencode7-merge-wait')),
-      15000,
-      'the room turn after the merge'
+      { timeoutMs: 15000, what: 'the room turn after the merge' }
     )
 
     expect(rig.calls()).toHaveLength(1)
@@ -1718,7 +1692,7 @@ describe('waking the orchestrator', () => {
     expect(stateFile(rig).pending).toHaveLength(1)
 
     rmSync(mergeHead, { force: true })
-    await waitFor(() => rig.calls().length === 2, 5000, 'the room turn after the merge')
+    await waitFor(() => rig.calls().length === 2, { timeoutMs: 5000, what: 'the room turn after the merge' })
     await waitIdle(rig, 2)
   })
 
@@ -1752,8 +1726,7 @@ describe('waking the orchestrator', () => {
       rig.orchestrator.onFrame(frame('run-opencode7-slow-check', 'succeeded'), { lane: 'opencode7', startedBy: 'orchestrator' })
       await waitFor(
         () => existsSync(join(rig.projectRoot, '.git', 'check-started')),
-        15000,
-        'the slow merge check to start'
+        { timeoutMs: 15000, what: 'the slow merge check to start' }
       )
 
       await sleep(100)
@@ -1765,7 +1738,7 @@ describe('waking the orchestrator', () => {
       expect(rig.calls()).toHaveLength(1)
 
       writeFileSync(join(rig.projectRoot, '.git', 'check-release'), '1')
-      await waitFor(() => rig.calls().length === 2, 5000, 'the room turn after the slow check')
+      await waitFor(() => rig.calls().length === 2, { timeoutMs: 5000, what: 'the room turn after the slow check' })
       await waitIdle(rig, 2)
       expect(checks).toBe(1)
     } finally {
@@ -1786,10 +1759,10 @@ describe('waking the orchestrator', () => {
     await waitIdle(rig, 1)
 
     rig.orchestrator.onFrame(frame('run-opencode7-failed-check', 'succeeded'), { lane: 'opencode7', startedBy: 'orchestrator' })
-    await waitFor(() => checks === 1, 5000, 'the merge check to start')
+    await waitFor(() => checks === 1, { timeoutMs: 5000, what: 'the merge check to start' })
     child.emit('close', 128)
 
-    await waitFor(() => rig.calls().length === 2, 5000, 'the room turn after a failed check')
+    await waitFor(() => rig.calls().length === 2, { timeoutMs: 5000, what: 'the room turn after a failed check' })
     await waitIdle(rig, 2)
   })
 
@@ -1800,7 +1773,7 @@ describe('waking the orchestrator', () => {
     await waitIdle(rig, 1)
 
     rig.orchestrator.onFrame(frame('run-opencode7-check-timeout', 'succeeded'), { lane: 'opencode7', startedBy: 'orchestrator' })
-    await waitFor(() => rig.calls().length === 2, 5000, 'the room turn after a timed out check')
+    await waitFor(() => rig.calls().length === 2, { timeoutMs: 5000, what: 'the room turn after a timed out check' })
     await waitIdle(rig, 2)
   })
 
@@ -1817,7 +1790,7 @@ describe('waking the orchestrator', () => {
       type: 'heartbeat.run.status',
       payload: { runId: 'run-opencode7-reopen-1', agentId: 'agent-opencode7', status: 'failed' },
     }, { lane: 'opencode7', startedBy: 'orchestrator' })
-    await waitFor(() => rig.calls().length === 2, 15000, 'the failed run turn to start')
+    await waitFor(() => rig.calls().length === 2, { timeoutMs: 15000, what: 'the failed run turn to start' })
     await waitIdle(rig, 2)
 
     appendFileSync(
@@ -1831,8 +1804,7 @@ describe('waking the orchestrator', () => {
     })
     await waitFor(
       () => rig.answer().messages.some((m) => m.text.includes('Run opencode7-reopen-1 on lane opencode7 ended: failed.')),
-      15000,
-      'the failed run end on the room message'
+      { timeoutMs: 15000, what: 'the failed run end on the room message' }
     )
     expect(rig.calls()).toHaveLength(2)
     const messages = rig.answer().messages.filter((m) => m.from === 'room')
@@ -1844,7 +1816,7 @@ describe('waking the orchestrator', () => {
       type: 'heartbeat.run.status',
       payload: { runId: 'run-opencode7-reopen-2', agentId: 'agent-opencode7', status: 'failed' },
     }, { lane: 'opencode7', startedBy: 'orchestrator' })
-    await waitFor(() => rig.calls().length === 3, 15000, 'the failed run turn for run 2')
+    await waitFor(() => rig.calls().length === 3, { timeoutMs: 15000, what: 'the failed run turn for run 2' })
     await waitIdle(rig, 3)
 
     appendFileSync(
@@ -1856,7 +1828,7 @@ describe('waking the orchestrator', () => {
       type: 'heartbeat.run.status',
       payload: { runId: 'run-opencode7-reopen-2', agentId: 'agent-opencode7', status: 'succeeded' },
     })
-    await waitFor(() => rig.calls().length === 4, 15000, 'the succeeded turn after reopen')
+    await waitFor(() => rig.calls().length === 4, { timeoutMs: 15000, what: 'the succeeded turn after reopen' })
     await waitIdle(rig, 4)
     expect(rig.answer().messages.some((m) => m.from === 'room' && m.text.includes('Run opencode7-reopen-2 on lane opencode7 ended: succeeded.'))).toBe(true)
   })
@@ -1882,7 +1854,7 @@ describe('waking the orchestrator', () => {
     )
 
     rig.orchestrator.onFrame(frame('run-opencode7-big-1', 'failed'))
-    await waitFor(() => rig.calls().length === 2, 15000, 'the failed run turn to start')
+    await waitFor(() => rig.calls().length === 2, { timeoutMs: 15000, what: 'the failed run turn to start' })
     await waitIdle(rig, 2)
 
     const roomMessage = rig.answer().messages.find((m) => m.from === 'room' && m.text.includes('Run opencode7-big-1'))
@@ -2050,8 +2022,7 @@ describe('waking the orchestrator', () => {
     rig.orchestrator.onFrame(frame('run-opencode7-paused-1', 'succeeded'))
     await waitFor(
       () => rig.answer().messages.some((message) => message.from === 'room' && message.text.includes('Run opencode7-paused-1')),
-      15000,
-      'the kept run end while paused'
+      { timeoutMs: 15000, what: 'the kept run end while paused' }
     )
 
     expect(rig.calls()).toHaveLength(1)
@@ -2204,7 +2175,7 @@ describe('waking the orchestrator', () => {
     const rig = makeRig()
     rig.behaviour.mode = 'hold'
     rig.send('Start')
-    await waitFor(() => rig.calls().length === 1, 5000, 'the held turn')
+    await waitFor(() => rig.calls().length === 1, { timeoutMs: SPAWN_WAIT_MS, what: 'the held turn' })
     const long = (tag) => `${tag} ${'a'.repeat(7996)}`
     for (const tag of ['Q1', 'Q2', 'Q3', 'Q4']) rig.send(long(tag))
     writeFileSync(rig.releaseFile, 'go')
@@ -2221,7 +2192,7 @@ describe('waking the orchestrator', () => {
     expect(third).toContain('Q4')
     expect(third).not.toContain('Q1')
     expect(third).not.toContain('Q2')
-  })
+  }, SLOW_TEST_TIMEOUT_MS)
 
   it('does not report a stopped turn when stop lands after the child exited well', async () => {
     const base = makeTempDir('mr-stop-race-')
@@ -2245,7 +2216,7 @@ describe('waking the orchestrator', () => {
     cleanups.push(async () => {
       orchestrator.close()
       await sleep(20)
-      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      removeTempDir(base)
     })
 
     expect(orchestrator.send({ text: 'Finish first', confirmed: true }).status).toBe(202)
@@ -2264,7 +2235,7 @@ describe('waking the orchestrator', () => {
     await waitFor(() => orchestrator.answer().messages.some((message) => message.from === 'orchestrator'))
     expect(orchestrator.answer().messages.at(-1).text).toBe('All done.')
     expect(orchestrator.answer().messages.some((message) => /^The orchestrator stopped/.test(message.text))).toBe(false)
-    expect(readLines(join(runs, 'runs.jsonl')).at(-1)).toMatchObject({ exitCode: 0, killed: false })
+    expect(readJsonLines(join(runs, 'runs.jsonl')).at(-1)).toMatchObject({ exitCode: 0, killed: false })
   })
 
   it('does not report a stopped turn when stop races right before close with complete output', async () => {
@@ -2289,7 +2260,7 @@ describe('waking the orchestrator', () => {
     cleanups.push(async () => {
       orchestrator.close()
       await sleep(20)
-      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      removeTempDir(base)
     })
 
     expect(orchestrator.send({ text: 'Finish first', confirmed: true }).status).toBe(202)
@@ -2308,7 +2279,7 @@ describe('waking the orchestrator', () => {
     await waitFor(() => orchestrator.answer().messages.some((message) => message.from === 'orchestrator'))
     expect(orchestrator.answer().messages.at(-1).text).toBe('All done.')
     expect(orchestrator.answer().messages.some((message) => /^The orchestrator stopped/.test(message.text))).toBe(false)
-    expect(readLines(join(runs, 'runs.jsonl')).at(-1)).toMatchObject({ exitCode: 0, killed: false })
+    expect(readJsonLines(join(runs, 'runs.jsonl')).at(-1)).toMatchObject({ exitCode: 0, killed: false })
   })
 
   it('says in the room when a chat run record cannot be saved', async () => {
@@ -2338,7 +2309,7 @@ describe('waking the orchestrator', () => {
     cleanups.push(async () => {
       orchestrator.close()
       await sleep(20)
-      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      removeTempDir(base)
     })
 
     expect(orchestrator.send({ text: 'Save it', confirmed: true }).status).toBe(202)
@@ -2394,12 +2365,12 @@ describe('waking the orchestrator', () => {
     cleanups.push(async () => {
       orchestrator.close()
       await sleep(20)
-      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      removeTempDir(base)
     })
 
     orchestrator.onFrame(frame('run-opencode7-cap-wait', 'succeeded'), { lane: 'opencode7', startedBy: 'orchestrator' })
     expect(spawned).toBe(false)
-    await waitFor(() => spawned, 5000, 'the capped room turn to start')
+    await waitFor(() => spawned, { timeoutMs: 5000, what: 'the capped room turn to start' })
   })
 
   it('kills the turn on stop, pauses and clears the pause on the next owner message', async () => {
@@ -2478,9 +2449,9 @@ describe('the orchestrator conversation file', () => {
     expect(chat.messages.some((message) => message.from === 'orchestrator')).toBe(true)
 
     restored.send({ text: 'Still there?', confirmed: true })
-    await waitFor(() => readLines(callsFile).length === 1)
+    await waitFor(() => readJsonLines(callsFile).length === 1)
     await waitFor(() => restored.answer().state === 'idle')
-    const args = readLines(callsFile)[0].args
+    const args = readJsonLines(callsFile)[0].args
     expect(args).not.toContain('--session-id')
     expect(valueAfter(args, '--resume')).toBe(sessionId)
     expect(restored.answer().messages.some((message) => message.text === 'Still there?')).toBe(true)
@@ -2554,13 +2525,13 @@ describe('the orchestrator conversation file', () => {
     })
     cleanups.push(async () => restored.close())
     restored.send({ text: 'After the restart', confirmed: true })
-    await waitFor(() => readLines(callsFile).length === 1 && restored.answer().state === 'idle')
-    const resumed = readLines(callsFile)[0].args
+    await waitFor(() => readJsonLines(callsFile).length === 1 && restored.answer().state === 'idle')
+    const resumed = readJsonLines(callsFile)[0].args
     expect(resumed).toContain('--session')
     expect(resumed.at(-1)).toContain('X-MachineRoom-Orchestrator: fresh-token')
     restored.send({ text: 'Once more', confirmed: true })
-    await waitFor(() => readLines(callsFile).length === 2 && restored.answer().state === 'idle')
-    expect(readLines(callsFile)[1].args.at(-1)).not.toContain('fresh-token')
+    await waitFor(() => readJsonLines(callsFile).length === 2 && restored.answer().state === 'idle')
+    expect(readJsonLines(callsFile)[1].args.at(-1)).not.toContain('fresh-token')
   })
 
   it('kills a running turn on close, saves the working state and says the room restarted', async () => {
@@ -2596,7 +2567,7 @@ describe('the orchestrator conversation file', () => {
     const noticesBefore = rig.notices.length
     rig.orchestrator.close()
     expect(rig.notices.length).toBe(noticesBefore + 1)
-    await waitFor(() => recordsOf(rig).length === 1, 15000, 'the killed turn record')
+    await waitFor(() => recordsOf(rig).length === 1, { timeoutMs: 15000, what: 'the killed turn record' })
     await sleep(150)
     expect(rig.answer().messages).toHaveLength(messagesBefore)
     expect(rig.notices.length).toBe(noticesBefore + 1)
@@ -2633,7 +2604,7 @@ describe('the orchestrator conversation file', () => {
     })
 
     const restored = restoreRig(rig)
-    await waitFor(() => restored.calls().length === 1, 15000, 'the waiting message to start')
+    await waitFor(() => restored.calls().length === 1, { timeoutMs: 15000, what: 'the waiting message to start' })
     await waitFor(() => restored.answer().state === 'idle')
     const args = restored.calls()[0].args
     expect(args[1]).toBe('Second job')
@@ -2669,7 +2640,7 @@ describe('the orchestrator conversation file', () => {
     expect(pendingMessages.some((m) => m.from === 'room' && m.text === 'Wake from room')).toBe(true)
 
     const restored = restoreRig(rig)
-    await waitFor(() => restored.calls().length === 1, 15000, 'the restored waiting message to start')
+    await waitFor(() => restored.calls().length === 1, { timeoutMs: 15000, what: 'the restored waiting message to start' })
     await waitFor(() => restored.answer().state === 'idle')
     const prompt = restored.calls()[0].args[1]
     expect(prompt).toContain('Report from team-1')
@@ -3179,7 +3150,7 @@ describe('the orchestrator chat file', () => {
     cleanups.push(async () => {
       orchestrator.close()
       await sleep(20)
-      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      removeTempDir(base)
     })
 
     const sent = orchestrator.send({ text: 'Keep me', confirmed: true })
@@ -3317,7 +3288,7 @@ describe('the orchestrator chat file', () => {
       orchB?.close()
       restoredA?.close()
       await sleep(20)
-      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      removeTempDir(base)
     })
 
     expect(orchA.send({ text: 'Job A', confirmed: true }).status).toBe(202)
@@ -3339,7 +3310,7 @@ describe('the orchestrator chat file', () => {
     const chatB = JSON.parse(readFileSync(chatFileFor(projectB, runs), 'utf8'))
     expect(chatB.state).toBe('working')
     expect(chatB.turnLog).toBe('orchestrator-chat-20261025-120500-000.log')
-    expect(readLines(join(runs, 'runs.jsonl'))).toHaveLength(0)
+    expect(readJsonLines(join(runs, 'runs.jsonl'))).toHaveLength(0)
 
     restoredA = createOrchestrator({
       projectRoot: projectA,
@@ -3355,7 +3326,7 @@ describe('the orchestrator chat file', () => {
 
     const logA = join(runs, 'orchestrator-chat-20261025-120000-000.log')
     const logB = join(runs, 'orchestrator-chat-20261025-120500-000.log')
-    const records = readLines(join(runs, 'runs.jsonl'))
+    const records = readJsonLines(join(runs, 'runs.jsonl'))
     expect(records).toHaveLength(1)
     expect(records[0]).toMatchObject({ lane: 'orchestrator', log: logA, exitCode: null, killed: true })
     expect(records[0].startedAt).toBe(new Date(tA).toISOString())
@@ -3492,8 +3463,7 @@ describe('the orchestrator chat file', () => {
     orchestrator.onFrame(frame('run-opencode7-cap-saved', 'succeeded'))
     await waitFor(
       () => orchestrator.answer().messages.some((message) => message.text.includes('cap-saved')),
-      15000,
-      'the refused cap turn message'
+      { timeoutMs: 15000, what: 'the refused cap turn message' }
     )
     expect(orchestrator.answer().messages.filter((message) => message.from === 'orchestrator')).toEqual([])
     expect(orchestrator.answer().messages.some((message) => message.text.includes('cap-saved'))).toBe(true)
@@ -3554,7 +3524,7 @@ describe('orchestrator reasoning effort and sessions', () => {
     const rig = makeRig()
     rig.behaviour.mode = 'hold'
     rig.send('A running turn')
-    await waitFor(() => rig.calls().length === 1, 5000, 'the held turn')
+    await waitFor(() => rig.calls().length === 1, { timeoutMs: 5000, what: 'the held turn' })
 
     expect(rig.orchestrator.setModel({ model: 'claude-sonnet-5-5', confirmed: true })).toEqual({
       status: 409,
@@ -4159,14 +4129,14 @@ describe('orchestrator reasoning effort and sessions', () => {
     const orchestrator = branch.make(spawnFake)
 
     expect(orchestrator.send({ text: 'Carry on', confirmed: true }).status).toBe(202)
-    await waitFor(() => calls === 1 && orchestrator.answer().state === 'idle', 5000, 'the failed start')
+    await waitFor(() => calls === 1 && orchestrator.answer().state === 'idle', { timeoutMs: 5000, what: 'the failed start' })
     const saved = JSON.parse(readFileSync(branch.conversation, 'utf8'))
     expect(saved.branchTranscript).toBe(branch.transcript)
     expect(saved.sessionId).toBe(null)
     expect(valueAfter(argsSeen[0], '-p')).toContain(BRANCH_TRANSCRIPT_INTRO)
 
     expect(orchestrator.send({ text: 'Try again', confirmed: true }).status).toBe(202)
-    await waitFor(() => calls === 2 && orchestrator.answer().state === 'idle', 5000, 'the retried start')
+    await waitFor(() => calls === 2 && orchestrator.answer().state === 'idle', { timeoutMs: 5000, what: 'the retried start' })
     const retried = valueAfter(argsSeen[1], '-p')
     expect(argsSeen[1]).toContain('--session-id')
     expect(argsSeen[1]).not.toContain('--resume')
@@ -4198,7 +4168,7 @@ describe('orchestrator reasoning effort and sessions', () => {
     const blocker = join(branch.runs, 'scratch-orchestrator')
     writeFileSync(blocker, 'not a folder')
     expect(orchestrator.send({ text: 'Carry on', confirmed: true }).status).toBe(202)
-    await waitFor(() => orchestrator.answer().state === 'idle', 5000, 'the failed setup')
+    await waitFor(() => orchestrator.answer().state === 'idle', { timeoutMs: 5000, what: 'the failed setup' })
     expect(calls).toBe(0)
     const saved = JSON.parse(readFileSync(branch.conversation, 'utf8'))
     expect(saved.sessionId).toBe(null)
@@ -4206,7 +4176,7 @@ describe('orchestrator reasoning effort and sessions', () => {
 
     rmSync(blocker, { force: true })
     expect(orchestrator.send({ text: 'Try again', confirmed: true }).status).toBe(202)
-    await waitFor(() => calls === 1 && orchestrator.answer().state === 'idle', 5000, 'the retried start')
+    await waitFor(() => calls === 1 && orchestrator.answer().state === 'idle', { timeoutMs: 5000, what: 'the retried start' })
     expect(argsSeen[0]).toContain('--session-id')
     expect(argsSeen[0]).not.toContain('--resume')
     const retried = valueAfter(argsSeen[0], '-p')
@@ -4234,8 +4204,7 @@ describe('orchestrator reasoning effort and sessions', () => {
     first.emit('spawn')
     await waitFor(
       () => JSON.parse(readFileSync(branch.conversation, 'utf8')).branchTranscript === undefined,
-      5000,
-      'the started branch to clear'
+      { timeoutMs: 5000, what: 'the started branch to clear' }
     )
     expect(orchestrator.answer().state).toBe('working')
     first.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'fake' }) + '\n')
@@ -4243,7 +4212,7 @@ describe('orchestrator reasoning effort and sessions', () => {
       JSON.stringify({ type: 'result', subtype: 'success', result: 'Carried on.', usage: { input_tokens: 1, output_tokens: 1 } }) + '\n'
     )
     first.emit('close', 0)
-    await waitFor(() => orchestrator.answer().state === 'idle', 5000, 'the first turn')
+    await waitFor(() => orchestrator.answer().state === 'idle', { timeoutMs: 5000, what: 'the first turn' })
     expect(JSON.parse(readFileSync(branch.conversation, 'utf8')).branchTranscript).toBeUndefined()
 
     expect(orchestrator.send({ text: 'Once more', confirmed: true }).status).toBe(202)
@@ -4253,7 +4222,7 @@ describe('orchestrator reasoning effort and sessions', () => {
       JSON.stringify({ type: 'result', subtype: 'success', result: 'Done.', usage: { input_tokens: 1, output_tokens: 1 } }) + '\n'
     )
     second.emit('close', 0)
-    await waitFor(() => orchestrator.answer().state === 'idle', 5000, 'the second turn')
+    await waitFor(() => orchestrator.answer().state === 'idle', { timeoutMs: 5000, what: 'the second turn' })
     expect(valueAfter(argsSeen[1], '-p')).not.toContain(BRANCH_TRANSCRIPT_INTRO)
   })
 
@@ -4347,7 +4316,7 @@ describe('the orchestrator routes', () => {
     expect((await getJson(`${url}/api/health`)).body.masked.total).toBe(0)
     const sent = await pagePostJson(`${url}/api/orchestrator/messages`, { text: `Use ${setting}${secret}`, confirmed: true })
     expect(sent.status).toBe(202)
-    await waitFor(async () => (await getJson(`${url}/api/health`)).body.masked.total === 1, 15000, 'the masked total')
+    await waitFor(async () => (await getJson(`${url}/api/health`)).body.masked.total === 1, { timeoutMs: 15000, what: 'the masked total' })
     const chat = await getJson(`${url}/api/orchestrator`)
     expect(JSON.stringify(chat.body)).not.toContain(secret)
     expect(chat.body.messages.some((message) => message.text.includes('[key]'))).toBe(true)
@@ -4405,8 +4374,7 @@ describe('the lane source and the orchestrator turn', () => {
             item.payload.status === 'succeeded' &&
             item.payload.agentId === 'agent-orchestrator'
         ),
-      15000,
-      'the lane source to end the orchestrator run'
+      { timeoutMs: 15000, what: 'the lane source to end the orchestrator run' }
     )
     const running = frames.filter(
       (item) => item.type === 'heartbeat.run.status' && item.payload.status === 'running' && item.payload.agentId === 'agent-orchestrator'
@@ -4448,8 +4416,7 @@ describe('the lane source and the orchestrator turn', () => {
             item.payload.status === 'succeeded' &&
             item.payload.agentId === 'agent-orchestrator'
         ),
-      15000,
-      'the lane source to end the OpenCode turn'
+      { timeoutMs: 15000, what: 'the lane source to end the OpenCode turn' }
     )
     expect(
       frames.some((item) => item.type === 'heartbeat.run.log' && String(item.payload.chunk).includes('"type":"tool_use"'))
@@ -4503,14 +4470,14 @@ describe('the lane source and the orchestrator turn', () => {
       await sleep(200)
       expect(rig.spawned).toHaveLength(0)
       rig.orchestrator.deliver('orchestrator', 'Add slugify to src/text.js.')
-      await waitFor(() => rig.spawned.length === 1, 15000, 'the sub turn to spawn')
+      await waitFor(() => rig.spawned.length === 1, { timeoutMs: 15000, what: 'the sub turn to spawn' })
     })
 
     it('fills the scratch folder from its own id for a sub', async () => {
       const guide = readFileSync(new URL('../docs/agents/ORCHESTRATOR-AGENT.md', import.meta.url), 'utf8')
       const rig = makeRig({ id: 'frontend', prompt: guide })
       rig.orchestrator.deliver('orchestrator', 'Add a button.')
-      await waitFor(() => rig.spawned.length === 1, 15000, 'the sub turn to spawn')
+      await waitFor(() => rig.spawned.length === 1, { timeoutMs: 15000, what: 'the sub turn to spawn' })
       const instruction = valueAfter(rig.spawned[0].args, '--append-system-prompt')
       expect(instruction).toContain(join(rig.runs, 'scratch-frontend'))
       expect(existsSync(join(rig.runs, 'scratch-frontend'))).toBe(true)
@@ -4525,7 +4492,7 @@ describe('the lane source and the orchestrator turn', () => {
       })
       expect(rig.orchestrator.setHarness({ harness: 'opencode', model: 'opencode-go/qwen3.8-flash', confirmed: true }).status).toBe(200)
       rig.send('Hello')
-      await waitFor(() => rig.spawned.length === 1, 15000, 'the turn to spawn')
+      await waitFor(() => rig.spawned.length === 1, { timeoutMs: 15000, what: 'the turn to spawn' })
       expect(rig.spawned[0].file).toBe(process.execPath)
       expect(rig.spawned[0].args[0]).toBe('run')
     })
@@ -4589,7 +4556,7 @@ describe('the lane source and the orchestrator turn', () => {
     it('gives the turn the room runs folder', async () => {
       const rig = makeRig({ project: true })
       rig.send('Hello')
-      await waitFor(() => rig.spawned.length === 1, 15000, 'the turn to spawn')
+      await waitFor(() => rig.spawned.length === 1, { timeoutMs: 15000, what: 'the turn to spawn' })
       expect(rig.spawned[0].env.MACHINEROOM_RUNS).toBe(rig.runs)
     })
 
@@ -4623,7 +4590,7 @@ describe('the lane source and the orchestrator turn', () => {
           { name: 'Custom', baseUrl: 'http://127.0.0.1:8000', provider: 'Custom', keyName: 'slot1', models: ['my-model'] },
         ]))
         rig.send('Run task')
-        await waitFor(() => rig.spawned.length === 1, 15000, 'the turn to spawn')
+        await waitFor(() => rig.spawned.length === 1, { timeoutMs: 15000, what: 'the turn to spawn' })
         expect(rig.spawned[0].env).not.toHaveProperty('OPENROUTER_API_KEY')
         expect(rig.spawned[0].env).not.toHaveProperty('MACHINEROOM_API_KEY')
         expect(rig.spawned[0].env).not.toHaveProperty('MACHINEROOM_API_URL')
@@ -4659,9 +4626,9 @@ describe('the lane source and the orchestrator turn', () => {
       await sleep(200)
       expect(rig.calls()).toHaveLength(0)
       rig.send('Start the work')
-      await waitFor(() => rig.calls().length === 1 && rig.answer().state === 'idle', 15000, 'the owner turn to finish')
+      await waitFor(() => rig.calls().length === 1 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'the owner turn to finish' })
       rig.orchestrator.deliver('room', 'Run x on lane opencode ended: succeeded.')
-      await waitFor(() => rig.calls().length === 2, 15000, 'the room turn to start')
+      await waitFor(() => rig.calls().length === 2, { timeoutMs: 15000, what: 'the room turn to start' })
     })
 
     it('runs fresh each time with instructions, summary and last 20 messages', async () => {
@@ -4706,7 +4673,7 @@ describe('the lane source and the orchestrator turn', () => {
       })
 
       rig.send('First question')
-      await waitFor(() => rig.answer().state === 'idle', 15000, 'first turn to finish')
+      await waitFor(() => rig.answer().state === 'idle', { timeoutMs: 15000, what: 'first turn to finish' })
       expect(rig.answer().messages).toHaveLength(2)
       expect(rig.answer().messages[1].text).toContain('Fake reply for:')
       expect(rig.calls()).toHaveLength(1)
@@ -4714,7 +4681,7 @@ describe('the lane source and the orchestrator turn', () => {
       expect(firstPrompt).toContain('First question')
 
       rig.send('Second question')
-      await waitFor(() => rig.answer().state === 'idle', 15000, 'second turn to finish')
+      await waitFor(() => rig.answer().state === 'idle', { timeoutMs: 15000, what: 'second turn to finish' })
       expect(rig.answer().messages).toHaveLength(4)
       expect(rig.calls()).toHaveLength(2)
       const secondPrompt = rig.calls()[1].args[1]
@@ -4774,7 +4741,7 @@ describe('the lane source and the orchestrator turn', () => {
       })
 
       rig.send('Fresh turn consuming 500,000 tokens')
-      await waitFor(() => rig.answer().state === 'idle', 15000, 'turn to finish')
+      await waitFor(() => rig.answer().state === 'idle', { timeoutMs: 15000, what: 'turn to finish' })
 
       expect(rig.calls()).toHaveLength(1)
       expect(rig.answer().contextTokens).toBe(500000)
@@ -4786,7 +4753,7 @@ describe('the lane source and the orchestrator turn', () => {
       expect(compactAttempt.body).toEqual({ error: NO_SESSION_PROBLEM })
 
       rig.send('Next fresh turn')
-      await waitFor(() => rig.answer().state === 'idle', 15000, 'second turn to finish')
+      await waitFor(() => rig.answer().state === 'idle', { timeoutMs: 15000, what: 'second turn to finish' })
       expect(rig.calls()).toHaveLength(2)
       expect(rig.calls()[1].args).not.toContain('--resume')
       expect(rig.calls()[1].args).not.toContain('--session')
@@ -4806,7 +4773,7 @@ describe('the lane source and the orchestrator turn', () => {
       rig.send('Build the room')
       await waitIdle(rig, 1)
       expect(rig.answer().messages.at(-1).text).toBe('The orchestrator stopped: The key [key] was rejected.')
-    })
+    }, SLOW_TEST_TIMEOUT_MS)
 
     it('still says exit 1 when a failed turn wrote nothing to stderr', async () => {
       const rig = makeNoReplyRig('', 1)
@@ -4863,7 +4830,7 @@ describe('the lane source and the orchestrator turn', () => {
       cleanups.push(async () => orch.close())
 
       orch.send({ text: 'NEWEST_MESSAGE_MARKER', confirmed: true })
-      await waitFor(() => orch.answer().state === 'idle' && spawned.length === 1, 15000, 'trimmed turn to finish')
+      await waitFor(() => orch.answer().state === 'idle' && spawned.length === 1, { timeoutMs: 15000, what: 'trimmed turn to finish' })
       const sentPrompt = spawned[0].args[spawned[0].args.indexOf('--prompt') + 1]
       expect(sentPrompt.length).toBeLessThanOrEqual(PROMPT_ARG_LIMIT)
       expect(sentPrompt).toContain('INSTRUCTION_MARKER')
@@ -4889,7 +4856,7 @@ describe('the lane source and the orchestrator turn', () => {
       })
       cleanups.push(async () => orch2.close())
       orch2.send({ text: 'AFTER_HUGE_SUMMARY', confirmed: true })
-      await waitFor(() => orch2.answer().state === 'idle' && spawned.length === 2, 15000, 'summary-dropped turn to finish')
+      await waitFor(() => orch2.answer().state === 'idle' && spawned.length === 2, { timeoutMs: 15000, what: 'summary-dropped turn to finish' })
       const secondPrompt = spawned[1].args[spawned[1].args.indexOf('--prompt') + 1]
       expect(secondPrompt.length).toBeLessThanOrEqual(PROMPT_ARG_LIMIT)
       expect(secondPrompt).toContain('INSTRUCTION_MARKER')
@@ -4906,7 +4873,7 @@ describe('the lane source and the orchestrator turn', () => {
         lanes: { orchestrator: { name: 'Orchestrator', harness: 'Fake', cli: { harness: 'fake', bin: process.execPath, model: 'fake-model' } } },
       })
       rig.send('Short owner message')
-      await waitFor(() => rig.answer().state === 'idle' && rig.answer().messages.length === 2, 5000, 'too-long prompt stop')
+      await waitFor(() => rig.answer().state === 'idle' && rig.answer().messages.length === 2, { timeoutMs: 5000, what: 'too-long prompt stop' })
       expect(rig.spawned).toHaveLength(0)
       expect(rig.calls()).toHaveLength(0)
       expect(rig.answer().messages.at(-1).text).toBe(PROMPT_TOO_LONG_REPLY)
@@ -4961,17 +4928,17 @@ describe('the lane source and the orchestrator turn', () => {
         writeFileSync(releaseFile, '1')
         orch.close()
         await sleep(20)
-        rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+        removeTempDir(base)
       })
 
       orch.send({ text: 'FIRST_WARMUP', confirmed: true })
-      await waitFor(() => spawned.length === 1, 5000, 'warmup AGY turn to spawn')
+      await waitFor(() => spawned.length === 1, { timeoutMs: 5000, what: 'warmup AGY turn to spawn' })
 
       orch.deliver('sub:a', 'TOO_LONG_' + 'x'.repeat(19500 - 'TOO_LONG_'.length))
       orch.send({ text: 'y'.repeat(1000 - 'SECOND_1000_'.length) + 'SECOND_1000_', confirmed: true })
       writeFileSync(releaseFile, '1')
 
-      await waitFor(() => orch.answer().state === 'idle' && spawned.length === 2, 15000, 'second queued message turn to finish')
+      await waitFor(() => orch.answer().state === 'idle' && spawned.length === 2, { timeoutMs: 15000, what: 'second queued message turn to finish' })
       expect(replies).toHaveLength(3)
       expect(replies[1]).toBe(PROMPT_TOO_LONG_REPLY)
       expect(replies[2]).toContain('SECOND_1000_')
@@ -5027,11 +4994,11 @@ describe('the lane source and the orchestrator turn', () => {
         cleanups.push(async () => {
           orch.close()
           await sleep(20)
-          rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+          removeTempDir(base)
         })
 
         orch.send({ text: 'Run task', confirmed: true })
-        await waitFor(() => orch.answer().state === 'idle' && orch.answer().messages.length === 2, 5000, `${item.code} stop`)
+        await waitFor(() => orch.answer().state === 'idle' && orch.answer().messages.length === 2, { timeoutMs: 5000, what: `${item.code} stop` })
         expect(orch.answer().messages.at(-1).text).toBe(item.expected)
       }
     })
@@ -5041,7 +5008,7 @@ describe('the lane source and the orchestrator turn', () => {
 describe('stopping a running lane tells its head orchestrator', () => {
   it('saves the room note in the sector sub orchestrator or Main and carries it first in the next turn', async () => {
     const base = makeTempDir('mr-stop-head-')
-    cleanups.push(() => rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+    cleanups.push(() => removeTempDir(base))
     const projectRoot = join(base, 'project')
     const runs = join(base, 'runs')
     mkdirSync(projectRoot, { recursive: true })
@@ -5074,16 +5041,30 @@ describe('stopping a running lane tells its head orchestrator', () => {
     writeFileSync(
       stopRunner,
       [
-        "import { writeFileSync } from 'node:fs'",
+        "import { existsSync, writeFileSync } from 'node:fs'",
+        "import { join } from 'node:path'",
         'const args = process.argv.slice(2)',
+        `const base = ${JSON.stringify(base)}`,
         "if (args[0] === '--stop') {",
+        "  writeFileSync(join(base, 'release-' + args[1]), '1')",
         "  console.log('stopped: ' + args[1])",
         '  process.exit(0)',
         '}',
         `writeFileSync(${JSON.stringify(startedFlag)}, args.join(' '))`,
-        'await new Promise((resolve) => setTimeout(resolve, 5000))',
+        "const release = join(base, 'release-' + args[0])",
+        'const deadline = Date.now() + 60000',
+        'while (!existsSync(release) && Date.now() < deadline) {',
+        '  await new Promise((resolve) => setTimeout(resolve, 20))',
+        '}',
       ].join('\n')
     )
+    cleanups.push(() => {
+      for (const lane of ['opencode', 'opencode2']) {
+        try {
+          if (existsSync(base)) writeFileSync(join(base, `release-${lane}`), '1')
+        } catch {}
+      }
+    })
 
     const spawnClaude = (file, args, options) =>
       spawn(process.execPath, [claudeScript, ...args], {
@@ -5133,7 +5114,7 @@ describe('stopping a running lane tells its head orchestrator', () => {
       confirmed: true,
     })
     expect(subRun.status).toBe(202)
-    await waitFor(() => existsSync(startedFlag), 5000, 'sub lane runner to start')
+    await waitFor(() => existsSync(startedFlag), { timeoutMs: SPAWN_WAIT_MS, what: 'sub lane runner to start' })
 
     const subStop = await pagePostJson(`${url}/api/control/runs/stop`, {
       lane: 'opencode2',
@@ -5150,7 +5131,7 @@ describe('stopping a running lane tells its head orchestrator', () => {
 
     const mainChat = await getJson(`${url}/api/orchestrator`)
     expect(mainChat.body.messages.some((m) => m.text.includes('opencode2'))).toBe(false)
-    expect(readLines(callsFile)).toHaveLength(0)
+    expect(readJsonLines(callsFile)).toHaveLength(0)
 
     const subChatFile = chatFileFor(projectRoot, runs, 'frontend')
     const savedSub = JSON.parse(readFileSync(subChatFile, 'utf8'))
@@ -5163,8 +5144,8 @@ describe('stopping a running lane tells its head orchestrator', () => {
       confirmed: true,
     })
     expect(nextSubTurn.status).toBe(202)
-    await waitFor(async () => (await getJson(`${url}/api/orchestrator?id=frontend`)).body.state === 'idle' && readLines(callsFile).length === 1, 15000, 'frontend turn to finish')
-    const subPrompt = readLines(callsFile)[0].args[readLines(callsFile)[0].args.indexOf('-p') + 1]
+    await waitFor(async () => (await getJson(`${url}/api/orchestrator?id=frontend`)).body.state === 'idle' && readJsonLines(callsFile).length === 1, { timeoutMs: SPAWN_WAIT_MS, what: 'frontend turn to finish' })
+    const subPrompt = readJsonLines(callsFile)[0].args[readJsonLines(callsFile)[0].args.indexOf('-p') + 1]
     expect(subPrompt).toBe(`Room: ${subNote.text}\n\nOwner: Pick another fix.`)
 
     rmSync(startedFlag, { force: true })
@@ -5175,7 +5156,7 @@ describe('stopping a running lane tells its head orchestrator', () => {
       confirmed: true,
     })
     expect(mainRun.status).toBe(202)
-    await waitFor(() => existsSync(startedFlag), 5000, 'main lane runner to start')
+    await waitFor(() => existsSync(startedFlag), { timeoutMs: SPAWN_WAIT_MS, what: 'main lane runner to start' })
 
     const mainStop = await pagePostJson(`${url}/api/control/runs/stop`, {
       lane: 'opencode',
@@ -5210,9 +5191,9 @@ describe('stopping a running lane tells its head orchestrator', () => {
       confirmed: true,
     })
     expect(nextMainTurn.status).toBe(202)
-    await waitFor(async () => (await getJson(`${restartedUrl}/api/orchestrator`)).body.state === 'idle' && readLines(callsFile).length === 2, 15000, 'main turn after restart')
-    const mainPrompt = readLines(callsFile)[1].args[readLines(callsFile)[1].args.indexOf('-p') + 1]
+    await waitFor(async () => (await getJson(`${restartedUrl}/api/orchestrator`)).body.state === 'idle' && readJsonLines(callsFile).length === 2, { timeoutMs: SPAWN_WAIT_MS, what: 'main turn after restart' })
+    const mainPrompt = readJsonLines(callsFile)[1].args[readJsonLines(callsFile)[1].args.indexOf('-p') + 1]
     expect(mainPrompt.split('\n')[0]).toBe(`Room: ${mainNote.text}`)
     expect(mainPrompt).toContain('Owner: Carry on.')
-  })
+  }, SLOW_TEST_TIMEOUT_MS)
 })

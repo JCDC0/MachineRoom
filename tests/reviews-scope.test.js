@@ -1,38 +1,47 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act, createElement } from 'react'
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { gitPath } from '../server/programPath.js'
 import { createReviewsApi, defaultGitRunner } from '../server/reviews.js'
 import ReviewsPanel from '../src/ui/panels/ReviewsPanel.jsx'
+import { TEST_GIT_ARGS, testGitEnv } from './helpers/gitEnv.js'
 import { buttonWithText, click, settle, withDom } from './helpers/uiDom.js'
-import { makeTempDir, processTempRoot, removeTempDir } from './helpers/tempRoot.js'
+import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
-const NO_GIT_CONFIG = join(processTempRoot(), 'no-git-config')
-const GIT_ENV = {
-  GIT_CONFIG_SYSTEM: NO_GIT_CONFIG,
-  GIT_CONFIG_GLOBAL: NO_GIT_CONFIG,
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_COUNT: '2',
-  GIT_CONFIG_KEY_0: 'commit.gpgsign',
-  GIT_CONFIG_VALUE_0: 'false',
-  GIT_CONFIG_KEY_1: 'core.autocrlf',
-  GIT_CONFIG_VALUE_1: 'false',
-  GIT_OPTIONAL_LOCKS: '0',
-  GIT_TERMINAL_PROMPT: '0',
-  GIT_AUTHOR_NAME: 'MachineRoom Test',
-  GIT_AUTHOR_EMAIL: 'test@example.invalid',
-  GIT_COMMITTER_NAME: 'MachineRoom Test',
-  GIT_COMMITTER_EMAIL: 'test@example.invalid',
-}
+const GIT_ENV = testGitEnv({})
 const cleanups = []
 const savedGitEnv = new Map()
+let templateRoot = ''
+let templateRepo = ''
+let templateBaseHead = ''
+let templateHead = ''
 
 for (const [key, value] of Object.entries(GIT_ENV)) {
   savedGitEnv.set(key, process.env[key])
   process.env[key] = value
 }
+
+beforeAll(() => {
+  templateRoot = makeTempDir('mr-reviews-scope-template-')
+  templateRepo = join(templateRoot, 'repo')
+  mkdirSync(join(templateRepo, 'src'), { recursive: true })
+  git(templateRepo, ['init', '-b', 'main'])
+  writeFileSync(join(templateRepo, 'src', 'app.js'), 'export const app = 1\n')
+  git(templateRepo, ['add', 'src/app.js'])
+  git(templateRepo, ['commit', '-m', 'first'])
+  templateBaseHead = git(templateRepo, ['rev-parse', 'HEAD']).trim()
+  git(templateRepo, ['switch', '-q', '-c', 'feat/x'])
+  writeFileSync(join(templateRepo, 'src', 'app.js'), 'export const app = 2\n')
+  mkdirSync(join(templateRepo, 'docs'), { recursive: true })
+  writeFileSync(join(templateRepo, 'docs', 'notes.md'), 'outside the scope\n')
+  git(templateRepo, ['add', 'src/app.js', 'docs/notes.md'])
+  git(templateRepo, ['commit', '-m', 'lane work'])
+  templateHead = git(templateRepo, ['rev-parse', 'HEAD']).trim()
+  git(templateRepo, ['switch', '-q', 'main'])
+})
 
 let previousTemp
 let previousRuns
@@ -56,6 +65,7 @@ afterEach(() => {
 })
 
 afterAll(() => {
+  removeTempDir(templateRoot)
   for (const [key, value] of savedGitEnv) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
@@ -69,39 +79,23 @@ function freshDir(prefix = 'mr-reviews-scope-') {
 }
 
 function git(cwd, args) {
-  return execFileSync(gitPath(), args, {
+  return execFileSync(gitPath(), [...TEST_GIT_ARGS, ...args], {
     cwd,
     shell: false,
     windowsHide: true,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ...GIT_ENV },
+    env: testGitEnv(),
   })
 }
 
 function makeRepo() {
   const base = freshDir()
   const repo = join(base, 'repo')
-  mkdirSync(join(repo, 'src'), { recursive: true })
-  git(repo, ['init', '-b', 'main'])
-  git(repo, ['config', 'user.name', 'MachineRoom Test'])
-  git(repo, ['config', 'user.email', 'test@example.invalid'])
-  git(repo, ['config', 'commit.gpgsign', 'false'])
-  git(repo, ['config', 'core.autocrlf', 'false'])
-  writeFileSync(join(repo, 'src', 'app.js'), 'export const app = 1\n')
-  git(repo, ['add', 'src/app.js'])
-  git(repo, ['commit', '-m', 'first'])
-  const baseHead = git(repo, ['rev-parse', 'HEAD']).trim()
-
   const worktree = join(base, 'lane-worktree')
-  git(repo, ['worktree', 'add', '-b', 'feat/x', worktree])
-  writeFileSync(join(worktree, 'src', 'app.js'), 'export const app = 2\n')
-  mkdirSync(join(worktree, 'docs'), { recursive: true })
-  writeFileSync(join(worktree, 'docs', 'notes.md'), 'outside the scope\n')
-  git(worktree, ['add', 'src/app.js', 'docs/notes.md'])
-  git(worktree, ['commit', '-m', 'lane work'])
-  const head = git(worktree, ['rev-parse', 'HEAD']).trim()
-  return { base, repo, worktree, head, baseHead }
+  cpSync(templateRepo, repo, { recursive: true })
+  git(repo, ['worktree', 'add', '-q', worktree, 'feat/x'])
+  return { base, repo, worktree, head: templateHead, baseHead: templateBaseHead }
 }
 
 function makeMovedFileRepo() {
@@ -252,10 +246,10 @@ function mainHead(repo) {
   return git(repo, ['rev-parse', 'HEAD']).trim()
 }
 
-describe('a restricted sub and an out-of-scope lane merge', { timeout: 30000 }, () => {
+describe('a restricted sub and an out-of-scope lane merge', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
   it('answers 409 with the files outside the sub scope and leaves main alone', async () => {
-    const { repo, worktree, baseHead } = makeRepo()
-    const { merge } = scopeApi(repo, worktree)
+    const { repo, worktree, head, baseHead } = makeRepo()
+    const { merge } = scopeApi(repo, worktree, { head, baseHead })
     const answer = await merge()
 
     expect(answer.handled).toBe(true)
@@ -270,8 +264,8 @@ describe('a restricted sub and an out-of-scope lane merge', { timeout: 30000 }, 
   })
 
   it('merges when the owner page sends allowOutside', async () => {
-    const { repo, worktree } = makeRepo()
-    const { merge } = scopeApi(repo, worktree)
+    const { repo, worktree, head, baseHead } = makeRepo()
+    const { merge } = scopeApi(repo, worktree, { head, baseHead })
     const refused = await merge()
     expect(refused.status).toBe(409)
     expect(refused.body.files).toEqual(['docs/notes.md'])
@@ -285,8 +279,8 @@ describe('a restricted sub and an out-of-scope lane merge', { timeout: 30000 }, 
   })
 
   it('still refuses allowOutside from the sub token and from another orchestrator', async () => {
-    const { repo, worktree, baseHead } = makeRepo()
-    const { merge } = scopeApi(repo, worktree)
+    const { repo, worktree, head, baseHead } = makeRepo()
+    const { merge } = scopeApi(repo, worktree, { head, baseHead })
 
     const own = await merge({ allowOutside: true, headers: { 'x-machineroom-orchestrator': 'sub-token' } })
     expect(own.status).toBe(409)
@@ -298,8 +292,8 @@ describe('a restricted sub and an out-of-scope lane merge', { timeout: 30000 }, 
   })
 
   it('merges allowOutside from the parent token', async () => {
-    const { repo, worktree } = makeRepo()
-    const { merge } = scopeApi(repo, worktree)
+    const { repo, worktree, head, baseHead } = makeRepo()
+    const { merge } = scopeApi(repo, worktree, { head, baseHead })
     const refused = await merge()
     expect(refused.status).toBe(409)
 
@@ -311,8 +305,8 @@ describe('a restricted sub and an out-of-scope lane merge', { timeout: 30000 }, 
   })
 
   it('posts one message to the parent for the first refusal at the same head', async () => {
-    const { repo, worktree } = makeRepo()
-    const { merge, delivered } = scopeApi(repo, worktree)
+    const { repo, worktree, head, baseHead } = makeRepo()
+    const { merge, delivered } = scopeApi(repo, worktree, { head, baseHead })
 
     await merge()
     await merge()
@@ -326,14 +320,14 @@ describe('a restricted sub and an out-of-scope lane merge', { timeout: 30000 }, 
   })
 
   it('answers 409 when the changed-file read fails', async () => {
-    const { repo, worktree, baseHead } = makeRepo()
+    const { repo, worktree, head, baseHead } = makeRepo()
     const failingScopeRead = async (cwd, args, options) => {
       if (args[0] === 'diff' && args[1] === '--name-only' && args.includes('--no-ext-diff')) {
         throw new Error('git failed')
       }
       return defaultGitRunner(cwd, args, options)
     }
-    const { merge } = scopeApi(repo, worktree, { gitRunner: failingScopeRead })
+    const { merge } = scopeApi(repo, worktree, { head, baseHead, gitRunner: failingScopeRead })
 
     const answer = await merge()
     expect(answer.status).toBe(409)
@@ -351,8 +345,8 @@ describe('a restricted sub and an out-of-scope lane merge', { timeout: 30000 }, 
   })
 
   it('refuses a moved outside file that lands in scope', async () => {
-    const { repo, worktree, baseHead } = makeMovedFileRepo()
-    const { merge } = scopeApi(repo, worktree)
+    const { repo, worktree, head, baseHead } = makeMovedFileRepo()
+    const { merge } = scopeApi(repo, worktree, { head, baseHead })
 
     const answer = await merge()
     expect(answer.status).toBe(409)
@@ -365,8 +359,8 @@ describe('a restricted sub and an out-of-scope lane merge', { timeout: 30000 }, 
   })
 
   it('merges an unrestricted sub lane with files outside its scope', async () => {
-    const { repo, worktree } = makeRepo()
-    const { merge, delivered } = scopeApi(repo, worktree, { restricted: false })
+    const { repo, worktree, head, baseHead } = makeRepo()
+    const { merge, delivered } = scopeApi(repo, worktree, { head, baseHead, restricted: false })
 
     const answer = await merge()
     expect(answer.status).toBe(200)
@@ -376,12 +370,14 @@ describe('a restricted sub and an out-of-scope lane merge', { timeout: 30000 }, 
   })
 
   it('applies the same gate on a project room fast forward', async () => {
-    const { room, project, worktree, head } = makeProjectRepo()
+    const { room, project, worktree, head, baseHead } = makeProjectRepo()
     const { merge } = makeScopeApi({
       projectRoot: project,
       briefsDir: join(room, 'docs', 'agents'),
       worktree,
       base: 'trunk',
+      head,
+      baseHead,
     })
 
     const refused = await merge()
@@ -464,14 +460,14 @@ describe('Reviews shows the files and merges anyway', () => {
   })
 
   it('offers Merge anyway for a failed changed-file read with no files', async () => {
-    const { repo, worktree } = makeRepo()
+    const { repo, worktree, head: repoHead, baseHead: repoBaseHead } = makeRepo()
     const failingScopeRead = async (cwd, args, options) => {
       if (args[0] === 'diff' && args[1] === '--name-only' && args.includes('--no-ext-diff')) {
         throw new Error('git failed')
       }
       return defaultGitRunner(cwd, args, options)
     }
-    const { merge } = scopeApi(repo, worktree, { gitRunner: failingScopeRead })
+    const { merge } = scopeApi(repo, worktree, { head: repoHead, baseHead: repoBaseHead, gitRunner: failingScopeRead })
     const refused = await merge()
     expect(refused.status).toBe(409)
     expect(refused.body.outside).toBe(true)

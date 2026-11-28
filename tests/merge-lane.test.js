@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
@@ -18,9 +18,13 @@ import {
   USAGE,
 } from '../scripts/merge-lane.mjs'
 import { gitPath } from '../server/programPath.js'
-import { makeTempDir } from './helpers/tempRoot.js'
+import { TEST_GIT_ARGS, testGitEnv } from './helpers/gitEnv.js'
+import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
+const GIT_ENV = testGitEnv({})
 const cleanups = []
+const savedGitEnv = new Map()
 
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()()
@@ -30,12 +34,12 @@ let templateRoot = ''
 let mainTemplate = ''
 
 function gitCmd(cwd, args) {
-  const result = spawnSync(gitPath(), ['-c', 'user.name=MachineRoom Test', '-c', 'user.email=', ...args], {
+  const result = spawnSync(gitPath(), [...TEST_GIT_ARGS, '-c', 'user.name=MachineRoom Test', '-c', 'user.email=', ...args], {
     cwd,
     encoding: 'utf8',
     windowsHide: true,
     shell: false,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: testGitEnv(),
   })
   if (result.error || result.status !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${String(result.stderr ?? '').trim()}`)
@@ -58,6 +62,10 @@ const CHANGELOG_CRLF = `# Changelog${CRLF}${CRLF}## Unreleased${CRLF}${CRLF}- Ol
 const PACKAGE_JSON = `${JSON.stringify({ name: 'machineroom-test', version: '0.1.401' }, null, 2)}\n`
 
 beforeAll(() => {
+  for (const [key, value] of Object.entries(GIT_ENV)) {
+    savedGitEnv.set(key, process.env[key])
+    process.env[key] = value
+  }
   templateRoot = makeTempDir('mr-merge-template-')
   mainTemplate = join(templateRoot, 'main')
   mkdirSync(mainTemplate, { recursive: true })
@@ -70,7 +78,11 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  rmSync(templateRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  removeTempDir(templateRoot)
+  for (const [key, value] of savedGitEnv) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
 })
 
 function setupFixture() {
@@ -92,7 +104,7 @@ function setupFixture() {
   cleanups.push(() => {
     if (previousLanesDir === undefined) delete process.env.MACHINEROOM_LANES_DIR
     else process.env.MACHINEROOM_LANES_DIR = previousLanesDir
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    removeTempDir(root)
   })
 
   return { root, mainDir, laneDir, runsDir }
@@ -190,7 +202,7 @@ describe('tailLines', () => {
   })
 })
 
-describe('refusals in prepareMerge', () => {
+describe('refusals in prepareMerge', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
   it('refuses when not in main checkout', () => {
     const { laneDir } = setupFixture()
     const result = prepareMerge({ root: laneDir, lane: 'hermes' })
@@ -262,7 +274,7 @@ describe('refusals in prepareMerge', () => {
   })
 })
 
-describe('clean merge stays staged', () => {
+describe('clean merge stays staged', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
   it('merges cleanly, runs checks, and leaves merge staged', async () => {
     const { mainDir, laneDir, runsDir } = setupFixture()
     write(laneDir, 'src/feature.js', 'export const feat = true\n')
@@ -301,7 +313,7 @@ describe('clean merge stays staged', () => {
   })
 })
 
-describe('conflict handling', () => {
+describe('conflict handling', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
   it('aborts merge on conflict and leaves main as it was', () => {
     const { mainDir, laneDir, runsDir } = setupFixture()
     write(mainDir, 'src/index.js', 'console.log("main conflicting")\n')
@@ -321,7 +333,7 @@ describe('conflict handling', () => {
   })
 })
 
-describe('failing check aborts merge', () => {
+describe('failing check aborts merge', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
   it('aborts merge and restores checkout when a check fails', async () => {
     const { mainDir, laneDir, runsDir } = setupFixture()
     write(laneDir, 'src/fail.js', 'export const fail = true\n')
@@ -403,9 +415,9 @@ describe('runChecks', () => {
   })
 })
 
-describe('--finish command', () => {
+describe('--finish command', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
   it('refuses when no merge is in progress', () => {
-    const { mainDir } = setupFixture()
+    const { mainDir, runsDir } = setupFixture()
     const result = finishMerge({
       root: mainDir,
       lane: 'hermes',
@@ -413,6 +425,7 @@ describe('--finish command', () => {
       line: 'Added line.',
       grade: 'A',
       fixes: '0',
+      runsDir,
     })
     expect(result.ok).toBe(false)
     expect(result.error).toBe('No merge is in progress.')
@@ -431,6 +444,7 @@ describe('--finish command', () => {
       line: 'Line with \u2014 em dash.',
       grade: 'A',
       fixes: '0',
+      runsDir,
     })
     expect(resultDash.ok).toBe(false)
     expect(resultDash.error).toBe('The changelog line cannot contain an em dash or a line break.')
@@ -442,6 +456,7 @@ describe('--finish command', () => {
       line: 'Line with\nbreak.',
       grade: 'A',
       fixes: '0',
+      runsDir,
     })
     expect(resultNl.ok).toBe(false)
     expect(resultNl.error).toBe('The changelog line cannot contain an em dash or a line break.')
@@ -463,6 +478,7 @@ describe('--finish command', () => {
       line: 'Valid line.',
       grade: 'A',
       fixes: '0',
+      runsDir,
     })
     expect(resultSubjectDash.ok).toBe(false)
     expect(resultSubjectDash.error).toBe('The subject cannot contain an em dash or a line break.')
@@ -476,6 +492,7 @@ describe('--finish command', () => {
       line: 'Valid line.',
       grade: 'A',
       fixes: '0',
+      runsDir,
     })
     expect(resultSubjectNl.ok).toBe(false)
     expect(resultSubjectNl.error).toBe('The subject cannot contain an em dash or a line break.')
@@ -490,6 +507,7 @@ describe('--finish command', () => {
       grade: 'A',
       fixes: '0',
       trailer: 'Reviewed-by: tester \u2014 tag',
+      runsDir,
     })
     expect(resultTrailerDash.ok).toBe(false)
     expect(resultTrailerDash.error).toBe('The trailer cannot contain an em dash or a line break.')
@@ -504,6 +522,7 @@ describe('--finish command', () => {
       grade: 'A',
       fixes: '0',
       trailer: 'Reviewed-by: tester\nExtra line',
+      runsDir,
     })
     expect(resultTrailerNl.ok).toBe(false)
     expect(resultTrailerNl.error).toBe('The trailer cannot contain an em dash or a line break.')
@@ -667,7 +686,7 @@ describe('--finish command', () => {
   })
 })
 
-describe('--abort command execution', () => {
+describe('--abort command execution', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
   it('aborts merge in progress cleanly', () => {
     const { mainDir, laneDir, runsDir } = setupFixture()
     write(laneDir, 'src/abort.js', 'abort test\n')

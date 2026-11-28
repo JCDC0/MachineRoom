@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,8 +8,10 @@ import { createBridge } from '../server/index.js'
 import { killTree } from '../server/processTree.js'
 import { gitPath } from '../server/programPath.js'
 import { worktreeFor } from '../src/briefs/run.js'
-import { getJson, waitFor } from './helpers/bridge.js'
+import { getJson, readJsonLines, waitFor } from './helpers/bridge.js'
+import { TEST_GIT_ARGS, testGitEnv } from './helpers/gitEnv.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { E2E_WAIT_MS, SPAWN_WAIT_MS } from './helpers/timeout.js'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const dirs = []
@@ -23,14 +25,17 @@ function tempDir(prefix) {
 }
 
 function fakeOpencodeLaneScript(git) {
+  const gitEnvJson = JSON.stringify(testGitEnv({}))
+  const gitArgsJson = JSON.stringify(TEST_GIT_ARGS)
   return `'use strict'
 const { execFileSync } = require('node:child_process')
 const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const outFile = join(process.cwd(), 'opencode-work.txt')
 writeFileSync(outFile, 'opencode worktree output\\n')
-execFileSync(${JSON.stringify(git)}, ['add', 'opencode-work.txt'], { cwd: process.cwd() })
-execFileSync(${JSON.stringify(git)}, ['commit', '-m', 'Fake opencode lane commit'], { cwd: process.cwd() })
+const gitEnv = { ...process.env, ...${gitEnvJson} }
+execFileSync(${JSON.stringify(git)}, [...${gitArgsJson}, 'add', 'opencode-work.txt'], { cwd: process.cwd(), env: gitEnv })
+execFileSync(${JSON.stringify(git)}, [...${gitArgsJson}, 'commit', '-m', 'Fake opencode lane commit'], { cwd: process.cwd(), env: gitEnv })
 const sid = 'ses_lane_opencode'
 const lines = [
   { type: 'step_start', timestamp: 1, sessionID: sid, part: { type: 'step-start' } },
@@ -45,6 +50,8 @@ for (const line of lines) process.stdout.write(JSON.stringify(line) + '\\n')
 function fakeRunnerScript(repoRoot, git) {
   const runLaneUrl = pathToFileURL(join(repoRoot, 'scripts', 'run-lane.mjs')).href
   const runModelUrl = pathToFileURL(join(repoRoot, 'src', 'briefs', 'run.js')).href
+  const gitEnvJson = JSON.stringify(testGitEnv({}))
+  const gitArgsJson = JSON.stringify(TEST_GIT_ARGS)
   return `import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -88,10 +95,11 @@ if (!lane.startsWith('agy')) {
   const worktree = worktreeFor(project, lane)
   const stamp = startedAt.replace(/[-:.TZ]/g, '').slice(0, 14) || String(Date.now())
   const branch = 'machineroom/queue-' + lane + '-' + stamp
-  execFileSync(${JSON.stringify(git)}, ['switch', '-c', branch], { cwd: worktree })
+  const gitEnv = { ...process.env, ...${gitEnvJson} }
+  execFileSync(${JSON.stringify(git)}, [...${gitArgsJson}, 'switch', '-c', branch], { cwd: worktree, env: gitEnv })
   writeFileSync(join(worktree, 'agy-work.txt'), 'agy worktree output\\n' + task + '\\n')
-  execFileSync(${JSON.stringify(git)}, ['add', 'agy-work.txt'], { cwd: worktree })
-  execFileSync(${JSON.stringify(git)}, ['commit', '-m', 'Fake agy lane commit'], { cwd: worktree })
+  execFileSync(${JSON.stringify(git)}, [...${gitArgsJson}, 'add', 'agy-work.txt'], { cwd: worktree, env: gitEnv })
+  execFileSync(${JSON.stringify(git)}, [...${gitArgsJson}, 'commit', '-m', 'Fake agy lane commit'], { cwd: worktree, env: gitEnv })
   const logName = lane + '-project-' + stamp
   const logPath = join(runsDir, logName + '.log')
   const events = [
@@ -129,10 +137,12 @@ const combined = args.join('\\n')
 
 function readLog() {
   if (!logPath || !existsSync(logPath)) return []
-  return readFileSync(logPath, 'utf8')
-    .split(/\\r?\\n/)
-    .filter(Boolean)
-    .map((line) => JSON.parse(line))
+  const items = []
+  for (const line of readFileSync(logPath, 'utf8').split(/\\r?\\n/)) {
+    if (!line.trim()) continue
+    try { items.push(JSON.parse(line)) } catch {}
+  }
+  return items
 }
 
 function hasAction(actor, action) {
@@ -336,9 +346,10 @@ function makeProject() {
   mkdirSync(project, { recursive: true })
   mkdirSync(runs, { recursive: true })
   const git = gitPath()
-  execFileSync(git, ['init', '-b', 'main'], { cwd: project })
-  execFileSync(git, ['config', 'user.name', 'Test'], { cwd: project })
-  execFileSync(git, ['config', 'user.email', 'test@example.com'], { cwd: project })
+  const gitOpts = { cwd: project, env: testGitEnv() }
+  execFileSync(git, [...TEST_GIT_ARGS, 'init', '-b', 'main'], gitOpts)
+  execFileSync(git, [...TEST_GIT_ARGS, 'config', 'user.name', 'Test'], gitOpts)
+  execFileSync(git, [...TEST_GIT_ARGS, 'config', 'user.email', 'test@example.com'], gitOpts)
   writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'owner-tree-test', private: true }, null, 2))
   writeFileSync(join(project, 'README.md'), 'owner tree test project\n')
   writeFileSync(join(project, 'run'), fakeOpencodeLaneScript(git))
@@ -356,17 +367,9 @@ function makeProject() {
       ],
     })
   )
-  execFileSync(git, ['add', '.'], { cwd: project })
-  execFileSync(git, ['commit', '-m', 'Initial commit'], { cwd: project })
+  execFileSync(git, [...TEST_GIT_ARGS, 'add', '.'], gitOpts)
+  execFileSync(git, [...TEST_GIT_ARGS, 'commit', '-m', 'Initial commit'], gitOpts)
   return { root, project, runs, git }
-}
-
-function readRecords(path) {
-  if (!existsSync(path)) return []
-  return readFileSync(path, 'utf8')
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => JSON.parse(line))
 }
 
 async function postAsPage(url, path, body) {
@@ -375,23 +378,6 @@ async function postAsPage(url, path, body) {
     headers: { 'content-type': 'application/json', Origin: url },
     body: JSON.stringify(body),
   })
-}
-
-async function waitUntil(fn, { timeoutMs = 20000, intervalMs = 50, what = 'condition' } = {}) {
-  const deadline = Date.now() + timeoutMs
-  let lastError = null
-  while (Date.now() < deadline) {
-    try {
-      const value = await fn()
-      if (value) return value
-      lastError = null
-    } catch (error) {
-      lastError = error
-    }
-    await new Promise((resolve) => setTimeout(resolve, intervalMs))
-  }
-  if (lastError) throw lastError
-  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${what}`)
 }
 
 async function setupOwnerTreeRig() {
@@ -546,7 +532,7 @@ describe("the owner's test tree", { timeout: 90000 }, () => {
     expect(startMsg.status).toBe(202)
 
     await waitFor(() => {
-      const entries = readRecords(orchLog)
+      const entries = readJsonLines(orchLog)
       const codexDone =
         entries.some((e) => e.actor === 'codex-sub' && e.action === 'wake') &&
         entries.some((e) => e.actor === 'codex-sub' && e.action === 'peer_received')
@@ -557,9 +543,9 @@ describe("the owner's test tree", { timeout: 90000 }, () => {
         entries.some((e) => e.actor === 'orchestrator' && e.action === 'main_ack_codex') &&
         entries.some((e) => e.actor === 'orchestrator' && e.action === 'main_ack_native')
       return codexDone && nativeDone && mainDone
-    }, { timeoutMs: 25000, what: 'both subs start own lanes, exchange peer messages, and report to main' })
+    }, { timeoutMs: E2E_WAIT_MS, what: 'both subs start own lanes, exchange peer messages, and report to main' })
 
-    const entries = readRecords(orchLog)
+    const entries = readJsonLines(orchLog)
     const codexOutside = entries.find((e) => e.actor === 'codex-sub' && e.action === 'outside_run')
     const nativeOutside = entries.find((e) => e.actor === 'native-sub' && e.action === 'outside_run')
     const codexInside = entries.find((e) => e.actor === 'codex-sub' && e.action === 'inside_run')
@@ -577,7 +563,7 @@ describe("the owner's test tree", { timeout: 90000 }, () => {
     expect(existsSync(join(worktreeFor(project, 'agy1'), 'agy-work.txt'))).toBe(true)
     expect(existsSync(join(worktreeFor(project, 'opencode1'), 'opencode-work.txt'))).toBe(true)
 
-    const { mainState, codexState, nativeState } = await waitUntil(
+    const { mainState, codexState, nativeState } = await waitFor(
       async () => {
         const [m, c, n] = await Promise.all([
           getJson(`${url}/api/orchestrator`),
@@ -585,17 +571,17 @@ describe("the owner's test tree", { timeout: 90000 }, () => {
           getJson(`${url}/api/orchestrator?id=native-sub`),
         ])
         const mainReady =
-          m.body.messages.some((msg) => msg.from === 'sub:codex-sub' && msg.text.includes('FINAL_CODEX_REPORT')) &&
-          m.body.messages.some((msg) => msg.from === 'sub:native-sub' && msg.text.includes('FINAL_NATIVE_REPORT'))
+          m.body?.messages?.some((msg) => msg.from === 'sub:codex-sub' && msg.text.includes('FINAL_CODEX_REPORT')) &&
+          m.body?.messages?.some((msg) => msg.from === 'sub:native-sub' && msg.text.includes('FINAL_NATIVE_REPORT'))
         const codexReady =
-          c.body.messages.some((msg) => msg.from === 'room' && msg.text.includes('agy1') && msg.text.includes('ended: succeeded')) &&
-          c.body.messages.some((msg) => msg.from === 'sub:native-sub' && msg.text.includes('PEER_FROM_NATIVE'))
+          c.body?.messages?.some((msg) => msg.from === 'room' && msg.text.includes('agy1') && msg.text.includes('ended: succeeded')) &&
+          c.body?.messages?.some((msg) => msg.from === 'sub:native-sub' && msg.text.includes('PEER_FROM_NATIVE'))
         const nativeReady =
-          n.body.messages.some((msg) => msg.from === 'room' && msg.text.includes('opencode1') && msg.text.includes('ended: succeeded')) &&
-          n.body.messages.some((msg) => msg.from === 'sub:codex-sub' && msg.text.includes('PEER_FROM_CODEX'))
+          n.body?.messages?.some((msg) => msg.from === 'room' && msg.text.includes('opencode1') && msg.text.includes('ended: succeeded')) &&
+          n.body?.messages?.some((msg) => msg.from === 'sub:codex-sub' && msg.text.includes('PEER_FROM_CODEX'))
         return mainReady && codexReady && nativeReady ? { mainState: m, codexState: c, nativeState: n } : null
       },
-      { timeoutMs: 20000, what: 'orchestrator state stores wake, peer, and final reports' },
+      { timeoutMs: E2E_WAIT_MS, everyMs: 50, what: 'orchestrator state stores wake, peer, and final reports' },
     )
 
     expect(
@@ -624,7 +610,7 @@ describe("the owner's test tree", { timeout: 90000 }, () => {
       mainState.body.messages.some((m) => m.from === 'sub:native-sub' && m.text.includes('FINAL_NATIVE_REPORT')),
     ).toBe(true)
 
-    const runsRecords = readRecords(join(runs, 'runs.jsonl'))
+    const runsRecords = readJsonLines(join(runs, 'runs.jsonl'))
     expect(runsRecords.find((r) => r.lane === 'agy1')).toEqual(
       expect.objectContaining({ lane: 'agy1', startedBy: 'codex-sub', exitCode: 0 }),
     )
@@ -660,22 +646,22 @@ describe("the owner's test tree", { timeout: 90000 }, () => {
     expect(ownerMsg.status).toBe(202)
 
     await waitFor(
-      () => readRecords(orchLog).some((entry) => entry.actor === 'orchestrator' && entry.action === 'simple_wake'),
-      { timeoutMs: 20000, what: 'lane report reaches main orchestrator in simple form' },
+      () => readJsonLines(orchLog).some((entry) => entry.actor === 'orchestrator' && entry.action === 'simple_wake'),
+      { timeoutMs: E2E_WAIT_MS, what: 'lane report reaches main orchestrator in simple form' },
     )
 
-    const mainState = await waitUntil(
+    const mainState = await waitFor(
       async () => {
         const m = await getJson(`${url}/api/orchestrator`)
-        const hasWake = m.body.messages.some(
+        const hasWake = m.body?.messages?.some(
           (msg) => msg.from === 'room' && msg.text.includes('opencode1') && msg.text.includes('ended: succeeded'),
         )
-        const hasAck = m.body.messages.some(
+        const hasAck = m.body?.messages?.some(
           (msg) => msg.from === 'orchestrator' && msg.text.includes('MAIN_SIMPLE_ACK'),
         )
         return hasWake && hasAck ? m : null
       },
-      { timeoutMs: 20000, what: 'main orchestrator persists wake and MAIN_SIMPLE_ACK' },
+      { everyMs: 50, what: 'main orchestrator persists wake and MAIN_SIMPLE_ACK' },
     )
     expect(
       mainState.body.messages.some(
@@ -686,7 +672,7 @@ describe("the owner's test tree", { timeout: 90000 }, () => {
       mainState.body.messages.some((m) => m.from === 'orchestrator' && m.text.includes('MAIN_SIMPLE_ACK')),
     ).toBe(true)
 
-    const runsRecords = readRecords(join(runs, 'runs.jsonl'))
+    const runsRecords = readJsonLines(join(runs, 'runs.jsonl'))
     expect(runsRecords.find((r) => r.lane === 'opencode1')).toEqual(
       expect.objectContaining({ lane: 'opencode1', startedBy: 'orchestrator', exitCode: 0 }),
     )
@@ -712,8 +698,8 @@ describe("the owner's test tree", { timeout: 90000 }, () => {
     expect(msgRes.status).toBe(202)
 
     await waitFor(
-      () => readRecords(orchLog).some((entry) => entry.actor === 'codex-sub'),
-      { timeoutMs: 12000, what: 'codex sub turn completes' },
+      () => readJsonLines(orchLog).some((entry) => entry.actor === 'codex-sub'),
+      { timeoutMs: SPAWN_WAIT_MS, what: 'codex sub turn completes' },
     )
 
     const codexSpawn = spawns.find((s) => s.firstArg === 'exec')

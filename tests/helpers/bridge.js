@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createBridge } from '../../server/index.js'
@@ -8,6 +8,7 @@ import { makeTree } from '../../src/model/paths.js'
 import { createPipeline } from '../../src/model/pipeline.js'
 import { apply, createState } from '../../src/model/state.js'
 import { makeTempDir } from './tempRoot.js'
+import { SPAWN_WAIT_MS } from './timeout.js'
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'public', 'fixtures')
 
@@ -64,7 +65,7 @@ export async function startLaneBridge({
 }
 
 export async function getJson(url, init = {}) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(10000), ...init })
+  const response = await fetch(url, { signal: AbortSignal.timeout(SPAWN_WAIT_MS), ...init })
   const text = await response.text()
   return { status: response.status, body: text ? JSON.parse(text) : null }
 }
@@ -73,7 +74,7 @@ export function postJson(url, body) {
   return getJson(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 }
 
-export async function waitFor(check, { timeoutMs = 10000, everyMs = 25, what = 'the condition' } = {}) {
+export async function waitFor(check, { timeoutMs = SPAWN_WAIT_MS, everyMs = 25, what = 'the condition' } = {}) {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     const value = await check()
@@ -81,6 +82,18 @@ export async function waitFor(check, { timeoutMs = 10000, everyMs = 25, what = '
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`)
     await new Promise((resolveWait) => setTimeout(resolveWait, everyMs))
   }
+}
+
+export function readJsonLines(file) {
+  if (!existsSync(file)) return []
+  const items = []
+  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (line.trim() === '') continue
+    try {
+      items.push(JSON.parse(line))
+    } catch {}
+  }
+  return items
 }
 
 export async function openRunWatch(url) {

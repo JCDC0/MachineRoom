@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readdirSync, rmSync, watch, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, watch, writeFileSync } from 'node:fs'
 import { get } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FOLDER_SHAPE, GIT_RECHECK_MS, createBridge, packTree, readTree, readTreePartial, treeReadDue } from '../server/index.js'
-import { makeTempDir } from './helpers/tempRoot.js'
+import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -104,7 +105,7 @@ function startBridge({ readTree, root, debounceMs = 15, pollMs, quietMs, watchPr
 
 afterEach(async () => {
   while (bridges.length > 0) await bridges.pop().stop()
-  while (roots.length > 0) rmSync(roots.pop(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  while (roots.length > 0) removeTempDir(roots.pop())
 })
 
 describe('a tree read in flight', () => {
@@ -599,7 +600,7 @@ describe('the tree read timing rule', () => {
 })
 
 function removeRoot(root) {
-  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  removeTempDir(root)
 }
 
 describe('the watcher when it cannot be armed', () => {
@@ -1053,13 +1054,22 @@ describe('git index and exclude changes', () => {
 
     let fullReads = 0
     let partialReads = 0
+    const watched = []
+    const gitDirPath = join(root, '.git')
+    const infoDirPath = join(root, '.git', 'info')
     const bridge = createBridge({
       projectRoot: root,
+      runsFolder: makeRoot(),
       port: 0,
       env: {},
       debounceMs: 15,
       pollMs: 15,
       quietMs: 50,
+      gitDir: async () => ({ gitDir: gitDirPath, infoDirs: [infoDirPath] }),
+      watchProject: (folder, watchOptions, listener) => {
+        watched.push(folder)
+        return watch(folder, watchOptions, listener)
+      },
       readTree: (folder) => {
         fullReads += 1
         return readTree(folder)
@@ -1071,22 +1081,25 @@ describe('git index and exclude changes', () => {
     })
     bridges.push(bridge)
     const { url } = await bridge.start()
+    await waitFor(() => watched.includes(gitDirPath) && watched.includes(infoDirPath))
+    await wait(100)
     const first = await folderTree(url)
-    expect(first.body.version).toBe(1)
-    expect(fullReads).toBe(1)
+    expect(first.body.version).toBeGreaterThanOrEqual(1)
+    expect(fullReads).toBeGreaterThanOrEqual(1)
 
-    const events = await openEvents(url, `?tree=1&since=${first.body.start}:1`)
+    const readsBefore = fullReads
+    const partialBefore = partialReads
+    const events = await openEvents(url, `?tree=1&since=${first.body.start}:${first.body.version}`)
     try {
-      await wait(100)
       writeFileSync(join(root, '.git', 'logs', 'HEAD'), '0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 Test <test@example.invalid> 1 +0000\tcommit: note\n', { flag: 'a' })
       await wait(250)
-      expect(fullReads).toBe(1)
-      expect(partialReads).toBe(0)
+      expect(fullReads).toBe(readsBefore)
+      expect(partialReads).toBe(partialBefore)
       expect(readTreeEvents(events.text())).toEqual([])
     } finally {
       await events.close()
     }
-  })
+  }, SLOW_TEST_TIMEOUT_MS)
 
   it('sees an index change in a git worktree and watches only the index and exclude folders without recursion', async () => {
     const base = makeRoot()

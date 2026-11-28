@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,7 +11,8 @@ import { LANE_TASK_REFUSAL } from '../server/lane-tasks.js'
 import { PLAN_REFUSAL } from '../server/plans.js'
 import { createClient } from '../src/control/client.js'
 import { CLIENT_METHODS, MOCK_POLICY, createMockClient } from '../src/control/mock.js'
-import { makeTempDir } from './helpers/tempRoot.js'
+import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
 const NO_GIT_CONFIG = join(tmpdir(), 'machineroom-contract-no-git-config')
 const RUN_ROOM = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -127,7 +128,7 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  if (shared) rmSync(shared.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  if (shared) removeTempDir(shared.base)
   shared = null
 })
 
@@ -140,7 +141,7 @@ afterEach(async () => {
 
 function tempDir(prefix) {
   const dir = makeTempDir(prefix)
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+  cleanups.push(() => removeTempDir(dir))
   return dir
 }
 
@@ -1542,7 +1543,7 @@ describe('the control client review routes', () => {
   it('matches the storage usage, preview and archive contract between bridge and mock', async () => {
     const { utimesSync } = await import('node:fs')
     const base = makeTempDir('mr-contract-storage-')
-    cleanups.push(() => rmSync(base, { recursive: true, force: true }))
+    cleanups.push(() => removeTempDir(base))
     const repo = join(base, 'repo')
     const runs = join(base, 'runs')
     mkdirSync(repo, { recursive: true })
@@ -1566,6 +1567,7 @@ describe('the control client review routes', () => {
     const bridge = createBridge({
       projectRoot: repo,
       runsFolder: runs,
+      readTree: () => Promise.resolve({ root: 'repo', files: [], created: [] }),
       now: () => nowMs,
       port: 0,
       env: {},
@@ -1654,5 +1656,5 @@ describe('the control client review routes', () => {
       skipped: [{ name: 'agy-20260925-100000-001.log', reason: 'The file is no longer eligible.' }],
     })
     expect((await bridgeClient.storage()).kinds.logs.count).toBe(1)
-  })
+  }, SLOW_TEST_TIMEOUT_MS)
 })

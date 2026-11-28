@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Test helpers raise default spawn, HTTP and end-to-end waits, add safe JSONL line reading and isolated git env, and slow tests use explicit readiness waits and retried temp cleanup (P763).
 - Test workers use separate temporary folders, and cleanup checks thread folders by process ID (P762).
 
 - Resumed Antigravity children respawn after retirement, Codex item.failed and error lines fail all tool kinds, mr-agent reports held inbox replies on every exit, Hermes boxed MCP requires an mcp verb with local URLs and known underscore server names kept, and the Stage family-top test mounts Stage (P760).
