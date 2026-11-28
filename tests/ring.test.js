@@ -144,6 +144,23 @@ describe('the flat ring', () => {
     }
   })
 
+  it('keeps overflow clear of every descendant of the ring tops', () => {
+    const size = cardSize({ ...filesView(6), maxFiles: 6 })
+    const entries = [...topTree(14), ...Array.from({ length: 16 }, (_, index) => ({ path: 'top-010/' + index, ...size })), { path: 'top-010/9/deep', ...size }]
+    const floor = Math.hypot(size.width, size.height) + 2 * FOLDER_DRIFT_RADIUS
+    for (const spacing of [600, 1200, 2000]) {
+      const placed = layoutRing(entries, { spacing })
+      for (const path of ['top-012', 'top-013']) {
+        const card = placed.get(path)
+        for (const [otherPath, other] of placed) {
+          if (otherPath === path) continue
+          const distance = Math.hypot(card.x - other.x, card.z - other.z)
+          expect(distance, [spacing, path, otherPath].join(': ')).toBeGreaterThanOrEqual(floor - EPS)
+        }
+      }
+    }
+  })
+
   it('records the gap between children of adjacent tops at minimum spacing', () => {
     const entries = [...topTree(12), ...['top-000/a', 'top-000/b', 'top-001/a', 'top-001/b'].map((path) => ({ path, ...FILES }))]
     const placed = layoutRing(entries, { spacing: 600 })
