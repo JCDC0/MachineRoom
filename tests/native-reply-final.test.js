@@ -46,9 +46,9 @@ function startBridge(handler) {
   })
 }
 
-function runAgent(folder, bridge, maxSteps = 2) {
+function runAgent(folder, bridge, maxSteps = 2, extraEnv = {}) {
   return new Promise((done, fail) => {
-    const env = { ...process.env, MACHINEROOM_API_URL: `${bridge.url}/v1`, MACHINEROOM_API_KEY: 'test-key', MACHINEROOM_BRIDGE: bridge.url, MACHINEROOM_LANE_TICKET: 'ticket-1', MACHINEROOM_LANE_REPLIES: 'interrupt', MR_AGENT_MAX_STEPS: String(maxSteps) }
+    const env = { ...process.env, MACHINEROOM_API_URL: `${bridge.url}/v1`, MACHINEROOM_API_KEY: 'test-key', MACHINEROOM_BRIDGE: bridge.url, MACHINEROOM_LANE_TICKET: 'ticket-1', MACHINEROOM_LANE_REPLIES: 'interrupt', MR_AGENT_MAX_STEPS: String(maxSteps), ...extraEnv }
     const child = spawn(process.execPath, [SCRIPT, '--model', 'test/model', '--cwd', folder, 'Do the task.'], { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     let stdout = ''
     const timer = setTimeout(() => {
@@ -63,6 +63,14 @@ function runAgent(folder, bridge, maxSteps = 2) {
       done({ code, stdout })
     })
   })
+}
+
+function resultEvent(stdout) {
+  const events = String(stdout ?? '')
+    .split(/\r?\n/)
+    .filter((line) => line.trim().startsWith('{'))
+    .map((line) => JSON.parse(line))
+  return events.find((event) => event.type === 'result') ?? null
 }
 
 describe('a native final answer and a reply read at the same time', () => {
@@ -100,5 +108,67 @@ describe('a native final answer and a reply read at the same time', () => {
       expect(result.stdout).toContain('Pending inbox messages:')
       expect(result.stdout).toContain('Also check the docs.')
     }
+  }, 30000)
+
+  it('reports held inbox replies on an error exit', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'mr-native-error-'))
+    dirs.push(folder)
+    let delivered
+    const inboxRead = new Promise((resolve) => {
+      delivered = resolve
+    })
+    const bridge = await startBridge(async (record) => {
+      if (record.url === '/api/orchestrator/messages') {
+        delivered()
+        return { messages: [{ from: 'lane:main', text: 'Keep this on error.', at: '2026-11-16T10:00:00.000Z', interrupt: false }] }
+      }
+      await inboxRead
+      await new Promise((done) => setTimeout(done, 100))
+      return { choices: [{ index: 0, error: { message: 'Upstream exploded.' }, finish_reason: 'error' }] }
+    })
+
+    const result = await runAgent(folder, bridge, 3, { MACHINEROOM_LANE_REPLIES: 'next-turn' })
+    expect(result.code).toBe(1)
+    const final = resultEvent(result.stdout)
+    expect(final?.result).toContain('Upstream exploded.')
+    expect(final?.result).toContain('Pending inbox messages:\nlane:main: Keep this on error.')
+  }, 30000)
+
+  it('reports held inbox replies on a cost-limit exit', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'mr-native-cost-'))
+    dirs.push(folder)
+    let delivered
+    const inboxRead = new Promise((resolve) => {
+      delivered = resolve
+    })
+    const bridge = await startBridge(async (record) => {
+      if (record.url === '/api/orchestrator/messages') {
+        delivered()
+        return { messages: [{ from: 'lane:main', text: 'Keep this on cost limit.', at: '2026-11-16T10:01:00.000Z', interrupt: false }] }
+      }
+      await inboxRead
+      await new Promise((done) => setTimeout(done, 100))
+      return {
+        choices: [{
+          index: 0,
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [{ id: 'c1', type: 'function', function: { name: 'list_dir', arguments: '{"path":"."}' } }],
+          },
+          finish_reason: 'tool_calls',
+        }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.05 },
+      }
+    })
+
+    const result = await runAgent(folder, bridge, 5, {
+      MACHINEROOM_LANE_REPLIES: 'next-turn',
+      MR_AGENT_MAX_COST_USD: '0.03',
+    })
+    expect(result.code).toBe(3)
+    const final = resultEvent(result.stdout)
+    expect(final?.result).toContain('Stopped at the cost limit of $0.03.')
+    expect(final?.result).toContain('Pending inbox messages:\nlane:main: Keep this on cost limit.')
   }, 30000)
 })

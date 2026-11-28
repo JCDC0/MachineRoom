@@ -405,4 +405,44 @@ describe('mr-agent lane inbox', () => {
     expect(users[0].message.content[0].content).toBe('none')
     expect(JSON.stringify(api.calls)).not.toContain(ticket)
   })
+
+  it('reports held inbox replies when the agent exits without a final answer', async () => {
+    const folder = tempDir()
+    let delivered
+    const inboxRead = new Promise((resolve) => {
+      delivered = resolve
+    })
+    let calls = 0
+    const bridge = await startFakeBridge((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      if (calls === 1) {
+        delivered()
+        res.end(JSON.stringify({ messages: [{ from: 'orchestrator', text: 'Carry this note.', at: '2026-11-16T10:02:00.000Z', interrupt: false }] }))
+        return
+      }
+      res.end(JSON.stringify({ messages: [] }))
+    })
+    const api = await startFakeApi(async (_body, index) => {
+      calls = index
+      if (index === 1) {
+        await inboxRead
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      return chatAnswer({ text: '' })
+    })
+
+    const result = await runAgent({
+      folder,
+      api,
+      env: {
+        MACHINEROOM_BRIDGE: bridge.url,
+        MACHINEROOM_LANE_TICKET: 'lane-ticket-empty',
+        MACHINEROOM_LANE_REPLIES: 'next-turn',
+      },
+    })
+
+    expect(result.code).toBe(1)
+    const final = jsonLines(result.stdout).find((line) => line.type === 'result')
+    expect(final?.result).toBe('The agent stopped without a final answer.\nPending inbox messages:\norchestrator: Carry this note.')
+  }, 25000)
 })

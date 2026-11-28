@@ -1580,11 +1580,16 @@ async function main() {
   const heldLines = []
 
   const finish = (isError, result, exitCode = isError ? 1 : 0) => {
+    const pending = heldLines.splice(0)
+    const base = String(result ?? '')
+    const finalResult = pending.length > 0
+      ? base !== '' ? `${base}\nPending inbox messages:\n${pending.join('\n')}` : `Pending inbox messages:\n${pending.join('\n')}`
+      : result
     writeJson({
       type: 'result',
       subtype: isError ? 'error' : 'success',
       is_error: isError,
-      result,
+      result: finalResult,
       usage: { input_tokens: inputTokens, output_tokens: outputTokens },
       ...(cachedInputTokens === null ? {} : { cached_input_tokens: cachedInputTokens }),
       ...(providers.size === 0 ? {} : { providers: Object.fromEntries(providers) }),
@@ -1763,7 +1768,7 @@ async function main() {
       }
     }
     const result = lastText !== '' ? lastText : `Stopped after ${stepLimit} steps.`
-    finish(true, heldLines.length > 0 ? `${result}\nPending inbox messages:\n${heldLines.join('\n')}` : result)
+    finish(true, result)
   } catch (error) {
     if (error?.isCostLimit) {
       const sentence = error.message
