@@ -5,8 +5,8 @@ import { TEMP_ROOT } from './tempRoot.js'
 export function staleFolders(names, isAlive) {
   const stale = []
   for (const name of names) {
-    if (typeof name !== 'string' || !/^[1-9][0-9]*$/.test(name)) continue
-    const pid = Number(name)
+    if (typeof name !== 'string' || !/^[1-9][0-9]*(?:-[0-9]+)?$/.test(name)) continue
+    const pid = Number(name.split('-')[0])
     if (!Number.isSafeInteger(pid)) continue
     let alive = true
     try {
