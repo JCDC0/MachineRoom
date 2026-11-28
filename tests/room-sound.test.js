@@ -64,12 +64,14 @@ describe('room sound cues', () => {
   let state
   let sound
   let labels
+  let createdElements
   let frame
   let now
 
   beforeEach(() => {
     const dom = createTestDom()
     labels = []
+    createdElements = []
     const context = canvasContext(labels)
     const create = dom.document.createElement.bind(dom.document)
     dom.document.createElement = (tag) => {
@@ -83,6 +85,7 @@ describe('room sound cues', () => {
       element.remove = () => element.parentNode?.removeChild(element)
       element.classList = { add() {}, remove() {} }
       if (tag === 'canvas') element.getContext = () => context
+      createdElements.push(element)
       return element
     }
     Object.assign(dom.window, { innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1 })
@@ -97,7 +100,7 @@ describe('room sound cues', () => {
       observe() {}
       disconnect() {}
     })
-    sound = { play: vi.fn(), voice: vi.fn(), stopVoice: vi.fn(), stopRoom: vi.fn() }
+    sound = { play: vi.fn(() => true), voice: vi.fn(), stopVoice: vi.fn(), stopRoom: vi.fn() }
     state = createState(tree, roster)
     room = createRoom({
       surface: dom.document.createElement('div'),
@@ -282,5 +285,80 @@ describe('room sound cues', () => {
     tick(30)
     expect(state.now).toBe(clock)
     expect(sound.voice).toHaveBeenCalled()
+  })
+
+  it('does not consume the fault tone gap when sound.play refuses a fault', () => {
+    tick()
+    let clock = 10000
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    try {
+      sound.play.mockReturnValueOnce(false)
+      touch({ id: 'bad-inaudible', mode: 'write' })
+      activity({ type: 'tool.end', id: 'bad-inaudible', ok: false })
+      expect(plays().filter((kind) => kind === 'failed')).toHaveLength(1)
+
+      touch({ id: 'bad-heard', mode: 'write' })
+      activity({ type: 'tool.end', id: 'bad-heard', ok: false })
+      expect(plays().filter((kind) => kind === 'failed')).toHaveLength(2)
+
+      touch({ id: 'bad-gated', mode: 'write' })
+      activity({ type: 'tool.end', id: 'bad-gated', ok: false })
+      expect(plays().filter((kind) => kind === 'failed')).toHaveLength(2)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('clears pendingFolderTraces when an early run end traces a queued folder', () => {
+    let wallClock = 10000
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => wallClock)
+    try {
+      const folderTree = makeTree({
+        root: 'demo',
+        files: ['src/a.js', 'deep/sub/extra/b.js', 'deep/sub/extra/c.js'],
+        created: ['deep/sub/extra/b.js', 'deep/sub/extra/c.js'],
+      })
+      state = createState(folderTree, roster)
+      room.reset(state)
+      room.setOptions({ alwaysDepth: 0 })
+      now = wallClock
+      tick(2)
+
+      activity({ type: 'run.start', runId: 'r1' })
+      touch({ path: 'deep/sub/extra/b.js', mode: 'write', id: 'c1' })
+      room.setOptions({ maxFiles: 7 })
+      activity({ type: 'run.end', runId: 'r1', ok: true })
+
+      wallClock += 2000
+      now = wallClock
+      tick(4)
+
+      wallClock += 100000
+      now = wallClock
+      activity({ type: 'run.start', runId: 'r-age' })
+      touch({ path: 'src/a.js', mode: 'read', id: 'age-read' })
+      activity({ type: 'tool.end', id: 'age-read', ok: true })
+      activity({ type: 'run.end', runId: 'r-age', ok: true })
+      room.park()
+      wallClock += 1000
+      now = wallClock
+      tick(2)
+
+      const countBefore = createdElements.length
+      activity({ type: 'run.start', runId: 'r2' })
+      touch({ path: 'deep/sub/extra/c.js', mode: 'write', id: 'c2' })
+      wallClock += 200
+      now = wallClock
+      tick(1)
+      wallClock += 200
+      now = wallClock
+      tick(1)
+
+      const extraCard = createdElements.slice(countBefore).find((node) => node.dataset?.path === 'deep/sub/extra')
+      expect(extraCard).toBeTruthy()
+      expect(extraCard.style.opacity).toBe('0')
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

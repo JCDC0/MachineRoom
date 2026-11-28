@@ -376,6 +376,25 @@ describe('satellites pure helpers and LRU nodes', () => {
       sat.dispose()
     }
   })
+
+  it('claims the trace once a browser or MCP satellite is revealed to full opacity', () => {
+    const sat = createSatellites(new THREE.Scene())
+    try {
+      sat.prepareBrowser('c1')
+      sat.revealBrowser(0.5)
+      expect(sat.browserReveal()).toBe(0.5)
+      sat.revealBrowser(1)
+      expect(sat.claimBrowserTrace()).toBe(false)
+
+      sat.useMcp('github', 'c2')
+      sat.revealMcp('github', 0.5)
+      expect(sat.mcpNode('github').reveal).toBe(0.5)
+      sat.revealMcp('github', 1)
+      expect(sat.claimMcpTrace('github')).toBe(false)
+    } finally {
+      sat.dispose()
+    }
+  })
 })
 
 describe('browser and MCP satellites in the room', () => {
@@ -615,6 +634,101 @@ describe('browser and MCP satellites in the room', () => {
       expect(Math.hypot(beamEnd.x - liveNodePos.x, beamEnd.y - liveNodePos.y, beamEnd.z - liveNodePos.z)).toBeCloseTo(MCP_NODE_RADIUS, 1)
     } finally {
       room.dispose()
+    }
+  })
+
+  it('does not blank or re-trace a satellite already revealed under reduced motion or without a view', async () => {
+    motionMatches = true
+    const first = await makeRoom()
+    try {
+      tick(2)
+      const browserCall = {
+        type: 'tool.start',
+        agent: 'claude',
+        id: 'b1',
+        time: clock,
+        tool: 'mcp',
+        label: 'mcp playwright click',
+        touches: [],
+      }
+      const mcpCall = {
+        type: 'tool.start',
+        agent: 'claude',
+        id: 'm1',
+        time: clock,
+        tool: 'mcp',
+        label: 'mcp github list_issues',
+        touches: [],
+      }
+      apply(first.state, browserCall)
+      first.room.onActivity(browserCall)
+      apply(first.state, mcpCall)
+      first.room.onActivity(mcpCall)
+      tick(5)
+
+      expect(spies.traces).toHaveLength(0)
+      expect(spies.satellites.browserReveal()).toBe(1)
+      expect(spies.satellites.mcpNode('github').reveal).toBe(1)
+
+      motionMatches = false
+      const nextBrowser = { ...browserCall, id: 'b2', time: clock }
+      const nextMcp = { ...mcpCall, id: 'm2', time: clock }
+      apply(first.state, nextBrowser)
+      first.room.onActivity(nextBrowser)
+      apply(first.state, nextMcp)
+      first.room.onActivity(nextMcp)
+      tick(60)
+
+      expect(spies.traces).toHaveLength(0)
+      expect(spies.satellites.browserReveal()).toBe(1)
+      expect(spies.satellites.mcpNode('github').reveal).toBe(1)
+    } finally {
+      first.room.dispose()
+    }
+
+    spies.traces.length = 0
+    spies.stars.length = 0
+    motionMatches = false
+    const second = await makeRoom()
+    try {
+      tick(2)
+      const earlyBrowser = {
+        type: 'tool.start',
+        agent: 'claude~1',
+        id: 'b1',
+        time: clock,
+        tool: 'mcp',
+        label: 'mcp playwright click',
+        touches: [],
+      }
+      const earlyMcp = {
+        type: 'tool.start',
+        agent: 'claude~1',
+        id: 'm1',
+        time: clock,
+        tool: 'mcp',
+        label: 'mcp github list_issues',
+        touches: [],
+      }
+      second.room.onActivity(earlyBrowser)
+      second.room.onActivity(earlyMcp)
+
+      expect(spies.satellites.browserReveal()).toBe(1)
+      expect(spies.satellites.mcpNode('github').reveal).toBe(1)
+
+      const laterBrowser = { ...earlyBrowser, agent: 'claude', id: 'b2', time: clock }
+      const laterMcp = { ...earlyMcp, agent: 'claude', id: 'm2', time: clock }
+      apply(second.state, laterBrowser)
+      second.room.onActivity(laterBrowser)
+      apply(second.state, laterMcp)
+      second.room.onActivity(laterMcp)
+      tick(60)
+
+      expect(spies.traces).toHaveLength(0)
+      expect(spies.satellites.browserReveal()).toBe(1)
+      expect(spies.satellites.mcpNode('github').reveal).toBe(1)
+    } finally {
+      second.room.dispose()
     }
   })
 })

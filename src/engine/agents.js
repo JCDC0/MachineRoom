@@ -1279,16 +1279,43 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     view.beamSheath.visible = false
   }
 
+  function clearBeam(view) {
+    view.web = false
+    view.webKind = 'internet'
+    view.webRadius = INTERNET_RADIUS
+    view.webColor = WEB
+    view.webFollow = null
+    hideBeam(view)
+  }
+
+  function applyBeam(view) {
+    const calls = [...view.webCalls.values()]
+    for (let index = calls.length - 1; index >= 0; index -= 1) {
+      const entry = calls[index]
+      if (entry.kind === 'internet' && !online) continue
+      if (entry.follow) {
+        if (!entry.follow(view.webPlace)) {
+          view.webCalls.delete(entry.id)
+          continue
+        }
+      } else {
+        view.webPlace.set(entry.place.x, entry.place.y, entry.place.z)
+      }
+      view.web = true
+      view.webKind = entry.kind
+      view.webRadius = entry.radius
+      view.webColor = entry.color
+      view.webFollow = entry.follow
+      return true
+    }
+    clearBeam(view)
+    return false
+  }
+
   function setOnline(next) {
     online = next !== false
-    if (!online) {
-      for (const view of views.values()) {
-        if (view.web && view.webKind === 'internet') {
-          view.web = false
-          view.webFollow = null
-          hideBeam(view)
-        }
-      }
+    for (const view of views.values()) {
+      if (view.web || view.webCalls.size > 0) applyBeam(view)
     }
     return online
   }
@@ -1297,34 +1324,51 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     const view = views.get(key)
     const kind = options.kind ?? 'internet'
     if (!view || (kind === 'internet' && !online)) return false
-    view.web = true
-    view.webKind = kind
-    view.webRadius = Number.isFinite(Number(options.radius)) ? Math.max(0, Number(options.radius)) : INTERNET_RADIUS
-    view.webColor = Number.isFinite(Number(options.color)) ? Number(options.color) : WEB
-    view.webFollow = typeof options.follow === 'function' ? options.follow : null
-    if (place) view.webPlace.set(place.x, place.y, place.z)
-    return true
+    const id = options.id ?? ''
+    const target = place
+      ? { x: place.x, y: place.y, z: place.z }
+      : { x: view.webPlace.x, y: view.webPlace.y, z: view.webPlace.z }
+    const entry = {
+      id,
+      kind,
+      radius: Number.isFinite(Number(options.radius)) ? Math.max(0, Number(options.radius)) : INTERNET_RADIUS,
+      color: Number.isFinite(Number(options.color)) ? Number(options.color) : WEB,
+      follow: typeof options.follow === 'function' ? options.follow : null,
+      place: target,
+    }
+    view.webCalls.delete(id)
+    view.webCalls.set(id, entry)
+    return applyBeam(view)
   }
 
-  function webEnd(key) {
+  function webEnd(key, id = null) {
     const view = views.get(key)
-    if (!view || !view.web) return false
-    view.web = false
-    view.webKind = 'internet'
-    view.webRadius = INTERNET_RADIUS
-    view.webColor = WEB
-    view.webFollow = null
-    view.beam.visible = false
-    view.beamSheath.visible = false
+    if (!view) return false
+    if (id !== null && id !== undefined) {
+      if (!view.webCalls.delete(id)) return false
+      applyBeam(view)
+      return true
+    }
+    if (!view.web && view.webCalls.size === 0) return false
+    view.webCalls.clear()
+    clearBeam(view)
     return true
   }
 
   function webActive(kind = null) {
     let count = 0
     for (const view of views.values()) {
-      if (!view.web) continue
-      if (kind !== null && view.webKind !== kind) continue
-      count += 1
+      if (kind === null) {
+        if (view.web) count += 1
+        continue
+      }
+      if (kind === 'internet' && !online) continue
+      for (const call of view.webCalls.values()) {
+        if (call.kind === kind) {
+          count += 1
+          break
+        }
+      }
     }
     return count
   }
@@ -1447,6 +1491,7 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
       webColor: WEB,
       webFollow: null,
       webPlace: new THREE.Vector3(),
+      webCalls: new Map(),
       beam,
       beamSheath,
       beamTrail,
@@ -2281,9 +2326,13 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
         writeOpacity(view.orchestratorLink.material, view.subOrchestrator ? SUB_ORCHESTRATOR_LINK_OPACITY : ORCHESTRATOR_LINK_OPACITY)
       }
 
-      if (view.web && ((view.webKind === 'internet' && !online) || (status !== 'working' && status !== 'queued'))) {
-        view.web = false
-        view.webFollow = null
+      if (status !== 'working' && status !== 'queued') {
+        if (view.web || view.webCalls.size > 0) {
+          view.webCalls.clear()
+          clearBeam(view)
+        }
+      } else if (view.web && view.webKind === 'internet' && !online) {
+        applyBeam(view)
       }
       const webOn = view.web && (view.webKind !== 'internet' || online) && (status === 'working' || status === 'queued')
       const pointer = working ? focusPointer(state, entry, focusScratch) : view.pointer
@@ -2332,11 +2381,18 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
         trailOpacity(view.trail, view.stripOpacity * fade)
       }
       if (webOn) {
-        if (view.webFollow) {
+        while (view.web && view.webFollow) {
           const moved = view.webFollow(view.webPlace)
-          if (!moved) {
-            view.web = false
-            view.webFollow = null
+          if (moved) break
+          let dropped = null
+          for (const call of view.webCalls.values()) {
+            if (call.kind !== 'internet' || online) dropped = call
+          }
+          if (dropped) {
+            view.webCalls.delete(dropped.id)
+            applyBeam(view)
+          } else {
+            clearBeam(view)
           }
         }
         if (view.web) webTunnelEnd(view.group.position, view.webPlace, view.webRadius, webEdgePoint)
@@ -2375,12 +2431,8 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
       view.stripOpacity = 0
       view.tunnel = 0
       setTrailVisible(view.trail, false)
-      view.web = false
-      view.webKind = 'internet'
-      view.webRadius = INTERNET_RADIUS
-      view.webColor = WEB
-      view.webFollow = null
-      hideBeam(view)
+      view.webCalls.clear()
+      clearBeam(view)
       view.group.position.copy(view.home)
       view.touch.copy(view.home)
       view.style = 'idle'
