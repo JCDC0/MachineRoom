@@ -850,6 +850,10 @@ export const sound = {
     return true
   },
   voice(id, kind, place = {}, level = 1) {
+    if (globalThis.document?.hidden) {
+      sound.stopVoice(id)
+      return
+    }
     if (!engine.armed || !engine.settings.on || (kind !== 'star' && kind !== 'whir')) return
     const context = ensureContext()
     if (!context) return

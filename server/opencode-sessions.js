@@ -268,7 +268,7 @@ export function createOpencodeSessionsReader(options = {}) {
   }
 
   function basePayload(run) {
-    return { runId: run.runId, agentId: OPENCODE_SESSION_AGENT.id, issueId: run.issueId }
+    return { runId: run.runId, agentId: OPENCODE_SESSION_AGENT.id, issueId: run.issueId, session: run.rootId }
   }
 
   function emitQueued(run) {
