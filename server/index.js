@@ -731,39 +731,14 @@ export function createBridge(options = {}) {
     openFolder: options.musicOpenFolder,
   })
   const serveStatic = createStaticHandler({ staticDir: options.staticDir })
-  let laneCommands = []
   const projectSessionIds = new Map()
-
-  function expireLaneCommands() {
-    const cutoff = now() - 120000
-    laneCommands = laneCommands.filter((command) => command.at >= cutoff)
-    return cutoff
-  }
-
-  function rememberLaneCommand(command) {
-    if (command.at >= expireLaneCommands()) laneCommands.push(command)
-  }
-
-  function takeLaneStarter(lane, startedAt) {
-    sessionsSource?.tick()
-    expireLaneCommands()
-    let best = -1
-    for (const [index, command] of laneCommands.entries()) {
-      const age = startedAt - command.at
-      if (command.lane !== lane || age < 0 || age > 60000) continue
-      if (best === -1 || command.at >= laneCommands[best].at) best = index
-    }
-    if (best === -1) return null
-    const [{ harness, session }] = laneCommands.splice(best, 1)
-    return { harness, session }
-  }
 
   const lanesConfig = lanesSourceOn ? lanesSourceObject.lanes ?? readLanes() : {}
   const lanesSource = lanesSourceOn
     ? createLanesSource({
         ...lanesSourceObject,
         projectRoot,
-        takeLaneStarter,
+        readLaneCommands: () => sessionsSource?.tick(),
         subOrchestrators: () => (orchestrators ? orchestrators.subs() : []),
         lingerMs: ROOM_LANE_LINGER_MS,
         onFrame: (frame) => {
@@ -803,7 +778,7 @@ export function createBridge(options = {}) {
         readers: (Array.isArray(sessionSettings.readers) && sessionSettings.readers.length > 0
           ? sessionSettings.readers
           : SESSION_HARNESSES.map((harness) => harness.createSessionsReader)
-        ).map((make) => typeof make === 'function' ? (shared) => make({ ...shared, onLaneCommand: rememberLaneCommand }) : make),
+        ).map((make) => typeof make === 'function' ? (shared) => make({ ...shared, onLaneCommand: lanesSource?.rememberLaneCommand }) : make),
       })
     : null
 
@@ -2086,7 +2061,6 @@ export function createBridge(options = {}) {
     networkApi.stop()
     lanesSource?.stop()
     sessionsSource?.stop()
-    laneCommands = []
     clearInterval(heartbeatTimer)
     if (pollTimer) {
       clearInterval(pollTimer)

@@ -117,16 +117,22 @@ export function createPipeline({ agents, tree }) {
       const session = textOf(payload.session)
       emit({ time, type: 'run.queued', ...(startedBy ? { startedBy } : {}), ...(session ? { session } : {}) })
     } else if (frame.type === 'heartbeat.run.status') {
-      if (payload.status === 'running' && ended.has(runId)) {
+      const running = payload.status === 'running'
+      const startedBy = running ? cleanStartedBy(payload.startedBy) : null
+      if (running && ended.has(runId)) {
         // The lane source reopens a run it ended for quiet when its log grows again.
         ended.delete(runId)
         seen.delete(`${runId}:running`)
+        seen.delete(`${runId}:starter`)
         for (const status of RUN_END) seen.delete(`${runId}:${status}`)
       }
-      if (!once(`${runId}:${payload.status}`)) return []
+      if (!once(`${runId}:${payload.status}`)) {
+        if (startedBy && once(`${runId}:starter`)) emit({ time, type: 'run.starter', startedBy })
+        return finalise(out)
+      }
       lastRunTime.set(runId, time)
-      if (payload.status === 'running') {
-        const startedBy = cleanStartedBy(payload.startedBy)
+      if (running) {
+        if (startedBy) once(`${runId}:starter`)
         const session = textOf(payload.session)
         emit({ time, type: 'run.start', ...(startedBy ? { startedBy } : {}), ...(session ? { session } : {}) })
       } else if (RUN_END.has(payload.status)) {

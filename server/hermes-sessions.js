@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
 import { pathInside } from '../src/briefs/run.js'
 import { looksFailed } from '../src/model/parsers/common.js'
-import { lanesFromShell, runsFolder as defaultRunsFolder } from './lanes-source.js'
+import { laneCommandsFromShell, runsFolder as defaultRunsFolder } from './lanes-source.js'
 
 const DEFAULT_QUIET_MS = 30000
 const OPEN_CALL_QUIET_MS = 30 * 60 * 1000
@@ -363,8 +363,9 @@ export function createHermesSessionsReader(options = {}) {
       calls.forEach((call, index) => {
         const id = call.id || `${info.id}:${row.id}:${index}`
         if (typeof options.onLaneCommand === 'function' && call.name === 'terminal' && calledAt) {
-          for (const lane of lanesFromShell(call.args?.command)) {
-            options.onLaneCommand({ harness: 'hermes', session: root.id, lane, at: calledAt })
+          const cwd = typeof call.args?.workdir === 'string' ? resolve(projectRoot, call.args.workdir) : projectRoot
+          for (const launch of laneCommandsFromShell(call.args?.command, cwd)) {
+            options.onLaneCommand({ ...launch, harness: 'hermes', session: root.id, at: calledAt })
           }
         }
         sendLine(root, {

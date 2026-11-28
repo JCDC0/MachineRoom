@@ -284,6 +284,7 @@ export function apply(state, activity) {
       agent.runId = activity.runId
       agent.runs += 1
       agent.startedAt = activity.time
+      agent.endedAt = 0
       agent.startedBy = activity.startedBy ?? null
       if (activity.session) rememberSession(agent, activity.session)
       agent.error = null
@@ -292,6 +293,9 @@ export function apply(state, activity) {
       agent.openCalls.clear()
       agent.focus = []
       say(agent, `run ${String(activity.runId).slice(0, 4)} started`, 'dim')
+      break
+    case 'run.starter':
+      if (agent.runId === activity.runId && agent.endedAt === 0) agent.startedBy ??= activity.startedBy
       break
     case 'tool.start': {
       const touches = Array.isArray(activity.touches) ? activity.touches : []
