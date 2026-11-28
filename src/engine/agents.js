@@ -1610,8 +1610,9 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
       if (!entry.parent || rosterKeys.has(entry.key) || views.has(entry.key)) continue
       const parentView = views.get(entry.parent)
       if (!parentView) continue
-      if (retired.has(entry)) continue
-      if (entry.status !== 'working' && entry.status !== 'queued' && !childEndIsFresh(entry, state)) continue
+      const active = entry.status === 'working' || entry.status === 'queued'
+      if (active) retired.delete(entry)
+      else if (retired.has(entry) || !childEndIsFresh(entry, state)) continue
       const shapeName = nextSpareShape([...usedShapes])
       usedShapes.add(shapeName)
       const index = childIndex(state, entry)

@@ -1,4 +1,5 @@
 import { indexFor } from '../fileIndex.js'
+import { isLocalAddress } from '../online.js'
 import { basename, dirname, resolveKnown } from '../paths.js'
 import { commandTouch, createLineReader, fileTouch, labelFor, mcpLabelOf, mcpPathOf, parseJson, shorten, toolEnd, toolStart } from './common.js'
 
@@ -7,6 +8,9 @@ const VERBS = { read: 'read', write: 'write', patch: 'edit', find: 'search', sea
 const TOOLS = { read_file: 'read', write_file: 'write', patch: 'edit', terminal: 'shell', search_files: 'search' }
 const WEB_TOOLS = { web_search: 'search', search_web: 'search', web_fetch: 'fetch', fetch_url: 'fetch' }
 const WEB = /^web_/
+const URL_TOKEN = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi
+const LOCAL_TOKEN = /(?:^|[\s=(,"'])((?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/[^\s"'<>]*)?)/gi
+const SERVER_TOKEN = /^[A-Za-z0-9_-]+$/
 
 function toolFor(name) {
   if (Object.hasOwn(TOOLS, name)) return TOOLS[name]
@@ -14,7 +18,49 @@ function toolFor(name) {
   return 'other'
 }
 
-function mcpLabelFor(name, args = {}) {
+function addServerName(servers, value) {
+  const name = typeof value === 'string' ? value.trim() : ''
+  if (name !== '' && SERVER_TOKEN.test(name)) servers.add(name)
+}
+
+function learnServersFromList(servers, list, asServers = false) {
+  if (!list || typeof list === 'string' || typeof list[Symbol.iterator] !== 'function') return
+  for (const item of list) {
+    if (typeof item === 'string') {
+      if (item.startsWith('mcp__')) addServerName(servers, item.split('__')[1] ?? '')
+      else if (asServers) addServerName(servers, item)
+      continue
+    }
+    if (!item || typeof item !== 'object') continue
+    addServerName(servers, item.server ?? item.ServerName ?? (asServers ? item.name : ''))
+  }
+}
+
+function seedServers(ctx) {
+  const servers = new Set()
+  learnServersFromList(servers, ctx?.mcpServers ?? ctx?.servers, true)
+  learnServersFromList(servers, ctx?.mcpTools ?? ctx?.tools, false)
+  return servers
+}
+
+function splitMcpRest(rest, knownServers) {
+  if (knownServers && knownServers.size > 0) {
+    const lower = rest.toLowerCase()
+    let match = ''
+    for (const server of knownServers) {
+      if (server.length <= match.length) continue
+      if (lower.startsWith(`${server.toLowerCase()}_`) && rest.length > server.length + 1) {
+        match = server
+      }
+    }
+    if (match !== '') return { server: match, tool: rest.slice(match.length + 1) }
+  }
+  const sep = rest.indexOf('_')
+  if (sep <= 0 || sep >= rest.length - 1) return null
+  return { server: rest.slice(0, sep), tool: rest.slice(sep + 1) }
+}
+
+function mcpLabelFor(name, args = {}, knownServers = null) {
   if (typeof name !== 'string' || name === '') return ''
   if (name === 'mcp_list_tools' || name === 'mcp_call_tool' || name.startsWith('mcp__')) {
     return mcpLabelOf(name, args)
@@ -24,10 +70,31 @@ function mcpLabelFor(name, args = {}) {
     (typeof args?.server === 'string' && args.server.trim() !== '') ||
     (typeof args?.ServerName === 'string' && args.ServerName.trim() !== '')
   if (hasServer) return mcpLabelOf(name, args)
-  const rest = name.slice(4)
-  const sep = rest.indexOf('_')
-  if (sep <= 0 || sep >= rest.length - 1) return ''
-  return mcpLabelOf('mcp_call_tool', { server: rest.slice(0, sep), tool: rest.slice(sep + 1) })
+  const split = splitMcpRest(name.slice(4), knownServers)
+  if (!split) return ''
+  return mcpLabelOf('mcp_call_tool', split)
+}
+
+function mcpUrlOf(input) {
+  const direct = input?.url ?? input?.URL ?? input?.uri ?? input?.URI ?? input?.endpoint
+  if (typeof direct === 'string' && direct.trim() !== '') return direct.trim()
+  const nested = input?.arguments ?? input?.Arguments
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    const value = nested.url ?? nested.URL ?? nested.uri ?? nested.URI ?? nested.endpoint
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  return ''
+}
+
+function extractUrls(text) {
+  const value = String(text ?? '')
+  const found = value.match(URL_TOKEN) ?? []
+  if (found.length > 0) return found
+  const local = []
+  for (const match of value.matchAll(LOCAL_TOKEN)) {
+    if (match[1]) local.push(match[1])
+  }
+  return local
 }
 
 function argObject(raw) {
@@ -67,6 +134,7 @@ export function createHermesParser(ctx) {
   const open = new Map()
   const children = new Map()
   const awaitingWorker = new Set()
+  const knownServers = seedServers(ctx)
   let counter = 0
   let spawned = 0
   let near
@@ -96,9 +164,11 @@ export function createHermesParser(ctx) {
   function startCall(json, time) {
     const name = typeof json.name === 'string' ? json.name : ''
     const args = argObject(json.args)
+    if (name.startsWith('mcp__')) addServerName(knownServers, name.split('__')[1] ?? '')
+    addServerName(knownServers, args.server ?? args.ServerName)
     const id = typeof json.id === 'string' && json.id !== '' ? json.id : `hermes-${(counter += 1)}`
     const owner = childFor(json, time)
-    const mcpLabel = mcpLabelFor(name, args)
+    const mcpLabel = mcpLabelFor(name, args, knownServers)
     const tool = mcpLabel !== '' ? 'mcp' : toolFor(name)
     let touches = []
     let outsidePath
@@ -110,6 +180,9 @@ export function createHermesParser(ctx) {
         const touched = fileTouch(ctx, raw, 'read')
         touches = touched.touches
         label = `${mcpLabel} ${touched.relative === null ? basename(raw) : touched.relative}`
+      } else {
+        const url = mcpUrlOf(args)
+        if (url !== '' && isLocalAddress(url)) label = `${mcpLabel} ${shorten(url)}`
       }
     } else if (tool === 'read' || tool === 'write' || tool === 'edit') {
       const raw = typeof args.path === 'string' ? args.path : ''
@@ -154,6 +227,8 @@ export function createHermesParser(ctx) {
   }
 
   function endCall(json, time) {
+    learnServersFromList(knownServers, json.servers, true)
+    learnServersFromList(knownServers, json.tools, false)
     const id = typeof json.id === 'string' ? json.id : ''
     const call = open.get(id)
     if (!call) return
@@ -171,13 +246,42 @@ export function createHermesParser(ctx) {
     if (json && typeof json === 'object' && typeof json.hermes === 'string') {
       if (json.hermes === 'call') startCall(json, time)
       else if (json.hermes === 'result') endCall(json, time)
+      else if (json.hermes === 'tools') {
+        learnServersFromList(knownServers, json.servers, true)
+        learnServersFromList(knownServers, json.tools, false)
+      }
       return
     }
     const found = LINE.exec(line)
     if (!found) return
     const [, verb, detail, seconds, mark, exit] = found
-    const firstDetail = detail.trim().split(/\s+/)[0] ?? ''
-    const mcpLabel = Object.hasOwn(VERBS, verb) ? '' : mcpLabelFor(firstDetail) || mcpLabelFor(verb)
+    const trimmedDetail = detail.trim()
+    const tokens = trimmedDetail === '' ? [] : trimmedDetail.split(/\s+/)
+    const firstDetail = tokens[0] ?? ''
+    let mcpLabel = ''
+    let mcpExtra = ''
+    if (verb === 'mcp' || verb.startsWith('mcp_')) {
+      const detailName = firstDetail.startsWith('mcp_') || firstDetail === 'mcp_list_tools' || firstDetail === 'mcp_call_tool'
+      const toolName = detailName ? firstDetail : verb
+      let usedDetail = detailName
+      const restTokens = detailName ? tokens.slice(1) : tokens
+      if (toolName === 'mcp_list_tools') {
+        const serverArg = restTokens[0] && SERVER_TOKEN.test(restTokens[0]) ? restTokens[0] : ''
+        if (serverArg) addServerName(knownServers, serverArg)
+        mcpLabel = mcpLabelFor(toolName, serverArg ? { server: serverArg } : {}, knownServers)
+      } else {
+        if (toolName.startsWith('mcp__')) addServerName(knownServers, toolName.split('__')[1] ?? '')
+        mcpLabel = mcpLabelFor(toolName, {}, knownServers)
+        if (mcpLabel === '' && detailName) {
+          usedDetail = false
+          if (verb.startsWith('mcp__')) addServerName(knownServers, verb.split('__')[1] ?? '')
+          mcpLabel = mcpLabelFor(verb, {}, knownServers)
+        }
+      }
+      const urlSource = usedDetail ? restTokens.join(' ') : trimmedDetail
+      const urls = extractUrls(urlSource)
+      if (mcpLabel !== '' && urls.length > 0) mcpExtra = shorten(urls.join(' '))
+    }
     const tool = mcpLabel !== '' ? 'mcp' : Object.hasOwn(VERBS, verb) ? VERBS[verb] : 'other'
     const id = `hermes-${(counter += 1)}`
     const startTime = time - Math.round(Number(seconds) * 1000)
@@ -186,7 +290,7 @@ export function createHermesParser(ctx) {
     let outsidePath
     let label = `${verb} ${shorten(detail)}`
     if (tool === 'mcp') {
-      label = mcpLabel
+      label = mcpExtra !== '' ? `${mcpLabel} ${mcpExtra}` : mcpLabel
     } else if (tool === 'read' || tool === 'write' || tool === 'edit') {
       const bare = !/[\\/]/.test(detail)
       const named = resolveKnown(detail, ctx.files, bare ? near : undefined)

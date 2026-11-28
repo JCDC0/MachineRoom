@@ -23,7 +23,7 @@ export function createCodexParser(ctx) {
     out.push({ ...toolEnd({ time, id, ok }), agent: parentKey })
   }
 
-  function handleCommand(item, isComplete, time) {
+  function handleCommand(item, isComplete, time, failed) {
     const id = String(item.id ?? `cmd-${(counter += 1)}`)
     const command = typeof item.command === 'string' ? item.command : ''
     if (!calls.has(id)) {
@@ -33,7 +33,7 @@ export function createCodexParser(ctx) {
     }
     if (isComplete) {
       const exitCode = item.exit_code
-      let ok = true
+      let ok = !failed
       if (exitCode !== undefined && exitCode !== null && exitCode !== 0) ok = false
       else if (item.status === 'failed' || item.status === 'error') ok = false
       else if (item.error || looksFailed(item.output)) ok = false
@@ -41,7 +41,7 @@ export function createCodexParser(ctx) {
     }
   }
 
-  function handleFileChange(item, isComplete, time) {
+  function handleFileChange(item, isComplete, time, failed) {
     const id = String(item.id ?? `file-${(counter += 1)}`)
     const changes = Array.isArray(item.changes) ? item.changes : []
     if (changes.length === 0 && (item.path || item.file)) {
@@ -70,12 +70,12 @@ export function createCodexParser(ctx) {
       startCall(id, tool, label, touches, time, outsidePath, changes.length ? JSON.stringify([item.type, changes]) : undefined, item.type)
     }
     if (isComplete) {
-      const ok = item.status !== 'failed' && item.status !== 'error' && !item.error
+      const ok = !failed && item.status !== 'failed' && item.status !== 'error' && !item.error
       endCall(id, ok, time)
     }
   }
 
-  function handleWebSearch(item, isComplete, time) {
+  function handleWebSearch(item, isComplete, time, failed) {
     const id = String(item.id ?? `web-${(counter += 1)}`)
     const query = typeof item.query === 'string' ? item.query : ''
     if (!calls.has(id)) {
@@ -83,7 +83,7 @@ export function createCodexParser(ctx) {
       startCall(id, 'web', label, [], time, undefined, query ? JSON.stringify([item.type, query]) : undefined, item.type)
     }
     if (isComplete) {
-      const ok = item.status !== 'failed' && item.status !== 'error' && !item.error
+      const ok = !failed && item.status !== 'failed' && item.status !== 'error' && !item.error
       endCall(id, ok, time)
     }
   }
@@ -109,8 +109,8 @@ export function createCodexParser(ctx) {
     const json = parseJson(line)
     if (!json || typeof json !== 'object') return
     const type = json.type
-    if (type === 'turn.completed') runOk = true
-    else if (type === 'turn.failed') runOk = false
+    if (type === 'turn.started' || type === 'turn.completed') runOk = true
+    else if (type === 'turn.failed' || type === 'error') runOk = false
     const item = json.item
     if (!item || typeof item !== 'object') return
 
@@ -118,15 +118,16 @@ export function createCodexParser(ctx) {
     const isComplete = type === 'item.completed' || type === 'item.failed'
     if (!isStart && !isComplete) return
 
+    const failed = type === 'item.failed'
     const itemType = item.type
     if (itemType === 'command_execution') {
-      handleCommand(item, isComplete, time)
+      handleCommand(item, isComplete, time, failed)
     } else if (itemType === 'file_change') {
-      handleFileChange(item, isComplete, time)
+      handleFileChange(item, isComplete, time, failed)
     } else if (itemType === 'web_search') {
-      handleWebSearch(item, isComplete, time)
+      handleWebSearch(item, isComplete, time, failed)
     } else if (itemType === 'mcp_tool_call') {
-      handleMcp(item, isComplete, time, type === 'item.failed')
+      handleMcp(item, isComplete, time, failed)
     }
   })
 
@@ -143,6 +144,7 @@ export function createCodexParser(ctx) {
         out.push({ ...toolEnd({ time, id, ok: runOk }), agent: parentKey })
       }
       calls.clear()
+      anonymousMcp.clear()
       return [...out]
     },
   }

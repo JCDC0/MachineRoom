@@ -1,4 +1,7 @@
+import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
+import { createAgents } from '../src/engine/agents.js'
+import { callPlace } from '../src/model/online.js'
 import { createAgyParser } from '../src/model/parsers/agy.js'
 import { createClaudeParser } from '../src/model/parsers/claude.js'
 import { createCodexParser } from '../src/model/parsers/codex.js'
@@ -7,7 +10,7 @@ import { createParser } from '../src/model/parsers/index.js'
 import { createOpencodeParser } from '../src/model/parsers/opencode.js'
 import { looksFailed } from '../src/model/parsers/common.js'
 import { buildActivities, createPipeline } from '../src/model/pipeline.js'
-import { apply, createState } from '../src/model/state.js'
+import { CHILD_LIFE_MS, apply, createState } from '../src/model/state.js'
 import { unreadableLines } from '../src/model/parsers/unreadable.js'
 import { testContext } from './helpers.js'
 
@@ -271,6 +274,34 @@ describe('hermes parser', () => {
     expect(failed[0]).toMatchObject({ tool: 'mcp', label: 'mcp github list_issues', touches: [] })
     expect(failed[1]).toMatchObject({ type: 'tool.end', ok: false })
   })
+
+  it('reads boxed MCP names only from mcp verbs and never from delegate', () => {
+    const parser = createHermesParser({ ...ctx, agentKey: 'hermes' })
+    const delegated = parser.push('  \u250a \ud83d\udd00 delegate  mcp_browser_fix  1.2s\n', 7000)
+    expect(delegated[0]).toMatchObject({ type: 'tool.start', tool: 'other', label: 'delegate mcp_browser_fix' })
+    expect(delegated.filter((a) => a.type === 'agent.spawn')).toHaveLength(1)
+    const other = parser.push('  \u250a \u2699 note      mcp_github_list_issues  0.5s\n', 8000)
+    expect(other[0]).toMatchObject({ type: 'tool.start', tool: 'other', label: 'note mcp_github_list_issues' })
+  })
+
+  it('keeps local URLs in boxed MCP labels so callPlace does not mark them internet', () => {
+    const parser = createHermesParser(ctx)
+    const local = parser.push('  \u250a \u26a1 mcp_fetch_get http://localhost:3000  0.8s\n', 9000)
+    expect(local[0]).toMatchObject({ type: 'tool.start', tool: 'mcp', label: 'mcp fetch get http://localhost:3000' })
+    expect(callPlace(local[0])).toEqual({ kind: 'mcp', server: 'fetch' })
+    const prefixed = parser.push('  \u250a \u26a1 mcp_fetch mcp_fetch_get http://127.0.0.1:8080/health  0.8s\n', 9500)
+    expect(prefixed[0]).toMatchObject({ type: 'tool.start', tool: 'mcp', label: 'mcp fetch get http://127.0.0.1:8080/health' })
+    expect(callPlace(prefixed[0])).toEqual({ kind: 'mcp', server: 'fetch' })
+  })
+
+  it('keeps underscore server names intact on boxed MCP lines when named by mcp_list_tools', () => {
+    const parser = createHermesParser(ctx)
+    const listed = parser.push('  \u250a \u26a1 mcp_list_tools node_repl  0.2s\n', 10000)
+    expect(listed[0]).toMatchObject({ type: 'tool.start', tool: 'mcp', label: 'mcp list tools node_repl' })
+    const called = parser.push('  \u250a \u26a1 mcp_node_ mcp_node_repl_js  0.5s\n', 10500)
+    expect(called[0]).toMatchObject({ type: 'tool.start', tool: 'mcp', label: 'mcp node_repl js' })
+    expect(callPlace(called[0])).toEqual({ kind: 'mcp', server: 'node_repl' })
+  })
 })
 
 describe('codex parser', () => {
@@ -325,6 +356,50 @@ describe('codex parser', () => {
     )
     expect(out[0]).toMatchObject({ tool: 'mcp', label: 'mcp playwright browser_navigate', touches: [] })
     expect(out[1]).toMatchObject({ type: 'tool.end', ok: true })
+  })
+
+  it('ends item.failed with ok false for command, file change and web search items', () => {
+    const parser = createCodexParser(ctx)
+    const cmd = parser.push(lines(
+      { type: 'item.started', item: { id: 'c1', type: 'command_execution', command: 'npm test', status: 'in_progress' } },
+      { type: 'item.failed', item: { id: 'c1', type: 'command_execution', command: 'npm test', status: 'in_progress' } }
+    ), 1000)
+    expect(cmd[1]).toMatchObject({ type: 'tool.end', id: 'c1', ok: false })
+
+    const file = parser.push(lines(
+      { type: 'item.started', item: { id: 'f1', type: 'file_change', path: 'src/math.js', kind: 'update', status: 'in_progress' } },
+      { type: 'item.failed', item: { id: 'f1', type: 'file_change', path: 'src/math.js', kind: 'update', status: 'in_progress' } }
+    ), 2000)
+    expect(file[1]).toMatchObject({ type: 'tool.end', id: 'f1', ok: false })
+
+    const web = parser.push(lines(
+      { type: 'item.started', item: { id: 'w1', type: 'web_search', query: 'vitest docs', status: 'in_progress' } },
+      { type: 'item.failed', item: { id: 'w1', type: 'web_search', query: 'vitest docs', status: 'in_progress' } }
+    ), 3000)
+    expect(web[1]).toMatchObject({ type: 'tool.end', id: 'w1', ok: false })
+  })
+
+  it('clears anonymousMcp at flush and updates runOk from error and turn.started', () => {
+    const parser = createCodexParser(ctx)
+    const started = parser.push(lines(mcpItem('item.started', 'in_progress', { id: undefined })), 1000)
+    const flushed = parser.flush(2000)
+    expect(flushed).toMatchObject([{ type: 'tool.end', id: started[0].id, ok: true }])
+    const afterFlush = parser.push(lines(mcpItem('item.completed', 'completed', { id: undefined })), 3000)
+    expect(afterFlush).toHaveLength(2)
+    expect(afterFlush[0].id).not.toBe(started[0].id)
+    expect(afterFlush[1]).toMatchObject({ type: 'tool.end', id: afterFlush[0].id, ok: true })
+
+    parser.push(lines(
+      { type: 'item.started', item: { id: 'e1', type: 'command_execution', command: 'node -v', status: 'in_progress' } },
+      { type: 'error', message: 'stream failed' }
+    ), 4000)
+    expect(parser.flush(4500)).toMatchObject([{ type: 'tool.end', id: 'e1', ok: false }])
+
+    parser.push(lines(
+      { type: 'turn.started' },
+      { type: 'item.started', item: { id: 'e2', type: 'command_execution', command: 'node -v', status: 'in_progress' } }
+    ), 5000)
+    expect(parser.flush(5500)).toMatchObject([{ type: 'tool.end', id: 'e2', ok: true }])
   })
 })
 
@@ -788,6 +863,115 @@ describe('agy parser', () => {
     expect(running.some((activity) => activity.type === 'agent.end')).toBe(false)
     const idle = parser.push(lines(list(12, 'idle')), 400)
     expect(idle.find((activity) => activity.type === 'agent.end')).toMatchObject({ agent: 'agy~1', ok: true, time: 400 })
+  })
+
+  it('re-emits agent.spawn when a child resumes past CHILD_LIFE_MS so state keeps its calls and second end', () => {
+    const parser = createAgyParser({ ...ctx, agentKey: 'agy' })
+    const tree = { ...ctx, created: [] }
+    const state = createState(tree, [{ key: 'agy', name: 'AGY' }])
+    const work = (index, path) => ({
+      event: 'step_update',
+      step_update: {
+        root_conversation_id: 'top',
+        conversation_id: 'child',
+        name: 'Scout',
+        step_index: index,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'read_file',
+        tool_info: { parameters: { Path: path } },
+      },
+    })
+    const idle = {
+      event: 'step_update',
+      step_update: {
+        root_conversation_id: 'top',
+        conversation_id: 'top',
+        step_index: 'end.child',
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'manage_subagents',
+        tool_info: { parameters: { Action: 'list' }, output: JSON.stringify([{ conversationId: 'child', state: 'idle' }]) },
+      },
+    }
+    const pushAll = (activities) => {
+      for (const activity of activities) apply(state, { agent: 'agy', ...activity })
+      return activities
+    }
+    const first = pushAll(parser.push(lines(work(1, 'src/math.js')), 100))
+    const child = first.find((activity) => activity.type === 'agent.spawn').child
+    pushAll(parser.push(lines(idle), 200))
+
+    const resumeAt = 200 + CHILD_LIFE_MS + 1000
+    const resumed = pushAll(parser.push(lines(work(2, 'src/strings.js')), resumeAt))
+    expect(resumed.map((activity) => activity.type)).toEqual(['agent.spawn', 'tool.start', 'tool.end'])
+    expect(resumed[0]).toMatchObject({ agent: 'agy', child, name: 'Scout', time: resumeAt })
+    expect(state.agents.get(child)).toMatchObject({ status: 'working', parent: 'agy', name: 'Scout' })
+    expect(state.agents.get(child).lines.map((entry) => entry.text)).toEqual(['read src/strings.js'])
+
+    const secondIdle = pushAll(parser.push(lines(idle), resumeAt + 100))
+    expect(secondIdle).toMatchObject([{ type: 'agent.end', agent: child, ok: true }])
+    expect(state.agents.get(child)).toMatchObject({ status: 'done', endedAt: resumeAt + 100 })
+  })
+
+  it('brings a retired child back in agents.js when it resumes work', () => {
+    const context2d = {
+      font: '', textAlign: '', textBaseline: '', fillStyle: '', strokeStyle: '', globalAlpha: 1,
+      measureText: (text) => ({ width: String(text).length * 10 }),
+      clearRect: () => {}, fillRect: () => {}, strokeRect: () => {}, fillText: () => {},
+    }
+    const element = (tag) => {
+      if (tag === 'canvas') return { width: 0, height: 0, style: {}, getContext: () => context2d }
+      const node = {
+        className: '', textContent: '', style: {}, dataset: {}, children: [],
+        ownerDocument: { defaultView: { Element: function Element() {} } },
+        append(...items) { node.children.push(...items) },
+        remove() {}, setAttribute() {}, addEventListener() {},
+        classList: { add() {}, remove() {}, contains: () => false },
+      }
+      return node
+    }
+    const savedDocument = globalThis.document
+    globalThis.document = { createElement: element, querySelectorAll: () => [] }
+    try {
+      const roster = [{ key: 'agy', name: 'AGY', shape: 'claude' }]
+      const agents = createAgents(new THREE.Scene(), roster, new THREE.Scene())
+      const state = createState({ files: [], dirs: [], created: [] }, roster)
+      const terminals = {
+        ensure() {}, setVisible() {}, setFade() {}, setOpen() {}, remove() {},
+        edgePoint: (_key, _side, out) => out.set(100, 290, 0),
+      }
+      const world = {
+        right: new THREE.Vector3(1, 0, 0),
+        back: new THREE.Vector3(0, 0, 1),
+        side: () => 1,
+        edge: (_dir, _file, _side, out) => out.set(500, 400, 0),
+      }
+
+      apply(state, { time: 1000, type: 'agent.spawn', agent: 'agy', child: 'agy~1', name: 'Scout', label: 'task', runId: 'r1' })
+      agents.update(state, 0.016, 1000, world, terminals)
+      expect(agents.views.has('agy~1')).toBe(true)
+
+      apply(state, { time: 2000, type: 'agent.end', agent: 'agy~1', ok: true })
+      agents.update(state, 0.016, 2000, world, terminals)
+      agents.update(state, 0.016, 2000 + CHILD_LIFE_MS + 100, world, terminals)
+      expect(agents.views.has('agy~1')).toBe(false)
+
+      const sameEntry = state.agents.get('agy~1')
+      expect(sameEntry).toBeTruthy()
+      apply(state, { time: 2500, type: 'tool.start', agent: 'agy~1', id: 't2', tool: 'read', label: 'read src/strings.js', touches: [] })
+      expect(state.agents.get('agy~1')).toBe(sameEntry)
+      agents.update(state, 0.016, 2000 + CHILD_LIFE_MS + 200, world, terminals)
+      expect(agents.views.has('agy~1')).toBe(true)
+
+      apply(state, { time: 3000, type: 'agent.end', agent: 'agy~1', ok: true })
+      agents.update(state, 0.016, 2000 + CHILD_LIFE_MS + 300, world, terminals)
+      agents.update(state, 0.016, 2000 + CHILD_LIFE_MS * 2 + 400, world, terminals)
+      expect(agents.views.has('agy~1')).toBe(false)
+      agents.dispose()
+    } finally {
+      globalThis.document = savedDocument
+    }
   })
 })
 

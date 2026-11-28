@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { callPlace } from '../src/model/online.js'
 import { createHermesParser } from '../src/model/parsers/hermes.js'
 import { unreadableLines } from '../src/model/parsers/unreadable.js'
 import { apply, createState } from '../src/model/state.js'
@@ -179,5 +180,35 @@ describe('the Hermes parser and its JSON call lines', () => {
     const parser = createHermesParser(ctx)
     const out = parser.push('  \u250a \ud83d\udcd6 read      mcp_server_config.json  0.4s\n', 10000)
     expect(out[0]).toMatchObject({ type: 'tool.start', tool: 'read' })
+  })
+
+  it('keeps a local URL on JSON MCP calls so callPlace routes them to the server node', () => {
+    const parser = createHermesParser(ctx)
+    const local = parser.push(
+      line({ hermes: 'call', id: 'u1', name: 'mcp_fetch_get', args: { url: 'http://localhost:3000/api' } }),
+      11000
+    )
+    expect(local[0]).toMatchObject({ type: 'tool.start', id: 'u1', tool: 'mcp', label: 'mcp fetch get http://localhost:3000/api' })
+    expect(callPlace(local[0])).toEqual({ kind: 'mcp', server: 'fetch' })
+
+    const remote = parser.push(
+      line({ hermes: 'call', id: 'u2', name: 'mcp_fetch_get', args: { url: 'https://example.com/api' } }),
+      12000
+    )
+    expect(callPlace(remote[0])).toEqual({ kind: 'internet' })
+  })
+
+  it('does not split an underscore server name when the Hermes tool list names it', () => {
+    const fromTools = createHermesParser({ ...ctx, mcpTools: [{ server: 'node_repl', name: 'js' }] })
+    const out = fromTools.push(line({ hermes: 'call', id: 'n1', name: 'mcp_node_repl_js', args: { code: '1+1' } }), 13000)
+    expect(out[0]).toMatchObject({ type: 'tool.start', id: 'n1', tool: 'mcp', label: 'mcp node_repl js' })
+    expect(callPlace(out[0])).toEqual({ kind: 'mcp', server: 'node_repl' })
+
+    const fromListCall = createHermesParser(ctx)
+    fromListCall.push(line({ hermes: 'call', id: 'n2', name: 'mcp_list_tools', args: { server: 'node_repl' } }), 14000)
+    const second = fromListCall.push(line({ hermes: 'call', id: 'n3', name: 'mcp_node_repl_js', args: { code: '2+2' } }), 15000)
+    expect(second[0]).toMatchObject({ type: 'tool.start', id: 'n3', tool: 'mcp', label: 'mcp node_repl js' })
+    const other = fromListCall.push(line({ hermes: 'call', id: 'n4', name: 'mcp_playwright_browser_navigate', args: {} }), 16000)
+    expect(other[0]).toMatchObject({ type: 'tool.start', id: 'n4', tool: 'mcp', label: 'mcp playwright browser_navigate' })
   })
 })

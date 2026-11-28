@@ -57,7 +57,7 @@ export function createAgyParser(ctx) {
   function begin(step, entry, time, id) {
     if (started.has(id)) return
     started.add(id)
-    if (entry.key) entry.ended = false
+    respawnIfEnded(entry, step, time)
     const [tool, field] = Object.hasOwn(TOOLS, step.tool_name) ? TOOLS[step.tool_name] : ['other', null]
     const value = field ? step.tool_info?.parameters?.[field] : null
     let touches = []
@@ -104,13 +104,26 @@ export function createAgyParser(ctx) {
 
   function newChild(owner) {
     const number = (children += 1)
-    return { key: `${childPrefix}~${number}`, parent: owner.key ?? parentKey, ended: false, spawned: false }
+    return { key: `${childPrefix}~${number}`, parent: owner.key ?? parentKey, owner, ended: false, spawned: false, name: '', label: '' }
   }
 
   function spawnChild(child, name, label, time) {
     if (child.spawned) return
     child.spawned = true
-    out.push({ time, type: 'agent.spawn', agent: child.parent, child: child.key, name: shorten(name, 40), label })
+    child.ended = false
+    child.name = shorten(name, 40)
+    child.label = label
+    out.push({ time, type: 'agent.spawn', agent: child.parent, child: child.key, name: child.name, label })
+  }
+
+  function respawnIfEnded(child, step, time) {
+    if (!child?.key || !child.ended) return
+    if (child.owner?.key && child.owner.ended) respawnIfEnded(child.owner, null, time)
+    child.spawned = false
+    const raw = typeof step?.name === 'string' ? step.name.trim() : ''
+    const name = child.name || raw || child.key
+    const label = child.label || `subagent: ${name}`
+    spawnChild(child, name, label, time)
   }
 
   function endChild(child, time) {
