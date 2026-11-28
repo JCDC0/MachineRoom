@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Test workers use separate temporary folders, and cleanup checks thread folders by process ID (P762).
+- Lane frames carry their agent so the room can draw the first touch, and project session IDs keep the starter seat after history trims (P757).
 
 - Resumed Antigravity children respawn after retirement, Codex item.failed and error lines fail all tool kinds, mr-agent reports held inbox replies on every exit, Hermes boxed MCP requires an mcp verb with local URLs and known underscore server names kept, and the Stage family-top test mounts Stage (P760).
 

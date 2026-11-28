@@ -1109,6 +1109,7 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
   let topKey = 'orchestrator'
   let chosenTop = ''
   let pinnedTop = false
+  let pendingSessionIds = new Map()
   let mainHasConversation = false
   let mainHidden = false
   let ranReaders = new Set()
@@ -1643,12 +1644,14 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     return new Set(views.keys())
   }
 
-  function setChosenTop(key, { pinned = false, mainHasConversation: hasConversation = false } = {}) {
+  function setChosenTop(key, { pinned = false, mainHasConversation: hasConversation = false, sessionIds = null } = {}, state = null) {
     const next = typeof key === 'string' ? key : ''
     chosenTop = next
     pinnedTop = pinned === true
     mainHasConversation = hasConversation === true
-    refreshTop()
+    pendingSessionIds = new Map(Object.entries(sessionIds ?? {}).filter(([, ids]) => Array.isArray(ids) && ids.length > 0))
+    if (state) updateTop(state)
+    else refreshTop()
     return chosenTop
   }
 
@@ -1987,6 +1990,13 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
   }
 
   function updateTop(state) {
+    for (const [key, ids] of pendingSessionIds) {
+      const session = state.agents.get(key)
+      if (!session) continue
+      session.sessions ??= new Set()
+      for (const id of ids) session.sessions.add(id)
+      pendingSessionIds.delete(key)
+    }
     rememberMainWork(state)
     const at = state.liveNow ?? state.latest
     lastLaneTop = laneStarterTop({ agents: state.agents, at })

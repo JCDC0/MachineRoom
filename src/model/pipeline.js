@@ -96,8 +96,9 @@ export function createPipeline({ agents, tree }) {
     }
     let agent = byId.get(payload?.agentId)
     const descriptor = payload?.agent
-    if (!agent && descriptor?.discovered === true && descriptor.id === payload.agentId &&
-        typeof descriptor.key === 'string' && descriptor.key !== '' && typeof descriptor.name === 'string') {
+    const validDescriptor = descriptor && descriptor.id === payload.agentId &&
+      typeof descriptor.key === 'string' && descriptor.key !== '' && typeof descriptor.name === 'string'
+    if (!agent && validDescriptor) {
       addAgents([descriptor])
       agent = byId.get(payload.agentId)
     }
@@ -105,7 +106,8 @@ export function createPipeline({ agents, tree }) {
     const runId = payload.runId ?? null
     const time = Date.parse(frame.createdAt)
     const out = []
-    const agentDescriptor = agent.discovered ? { agentDescriptor: agent } : null
+    const source = validDescriptor && descriptor.key === agent.key ? descriptor : null
+    const agentDescriptor = source || agent.discovered ? { agentDescriptor: source ?? agent } : null
 
     function emit(activity) {
       out.push({ ...activity, ...agentDescriptor, agent: activity.agent ?? agent.key, runId, order: (order += 1) })
@@ -160,6 +162,7 @@ export function createPipeline({ agents, tree }) {
         entry = {
           parser: createParser(agent, { ...ctx, agentKey: agent.key, runToken, ...(worktree ? { worktree } : {}) }),
           agent,
+          agentDescriptor,
           runId,
         }
         parsers.set(runId, entry)
@@ -181,7 +184,7 @@ export function createPipeline({ agents, tree }) {
     for (const [runId, entry] of parsers) {
       const time = lastRunTime.get(runId) ?? lastTime
       entry.parser.flush(time).forEach((activity) => {
-        out.push({ ...activity, agent: activity.agent ?? entry.agent.key, runId, order: (order += 1) })
+        out.push({ ...activity, ...entry.agentDescriptor, agent: activity.agent ?? entry.agent.key, runId, order: (order += 1) })
       })
     }
     parsers.clear()

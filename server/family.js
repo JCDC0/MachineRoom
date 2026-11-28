@@ -508,6 +508,7 @@ export function createFamilyApi(options = {}) {
       const main = orchs?.find?.(ORCHESTRATOR_KEY) ?? orchs?.main ?? null
       const mainHasConversation = (main?.currentSessionInfo?.()?.count ?? 0) > 0
         || (main?.listSessions?.() ?? []).some((session) => session.count > 0)
+      const sessionIds = options.sessionIds?.() ?? new Map()
       const nodes = buildFamilyNodes({
         projectRoot,
         runsFolder: runsDir,
@@ -516,7 +517,7 @@ export function createFamilyApi(options = {}) {
         orchestrators: orchs,
         isWorking,
         laneStarter: options.laneStarter,
-        sessionIds: options.sessionIds,
+        sessionIds: (key) => sessionIds.get(key),
         top: choice.top,
       })
       const keys = Object.keys(readKeys(runsDir)).sort().map((name) => ({ name }))
@@ -528,7 +529,10 @@ export function createFamilyApi(options = {}) {
         activeLanes,
         isWorking,
       }))
-      sendJson(req, res, 200, { nodes, keys, proposals, ...choice, mainHasConversation, seats })
+      sendJson(req, res, 200, {
+        nodes, keys, proposals, ...choice, mainHasConversation, seats,
+        sessionIds: Object.fromEntries([...sessionIds].map(([key, ids]) => [key, [...ids]])),
+      })
       return true
     }
 

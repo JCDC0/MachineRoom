@@ -302,7 +302,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   let bloom = null
 
   const space = createVoid(scene, texture)
-  const roster = agents.map(roomAgent)
+  let roster = agents.map(roomAgent)
   const hub = createHub(scene, roster)
   const whirs = new Set()
   const deletedFiles = new Set()
@@ -1374,6 +1374,10 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   }
 
   function onActivity(activity) {
+    const descriptor = activity.agentDescriptor
+    if (descriptor && descriptor.key === activity.agent && !agentSet.views.has(activity.agent)) {
+      applyRoster([...roster, roomAgent(descriptor)])
+    }
     noteActivity(activity)
     terminals.note(activity)
     if (activity.agent === 'orchestrator') agentSet.rememberMainWork(getState())
@@ -1505,6 +1509,12 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     } else if (activity.type === 'agent.message' && !still()) {
       launchAgentStar(activity)
     }
+  }
+
+  function applyRoster(list) {
+    roster = list
+    hub.setRoster(list)
+    agentSet.setRoster(list, terminals)
   }
 
   function onResize() {
@@ -1841,7 +1851,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
       agentSet.setLabels(labels)
     },
     setChosenTop(key, options) {
-      agentSet.setChosenTop(key, options)
+      agentSet.setChosenTop(key, options, getState())
       return agentSet.topKey()
     },
     setDepth(value) {
@@ -1853,9 +1863,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
       hub.setSeatCounts(rows)
     },
     setRoster(next) {
-      const list = (Array.isArray(next) ? next : []).map(roomAgent)
-      hub.setRoster(list)
-      agentSet.setRoster(list, terminals)
+      applyRoster((Array.isArray(next) ? next : []).map(roomAgent))
       const focused = followFocus.focused()
       if (focused && !agentSet.views.has(focused)) {
         const onAgent = !rig.free()

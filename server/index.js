@@ -919,7 +919,9 @@ export function createBridge(options = {}) {
     activeLanes: () => activeLanes,
     orchestrators: () => orchestrators,
     laneStarter: lanesSource?.starterFor,
-    sessionIds: (key) => projectSessionIds.get(key),
+    sessionIds: () => new Map(
+      (sessionsSource?.agents ?? []).map(({ key }) => [key, projectSessionIds.get(key) ?? new Set()]),
+    ),
     isWorking: (key) => {
       const fromSource = lanesSource ? lanesSource.openRuns().some((r) => r.lane === key) : false
       const fromRuns = runs && typeof runs.isRunning === 'function' ? runs.isRunning(key) : false
