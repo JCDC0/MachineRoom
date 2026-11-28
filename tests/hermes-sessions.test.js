@@ -130,8 +130,13 @@ function endFrame(frames) {
 }
 
 describe('the Hermes session reader', () => {
-  it('seats the Hermes session whose shell started a Codex lane', async () => {
-    const { projectRoot, runsFolder, dbPath } = setup()
+  it.each([
+    { brief: 'P2', elsewhere: false, matches: true },
+    { brief: 'P1', elsewhere: false, matches: false },
+    { brief: 'P2', elsewhere: true, matches: false },
+    { brief: 'P1', elsewhere: true, matches: false },
+  ])('matches a shell starter to brief $brief with elsewhere=$elsewhere', async ({ brief, elsewhere, matches }) => {
+    const { dir, projectRoot, runsFolder, dbPath } = setup()
     const lanes = { codex: { name: 'Codex', cli: { harness: 'codex' } } }
     const session = 'hermes-starter'
     const callAt = Date.now()
@@ -152,16 +157,20 @@ describe('the Hermes session reader', () => {
     addSession(dbPath, { id: session, cwd: projectRoot, startedAt: callAt })
     addMessage(dbPath, {
       sessionId: session, role: 'assistant', timestamp: callAt / 1000,
-      calls: [call('terminal', { command: 'npm run run-lane -- codex P1' }, 'call-1')],
+      calls: [call('terminal', {
+        command: `npm run run-lane -- codex ${brief}`,
+        workdir: elsewhere ? join(dir, 'other-project') : projectRoot,
+      }, 'call-1')],
     })
     time = callAt + 10000
-    const name = 'codex-P1-20261126-120000'
-    writeFileSync(join(runsFolder, `${name}.meta.json`), JSON.stringify({ project: projectRoot }))
+    const name = 'codex-P2-20261126-120000'
+    writeFileSync(join(runsFolder, `${name}.meta.json`), JSON.stringify({ lane: 'codex', briefs: ['P2'] }))
     bridge.writeLog(name, '{"type":"item.completed","item":{"id":"one","type":"command_execution","command":"node -v","exit_code":0}}\n')
 
     const isLane = (frame) => frame.payload?.runId === `run-${name}`
     const frames = await readFrames(bridge.url, (list) => list.some((frame) => isLane(frame) && frame.type === 'heartbeat.run.log'))
-    for (const frame of frames.filter(isLane)) expect(frame.payload.startedBy).toEqual({ harness: 'hermes', session })
+    const expected = matches ? { harness: 'hermes', session } : undefined
+    for (const frame of frames.filter(isLane)) expect(frame.payload.startedBy).toEqual(expected)
 
     const agents = [HERMES_SESSION_AGENT, ...laneAgents(lanes)]
     const tree = makeTree({ root: 'project', files: [] })
@@ -169,7 +178,8 @@ describe('the Hermes session reader', () => {
     const pipeline = createPipeline({ agents, tree })
     for (const frame of frames) for (const activity of pipeline.push(frame)) apply(state, activity)
     expect(state.agents.get('hermes-session').sessions).toEqual(new Set([session]))
-    expect(laneStarterTop({ agents: state.agents, at: time })).toBe('hermes-session')
+    expect(state.agents.get('codex').startedBy).toEqual(expected ?? null)
+    if (matches) expect(laneStarterTop({ agents: state.agents, at: time })).toBe('hermes-session')
   })
 
   it('follows a session in the project and sends its calls and results', () => {

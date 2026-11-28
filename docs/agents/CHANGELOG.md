@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Shell calls match lane runs by project and briefs, and late Antigravity matches update the open run (review 77, findings 3 and 4).
 - A call that fails on a file or folder plays a low, cold fault tone at that card, at most once every 0.6 second.
 - The family tree and room match lane starters to exact project session IDs (review 77, finding 6).
 

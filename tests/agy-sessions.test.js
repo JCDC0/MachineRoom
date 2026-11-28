@@ -795,7 +795,7 @@ describe('the Antigravity session reader turning lines into steps', () => {
 })
 
 describe('the Antigravity session reader through the room pipeline', () => {
-  it('seats the Antigravity session whose shell started a Codex lane', async () => {
+  it.each([false, true])('seats the shell starter when Antigravity verifies it late=%s', async (late) => {
     const { base, projectRoot, home, dbPath } = setup()
     const runsDir = join(base, 'runs')
     const lanes = { codex: { name: 'Codex', cli: { harness: 'codex' } } }
@@ -803,38 +803,56 @@ describe('the Antigravity session reader through the room pipeline', () => {
     const callAt = Date.now()
     let time = callAt
     const now = () => time
+    let reader
     const bridge = await startLaneBridge({
       projectRoot, runsDir, lanes, lanesSource: { now },
       bridge: {
         now,
         sessionsSource: {
           now, runsFolder: runsDir, pollMs: 60000,
-          readers: [(options) => createAgySessionsReader({ ...options, home, dbPath })],
+          readers: [(options) => (reader = createAgySessionsReader({ ...options, home, dbPath }))],
         },
       },
     })
     cleanups.push(() => bridge.stop())
 
     addConversation(dbPath, { id: session })
+    const path = join(projectRoot, 'src', 'math.js')
     const calls = [
-      projectRead(join(projectRoot, 'src', 'math.js')),
-      { name: 'run_command', args: { CommandLine: JSON.stringify('node scripts/run-lane.mjs codex P1') } },
+      late ? readCall(path) : projectRead(path),
+      { name: 'run_command', args: { CommandLine: JSON.stringify('node scripts/run-lane.mjs codex P1'), Cwd: JSON.stringify(projectRoot) } },
     ]
     writeTranscript(home, session, [{ ...planner(1, calls), created_at: new Date(callAt).toISOString() }])
     time = callAt + 10000
     const name = 'codex-P1-20261126-120000'
-    writeFileSync(join(runsDir, `${name}.meta.json`), JSON.stringify({ project: projectRoot }))
+    writeFileSync(join(runsDir, `${name}.meta.json`), JSON.stringify({ briefs: ['P1'] }))
     bridge.writeLog(name, '{"type":"item.completed","item":{"id":"one","type":"command_execution","command":"node -v","exit_code":0}}\n')
 
     const isLane = (frame) => frame.payload?.runId === `run-${name}`
-    const frames = await readFrames(bridge.url, (list) => list.some((frame) => isLane(frame) && frame.type === 'heartbeat.run.log'))
-    for (const frame of frames.filter(isLane)) expect(frame.payload.startedBy).toEqual({ harness: 'agy', session })
+    const first = await readFrames(bridge.url, (list) => list.some((frame) => isLane(frame) && frame.type === 'heartbeat.run.log'))
+    const starter = { harness: 'agy', session }
+    for (const frame of first.filter(isLane)) expect(frame.payload.startedBy).toEqual(late ? undefined : starter)
+
+    let frames = first
+    if (late) {
+      time += 1000
+      appendTranscript(home, session, [planner(2, [readCall(join(projectRoot, 'src', 'other.js'))])])
+      reader.tick()
+      frames = await readFrames(bridge.url, (list) => stepsOf(list.filter((frame) => !isLane(frame))).length === 3)
+    }
 
     const agents = [ANTIGRAVITY_SESSION_AGENT, ...laneAgents(lanes)]
     const tree = makeTree({ root: 'project', files: [] })
     const state = createState(tree, agents)
     const pipeline = createPipeline({ agents, tree })
     for (const frame of frames) for (const activity of pipeline.push(frame)) apply(state, activity)
+    const codex = state.agents.get('codex')
+    expect(codex.startedBy).toEqual(starter)
+    expect(codex.runs).toBe(1)
+    if (late) {
+      expect(frames.filter((frame) => isLane(frame) && frame.payload.status === 'running').at(-1).payload.startedBy).toEqual(starter)
+      expect(codex.startedAt).toBe(callAt + 10000)
+    }
     expect(state.agents.get('antigravity-session').sessions).toEqual(new Set([session]))
     expect(laneStarterTop({ agents: state.agents, at: time })).toBe('antigravity-session')
   })

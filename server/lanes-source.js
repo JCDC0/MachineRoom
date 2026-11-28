@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, renameSync, statSync, watch } from 'node:fs'
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, renameSync, statSync, watch } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 import { isHolderAlive } from '../scripts/lane-lock.mjs'
+import { parseQueueArgs } from '../src/briefs/queue.js'
 import { agentsFile, createRunLineReader, failureText } from '../src/briefs/recording.js'
-import { laneLockLog, laneLockPids, laneLockStartedAt } from '../src/briefs/run.js'
+import { laneLockLog, laneLockPids, laneLockStartedAt, parseRunArgs, worktreeFor } from '../src/briefs/run.js'
 import { HARNESSES } from '../src/harnesses/index.js'
 import { codexThreadId, findCodexRollout, readCodexQuota } from './codex-rollout.js'
 import { readEndpoints } from './endpoints.js'
@@ -27,6 +28,7 @@ const DEFAULT_SCAN_MS = 2000
 const DEFAULT_FULL_LIST_MS = 60 * 1000
 const DEFAULT_LAGGING_DROP_MS = 60 * 60 * 1000
 const META_GRACE_MS = 10 * 1000
+const LANE_START_WINDOW_MS = 60 * 1000
 const READ_CHUNK = 64 * 1024
 const MAX_PARTIAL = 8 * 1024 * 1024
 const QUIET_KEPT = 50
@@ -166,6 +168,14 @@ function pathKey(path) {
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved
   } catch {
     return ''
+  }
+}
+
+function projectKey(path) {
+  try {
+    return pathKey(realpathSync.native(path))
+  } catch {
+    return pathKey(path)
   }
 }
 
@@ -315,24 +325,47 @@ function startedByOf(value) {
 const RUN_LANE_SCRIPT = /(?:^|[\\/])run-lane\.mjs$/
 const RUN_LANE_READ_FLAGS = new Set(['--list', '--stats', '--outcomes', '--stop', '--dry-run', '--help', '-h'])
 
-export function lanesFromShell(command) {
+function shellRunOptions(args) {
+  const queue = args.some((arg) => arg === '--queue' || arg.startsWith('--queue='))
+  const filtered = []
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]
+    const [flag] = arg.split('=', 1)
+    if (flag === '--allowed-lanes' || flag === '--started-by' || (queue && (flag === '--mode' || flag === '--started-at'))) {
+      if (arg === flag) index += 1
+      continue
+    }
+    if ((index === 0 && arg === '--') || (queue && arg === '--worktree')) continue
+    if (RUN_LANE_READ_FLAGS.has(arg)) return null
+    filtered.push(arg)
+  }
+  try {
+    if (!queue) return parseRunArgs(filtered)
+    return { ...parseQueueArgs(filtered), worktree: args.includes('--worktree') }
+  } catch {
+    return null
+  }
+}
+
+export function laneCommandsFromShell(command, cwd) {
   if (typeof command !== 'string') return []
-  const lanes = []
+  const launches = []
   const parts = command.match(/(?:[^"'&|;\r\n]|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []
   for (const part of parts) {
     const words = (part.match(/(?:[^\s"']|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [])
-      .map((word) => word.replace(/^(["'])(.*)\1$/, '$2'))
+      .map((word) => word.replace(/(^|=)(["'])(.*)\2$/, '$1$3'))
     let script = -1
     if (/(?:^|[\\/])npm(?:\.cmd|\.exe)?$/.test(words[0]) && words[1] === 'run' && words[2] === 'run-lane') script = 2
     else if (RUN_LANE_SCRIPT.test(words[0])) script = 0
     else if (isRunnerCommand(part)) script = words.findIndex((word) => RUN_LANE_SCRIPT.test(word))
     if (script === -1) continue
-    const args = words.slice(script + 1)
-    if (args.some((word) => RUN_LANE_READ_FLAGS.has(word))) continue
-    const lane = args.find((word) => word !== '' && !word.startsWith('-'))
-    if (lane && LANE_KEY.test(lane)) lanes.push(lane)
+    const launch = shellRunOptions(words.slice(script + 1))
+    if (!launch?.lane || !LANE_KEY.test(launch.lane)) continue
+    const project = resolve(cwd, launch.project ?? '')
+    const target = launch.worktree ? worktreeFor(project, launch.lane) : project
+    if (target) launches.push({ lane: launch.lane, briefs: launch.briefs, project: target })
   }
-  return lanes
+  return launches
 }
 
 function metaFor(logPath) {
@@ -341,8 +374,9 @@ function metaFor(logPath) {
     if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null
     const project = typeof meta.project === 'string' ? meta.project.trim() : ''
     const startedBy = startedByOf(meta.startedBy)
-    if (!project && !startedBy) return null
-    return { ...meta, project, ...(startedBy ? { startedBy } : {}) }
+    const briefs = Array.isArray(meta.briefs) && meta.briefs.every((id) => typeof id === 'string') ? meta.briefs : null
+    if (!project && !startedBy && !briefs) return null
+    return { ...meta, project, briefs, ...(startedBy ? { startedBy } : {}) }
   } catch {
     return null
   }
@@ -435,6 +469,7 @@ export function createLanesSource(options = {}) {
   const dropped = new Map()
   const pendingChecks = new Set()
   const recordsCache = createRecordsCache(recordsFile)
+  let laneCommands = []
   let watcher = null
   let timer = null
   let scanTimer = null
@@ -543,7 +578,65 @@ export function createLanesSource(options = {}) {
     return Date.parse(laneLockStartedAt(text))
   }
 
-  function beginRun(name, path, agent, { keepPaths, project, startedBy, record }) {
+  function commandMatchesRun(command, run) {
+    const age = run.startedAt - command.at
+    if (command.lane !== run.agent.key || command.project !== run.projectKey || age < 0 || age > LANE_START_WINDOW_MS) return false
+    if (command.briefs.length === 0) return Boolean(run.project) && !run.briefs?.length
+    return command.briefs.length === run.briefs?.length && command.briefs.every((id, index) => id === run.briefs[index])
+  }
+
+  function expireLaneCommands(at) {
+    laneCommands = laneCommands.filter((command) => at - command.verifiedAt <= LANE_START_WINDOW_MS)
+  }
+
+  function takeLaneStarter(run) {
+    expireLaneCommands(now())
+    let best = -1
+    for (const [index, command] of laneCommands.entries()) {
+      if (!commandMatchesRun(command, run)) continue
+      if (command.harness === run.startedBy?.harness && command.session === run.startedBy?.session) {
+        best = index
+        break
+      }
+      if (best === -1 || command.at >= laneCommands[best].at) best = index
+    }
+    if (best === -1) return null
+    const [{ harness, session }] = laneCommands.splice(best, 1)
+    return { harness, session }
+  }
+
+  function rememberLaneCommand(entry) {
+    if (stopped || !Number.isFinite(entry.at)) return
+    const at = now()
+    expireLaneCommands(at)
+    const command = {
+      ...entry, verifiedAt: at, project: projectKey(entry.project || roomRoot || repoRoot),
+      briefs: (entry.briefs ?? []).map((id) => id.toUpperCase()),
+    }
+    let match = null
+    for (const run of active.values()) {
+      if (run.startedBy && !run.explicitStarter) continue
+      if (commandMatchesRun(command, run) && (!match || run.startedAt < match.startedAt)) match = run
+    }
+    if (!match) {
+      laneCommands.push(command)
+    } else if (!match.startedBy) {
+      const { harness, session } = command
+      match.startedBy = match.base.startedBy = { harness, session }
+      emitRunning(match, at)
+    }
+  }
+
+  function emitRunning(run, at) {
+    emit({
+      type: 'heartbeat.run.status',
+      companyId: run.companyId,
+      createdAt: iso(at),
+      payload: { ...run.base, status: 'running', error: null, errorCode: null, startedAt: iso(run.startedAt), finishedAt: null },
+    })
+  }
+
+  function beginRun(name, path, agent, { keepPaths, project, briefs, startedBy, record }) {
     const recordedStart = Date.parse(record?.startedAt)
     const current = now()
     let startedAt = recordedStart
@@ -553,17 +646,18 @@ export function createLanesSource(options = {}) {
       const latestStart = Number.isFinite(recordedEnd) ? Math.min(recordedEnd, current) : current
       startedAt = Number.isFinite(locked) && locked <= latestStart ? locked : latestStart
     }
-    if (!record) startedBy ??= options.takeLaneStarter?.(agent.key, startedAt) ?? null
     const run = {
       name,
       path,
       key: pathKey(path),
       agent,
       project,
+      projectKey: projectKey(project || roomRoot || repoRoot),
+      briefs: briefs?.map((id) => id.toUpperCase()),
       startedBy,
+      explicitStarter: Boolean(startedBy),
       base: {
         runId: `run-${name}`, agentId: agent.id, issueId: `issue-${name}`,
-        ...(startedBy ? { startedBy } : {}),
         ...(agent.discovered ? { agent } : {}),
       },
       companyId: `company-${name}`,
@@ -587,14 +681,15 @@ export function createLanesSource(options = {}) {
       startedAt,
       lastGrowth: startedAt,
     }
+    if (!record) {
+      options.readLaneCommands?.()
+      const starter = takeLaneStarter(run)
+      run.startedBy ??= starter
+    }
+    if (run.startedBy) run.base.startedBy = run.startedBy
     active.set(run.key, run)
     emit({ type: 'heartbeat.run.queued', companyId: run.companyId, createdAt: iso(startedAt), payload: { ...run.base } })
-    emit({
-      type: 'heartbeat.run.status',
-      companyId: run.companyId,
-      createdAt: iso(startedAt),
-      payload: { ...run.base, status: 'running', error: null, errorCode: null, startedAt: iso(startedAt), finishedAt: null },
-    })
+    emitRunning(run, startedAt)
     if (record) finishRecord(run, record)
     else readNew(run)
   }
@@ -650,6 +745,7 @@ export function createLanesSource(options = {}) {
       beginRun(name.slice(0, -4), path, agent, {
         keepPaths: ownProject,
         project: metaProject,
+        briefs: meta?.briefs,
         startedBy: meta?.startedBy ?? null,
         record: getRecords().get(key),
       })
@@ -933,21 +1029,13 @@ export function createLanesSource(options = {}) {
 
   function reopenRun(run) {
     quiet.delete(run.key)
+    if (!run.startedBy || run.explicitStarter) {
+      const starter = takeLaneStarter(run)
+      if (starter && !run.startedBy) run.startedBy = run.base.startedBy = starter
+    }
     active.set(run.key, run)
     run.lastGrowth = now()
-    emit({
-      type: 'heartbeat.run.status',
-      companyId: run.companyId,
-      createdAt: iso(run.lastGrowth),
-      payload: {
-        ...run.base,
-        status: 'running',
-        error: null,
-        errorCode: null,
-        startedAt: iso(run.startedAt),
-        finishedAt: null,
-      },
-    })
+    emitRunning(run, run.lastGrowth)
     readNew(run)
   }
 
@@ -1075,6 +1163,7 @@ export function createLanesSource(options = {}) {
 
   function stop() {
     stopped = true
+    laneCommands = []
     active.clear()
     ended.clear()
     quiet.clear()
@@ -1142,6 +1231,7 @@ export function createLanesSource(options = {}) {
       return allAgents()
     },
     openRuns,
+    rememberLaneCommand,
     starterFor,
     recentLanes: (windowMs, at = now()) => new Set([...ended].filter(([, run]) => at - run.at <= windowMs).map(([key]) => key)),
     start,

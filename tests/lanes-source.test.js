@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBridge } from '../server/index.js'
 import { activeLanesFileFor, ROOM_LANE_LINGER_MS, writeActiveLanes } from '../server/active-lanes.js'
-import { createLanesSource, createRecordsCache, laneAgents, lanesFromShell, mainCheckoutOf, readAllLanes, readLanes, runsFolder, subOrchestratorAgent } from '../server/lanes-source.js'
+import { createLanesSource, createRecordsCache, laneAgents, laneCommandsFromShell, mainCheckoutOf, readAllLanes, readLanes, runsFolder, subOrchestratorAgent } from '../server/lanes-source.js'
 import { gitPath } from '../server/programPath.js'
 import { buildActivities } from '../src/model/pipeline.js'
 import { makeTree } from '../src/model/paths.js'
@@ -44,7 +44,7 @@ function toolLine(path, { at = Date.now(), id = 'call-1', tool = 'read' } = {}) 
   })
 }
 
-function startSource({ runs, projectRoot = '', lanes, quietMs = 60000, pollMs = 20, repoRoot = projectRoot, now, takeLaneStarter }) {
+function startSource({ runs, projectRoot = '', lanes, quietMs = 60000, pollMs = 20, repoRoot = projectRoot, now }) {
   const frames = []
   const source = createLanesSource({
     folder: runs,
@@ -53,7 +53,6 @@ function startSource({ runs, projectRoot = '', lanes, quietMs = 60000, pollMs = 
     lanes,
     quietMs,
     pollMs,
-    takeLaneStarter,
     ...(now ? { now } : {}),
     onFrame: (frame) => frames.push(frame),
   })
@@ -1411,20 +1410,25 @@ describe('the runs folder', () => {
 
 describe('the lane source carries the session that started a run', () => {
   it.each(['--list', '--stats', '--outcomes', '--stop', '--dry-run'])('ignores a shell call with %s', (flag) => {
-    expect(lanesFromShell(`node scripts/run-lane.mjs codex P1 ${flag}`)).toEqual([])
-    expect(lanesFromShell(`npm run run-lane -- ${flag} codex`)).toEqual([])
+    expect(laneCommandsFromShell(`node scripts/run-lane.mjs codex P1 ${flag}`, resolve('.'))).toEqual([])
+    expect(laneCommandsFromShell(`npm run run-lane -- ${flag} codex`, resolve('.'))).toEqual([])
   })
 
   it('reads shell invocations and skips text that only mentions the script', () => {
-    expect(lanesFromShell('echo "node scripts/run-lane.mjs fake P1"; node "scripts/run-lane.mjs" codex P1 && npm run run-lane -- hermes P2'))
-      .toEqual(['codex', 'hermes'])
+    const project = resolve('.')
+    expect(laneCommandsFromShell('echo "node scripts/run-lane.mjs fake P1"; node "scripts/run-lane.mjs" codex P1 && npm run run-lane -- hermes --minutes 3 P2 P3', project))
+      .toEqual([{ lane: 'codex', briefs: ['P1'], project }, { lane: 'hermes', briefs: ['P2', 'P3'], project }])
+    expect(laneCommandsFromShell('node scripts/run-lane.mjs codex --project="../another project" --task "Run tests"', project))
+      .toEqual([{ lane: 'codex', briefs: [], project: resolve(project, '../another project') }])
+    expect(laneCommandsFromShell('node scripts/run-lane.mjs codex --project . --queue queue.txt --worktree', project))
+      .toEqual([{ lane: 'codex', briefs: [], project: join(project, '.worktrees', 'codex') }])
   })
 
   it.each([
     { reason: 'the command is 90 seconds old', start: 90000 },
     { reason: 'the command names another lane', commandLane: 'hermes' },
     { reason: 'the run has an explicit starter', explicit: 'orchestrator' },
-    { reason: 'the command has expired by the time the file is read', observed: 121000 },
+    { reason: 'the verified command expired before the file was read', observed: 60001 },
   ])('leaves the starter alone when $reason', async ({ start = 10000, commandLane = 'codex', explicit, observed = start }) => {
     const projectRoot = tempDir()
     const runsDir = tempDir()
@@ -1458,11 +1462,37 @@ describe('the lane source carries the session that started a run', () => {
     expect(frames.find(isStart).payload.startedBy).toBe(explicit)
   })
 
+  it.each([false, true])('discards a matching entry when the run has an explicit starter, with late=%s', async (late) => {
+    const runs = tempDir()
+    const projectRoot = tempDir()
+    const now = Date.now()
+    const { source, frames } = startSource({ runs, projectRoot, lanes: { opencode: realLanes.opencode }, now: () => now })
+    const explicit = { harness: 'hermes', session: 'explicit' }
+    const command = { ...explicit, lane: 'opencode', briefs: ['P2'], at: now - 1000 }
+
+    if (!late) source.rememberLaneCommand(command)
+    const first = 'opencode-P2-20261126-120000'
+    const log = join(runs, `${first}.log`)
+    writeFileSync(join(runs, `${first}.meta.json`), JSON.stringify({ briefs: ['P2'], startedBy: explicit }))
+    writeFileSync(log, '{}\n')
+    await waitFor(() => source.openRuns()[0], { what: 'the explicit run' })
+    if (late) source.rememberLaneCommand(command)
+    expect(source.starterFor('opencode')).toEqual(explicit)
+
+    writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({ log, exitCode: 0 })}\n`)
+    await waitFor(() => endFrame(frames), { what: 'the explicit run to end' })
+    const second = 'opencode-P2-20261126-120001'
+    writeFileSync(join(runs, `${second}.meta.json`), JSON.stringify({ briefs: ['P2'] }))
+    writeFileSync(join(runs, `${second}.log`), '{}\n')
+    const next = await waitFor(() => source.openRuns().find((run) => run.name === second), { what: 'the next run' })
+    expect(next.startedBy).toBeUndefined()
+  })
+
   it('takes the newest command at or before each start and consumes it once', async () => {
     const projectRoot = tempDir()
     const runsDir = tempDir()
     const at = Date.now()
-    let time = at
+    let time = at + 2000
     const now = () => time
     const commands = [
       { session: 'newest', at: at + 1000 },
@@ -1499,7 +1529,8 @@ describe('the lane source carries the session that started a run', () => {
     const lanes = { opencode: realLanes.opencode }
     const startedBy = { harness: 'agy', session: 'session-a' }
     let time = Date.now()
-    const { source, frames } = startSource({ runs, projectRoot, lanes, now: () => time, takeLaneStarter: () => startedBy })
+    const { source, frames } = startSource({ runs, projectRoot, lanes, now: () => time })
+    source.rememberLaneCommand({ ...startedBy, lane: 'opencode', project: projectRoot, at: time - 1000 })
     const name = 'opencode-P1-20261126-120000'
     const log = join(runs, `${name}.log`)
     writeFileSync(join(runs, `${name}.meta.json`), JSON.stringify({ project: projectRoot }))
@@ -1529,13 +1560,13 @@ describe('the lane source carries the session that started a run', () => {
     writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({ log: oldLog, startedAt, finishedAt, exitCode: 0 })}\n`)
 
     const starter = { harness: 'hermes', session: 'current-shell' }
-    const takeLaneStarter = vi.fn().mockReturnValueOnce(starter)
-    const { source, frames } = startSource({ runs, lanes, repoRoot: runs, now: () => now, takeLaneStarter })
+    const { source, frames } = startSource({ runs, lanes, repoRoot: runs, now: () => now })
+    source.rememberLaneCommand({ ...starter, lane: 'opencode', briefs: ['P2'], at: now - 1000 })
     const newName = 'opencode-P2-20261127-120100'
+    writeFileSync(join(runs, `${newName}.meta.json`), JSON.stringify({ briefs: ['P2'] }))
     writeFileSync(join(runs, `${newName}.log`), `${toolLine('src/new.js', { at: now })}\n`)
     await waitFor(() => source.openRuns().some((run) => run.name === newName), { what: 'the live run' })
 
-    expect(takeLaneStarter.mock.calls).toEqual([['opencode', now]])
     expect(source.openRuns()).toMatchObject([{ name: newName, startedBy: starter }])
     const old = frames.filter((frame) => frame.payload.runId === `run-${oldName}`)
     expect(old.every((frame) => frame.payload.startedBy === undefined)).toBe(true)
