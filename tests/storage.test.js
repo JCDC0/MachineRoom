@@ -444,6 +444,7 @@ describe('server/storage', () => {
     const bridge = createBridge({
       projectRoot: fixture.project,
       runsFolder: fixture.runs,
+      port: 0,
       now: () => NOW_MS,
     })
     const { url } = await bridge.start(0)
@@ -723,6 +724,7 @@ describe('server/storage', () => {
     const bridge = createBridge({
       projectRoot: fixture.project,
       runsFolder: fixture.runs,
+      port: 0,
       now: () => NOW_MS,
     })
     const { url } = await bridge.start(0)
