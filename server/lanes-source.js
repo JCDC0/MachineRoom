@@ -657,8 +657,7 @@ export function createLanesSource(options = {}) {
       startedBy,
       explicitStarter: Boolean(startedBy),
       base: {
-        runId: `run-${name}`, agentId: agent.id, issueId: `issue-${name}`,
-        ...(agent.discovered ? { agent } : {}),
+        runId: `run-${name}`, agentId: agent.id, issueId: `issue-${name}`, agent,
       },
       companyId: `company-${name}`,
       seq: 0,
