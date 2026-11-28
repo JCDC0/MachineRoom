@@ -32,7 +32,7 @@ function learnServersFromList(servers, list, asServers = false) {
       continue
     }
     if (!item || typeof item !== 'object') continue
-    addServerName(servers, item.server ?? item.ServerName ?? (asServers ? item.name : ''))
+    addServerName(servers, item.server ?? item.ServerName ?? item.server_name ?? (asServers ? item.name : ''))
   }
 }
 
@@ -165,7 +165,7 @@ export function createHermesParser(ctx) {
     const name = typeof json.name === 'string' ? json.name : ''
     const args = argObject(json.args)
     if (name.startsWith('mcp__')) addServerName(knownServers, name.split('__')[1] ?? '')
-    addServerName(knownServers, args.server ?? args.ServerName)
+    addServerName(knownServers, args.server ?? args.ServerName ?? args.server_name)
     const id = typeof json.id === 'string' && json.id !== '' ? json.id : `hermes-${(counter += 1)}`
     const owner = childFor(json, time)
     const mcpLabel = mcpLabelFor(name, args, knownServers)

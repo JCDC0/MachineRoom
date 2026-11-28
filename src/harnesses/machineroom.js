@@ -6,8 +6,14 @@ function resultLine(log) {
 }
 
 function machineroomReply(log) {
-  const text = resultLine(log)?.result
-  return typeof text === 'string' ? terminalText(text) : ''
+  const line = resultLine(log)
+  const text = typeof line?.result === 'string' ? terminalText(line.result) : ''
+  const pending = Array.isArray(line?.pendingReplies)
+    ? line.pendingReplies.map((item) => (typeof item === 'string' ? terminalText(item) : '')).filter((item) => item !== '')
+    : []
+  if (pending.length === 0) return text
+  const note = `Pending inbox messages:\n${pending.join('\n')}`
+  return text !== '' ? `${text}\n${note}` : note
 }
 
 function machineroomPeak(log) {

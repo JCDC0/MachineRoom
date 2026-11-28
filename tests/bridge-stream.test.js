@@ -810,3 +810,53 @@ describe('the SSE pending limit', () => {
     expect(late.ended).toBe(false)
   })
 })
+
+describe('stopped Codex run flush', () => {
+  it('ends open Codex calls with ok false when the run stops before a turn outcome', () => {
+    const agent = { id: 'agent-codex', key: 'codex', name: 'Codex', adapterType: 'codex_local', parser: 'codex' }
+    const tree = { rootName: 'project', files: ['src/a.js'], dirs: ['src'], created: [] }
+    const makeFrames = (runId, status) => [
+      {
+        id: `${runId}:1`,
+        type: 'heartbeat.run.status',
+        createdAt: '2026-11-28T10:00:00.000Z',
+        payload: { agentId: agent.id, runId, status: 'running' },
+      },
+      {
+        id: `${runId}:2`,
+        type: 'heartbeat.run.log',
+        createdAt: '2026-11-28T10:00:01.000Z',
+        payload: {
+          agentId: agent.id,
+          runId,
+          seq: 1,
+          stream: 'stdout',
+          ts: '2026-11-28T10:00:01.000Z',
+          chunk: [
+            JSON.stringify({ type: 'turn.started' }),
+            JSON.stringify({ type: 'item.started', item: { id: 'cmd-1', type: 'command_execution', command: 'cat src/a.js', status: 'in_progress' } }),
+          ].join('\n') + '\n',
+        },
+      },
+      {
+        id: `${runId}:3`,
+        type: 'heartbeat.run.status',
+        createdAt: '2026-11-28T10:00:02.000Z',
+        payload: { agentId: agent.id, runId, status, error: status === 'succeeded' ? null : 'stopped' },
+      },
+    ]
+
+    for (const status of ['failed', 'cancelled', 'timed_out']) {
+      const pipeline = createPipeline({ agents: [agent], tree })
+      const state = createState(tree, [agent])
+      const activities = makeFrames(`run-${status}`, status).flatMap((frame) => pipeline.push(frame))
+      expect(activities.find((activity) => activity.type === 'tool.end'), status).toMatchObject({ id: 'cmd-1', ok: false })
+      for (const activity of activities) apply(state, activity)
+      expect(state.files.get('src/a.js').failed, status).toBe(true)
+    }
+
+    const okPipeline = createPipeline({ agents: [agent], tree })
+    const okActivities = makeFrames('run-succeeded', 'succeeded').flatMap((frame) => okPipeline.push(frame))
+    expect(okActivities.find((activity) => activity.type === 'tool.end')).toMatchObject({ id: 'cmd-1', ok: true })
+  })
+})

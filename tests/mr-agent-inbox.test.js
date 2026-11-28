@@ -443,6 +443,108 @@ describe('mr-agent lane inbox', () => {
 
     expect(result.code).toBe(1)
     const final = jsonLines(result.stdout).find((line) => line.type === 'result')
-    expect(final?.result).toBe('The agent stopped without a final answer.\nPending inbox messages:\norchestrator: Carry this note.')
+    expect(final?.result).toBe('The agent stopped without a final answer.')
+    expect(final?.pendingReplies).toEqual(['orchestrator: Carry this note.'])
+  }, 25000)
+
+  it('keeps a reply in pendingReplies when the provider request fails after reading it', async () => {
+    const folder = tempDir()
+    let inbox = []
+    const bridge = await startFakeBridge((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ messages: inbox }))
+    })
+    const api = await startFakeApi((_body, index) => {
+      if (index === 0) {
+        inbox = [{ from: 'orchestrator', text: 'Survive HTTP 400.', at: '2026-11-16T10:03:00.000Z' }]
+        return chatAnswer({ calls: [{ name: 'list_dir', arguments: { path: '.' } }] })
+      }
+      return { status: 400, body: { error: { message: 'Bad provider payload.' } } }
+    })
+
+    const result = await runAgent({
+      folder,
+      api,
+      env: {
+        MACHINEROOM_BRIDGE: bridge.url,
+        MACHINEROOM_LANE_TICKET: 'lane-ticket-fail',
+        MACHINEROOM_LANE_REPLIES: 'next-turn',
+      },
+    })
+
+    expect(result.code).toBe(1)
+    expect(api.calls).toHaveLength(2)
+    expect(api.calls[1].body.messages.at(-1)).toEqual({
+      role: 'user',
+      content: 'Messages for you while you work:\norchestrator: Survive HTTP 400.',
+    })
+    const final = jsonLines(result.stdout).find((line) => line.type === 'result')
+    expect(final?.result).toContain('The API answered 400')
+    expect(final?.result).not.toContain('Survive HTTP 400.')
+    expect(final?.pendingReplies).toEqual(['orchestrator: Survive HTTP 400.'])
+  }, 25000)
+
+  it('does not duplicate a held reply when an interrupt aborts the request', async () => {
+    const folder = tempDir()
+    let inbox = []
+    let interruptDelivered
+    const interruptRead = new Promise((resolve) => {
+      interruptDelivered = resolve
+    })
+    let requestIndex = 0
+    const bridge = await startFakeBridge((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      if (requestIndex === 1) {
+        res.end(JSON.stringify({ messages: inbox }))
+        return
+      }
+      if (requestIndex === 2) {
+        interruptDelivered()
+        res.end(JSON.stringify({
+          messages: [
+            ...inbox,
+            { id: 'm2', from: 'orchestrator', text: 'Urgent note.', at: '2026-11-16T10:04:00.000Z', interrupt: true },
+          ],
+        }))
+        return
+      }
+      res.end(JSON.stringify({ messages: [] }))
+    })
+    const api = await startFakeApi(async (_body, index) => {
+      if (index === 0) {
+        inbox = [{ id: 'm1', from: 'orchestrator', text: 'First note.', at: '2026-11-16T10:03:00.000Z', interrupt: false }]
+        requestIndex = 1
+        return chatAnswer({ calls: [{ name: 'list_dir', arguments: { path: '.' } }] })
+      }
+      if (index === 1) {
+        requestIndex = 2
+        await interruptRead
+        await new Promise((done) => setTimeout(done, 1500))
+        return chatAnswer({ text: 'Aborted answer.' })
+      }
+      requestIndex = 3
+      return chatAnswer({ text: 'Done after interrupt.' })
+    })
+
+    const result = await runAgent({
+      folder,
+      api,
+      env: {
+        MACHINEROOM_BRIDGE: bridge.url,
+        MACHINEROOM_LANE_TICKET: 'lane-ticket-interrupt',
+      },
+    })
+
+    expect(result.code).toBe(0)
+    expect(api.calls).toHaveLength(3)
+    const thirdInbox = api.calls[2].body.messages.filter(
+      (message) => message.role === 'user' && message.content.startsWith('Messages for you while you work:'),
+    )
+    expect(thirdInbox).toEqual([
+      { role: 'user', content: 'Messages for you while you work:\norchestrator: First note.\norchestrator: Urgent note.' },
+    ])
+    const final = jsonLines(result.stdout).find((line) => line.type === 'result')
+    expect(final?.result).toBe('Done after interrupt.')
+    expect(final?.pendingReplies).toBeUndefined()
   }, 25000)
 })

@@ -36,8 +36,10 @@ function startBridge(handler) {
       const record = { url: req.url, body: body === '' ? null : JSON.parse(body) }
       requests.push(record)
       const reply = await handler(record, requests)
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(reply))
+      const status = Number.isInteger(reply?.__status) ? reply.__status : 200
+      const bodyOut = reply?.__status !== undefined ? reply.body : reply
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(bodyOut))
     })
   })
   servers.push(server)
@@ -105,8 +107,9 @@ describe('a native final answer and a reply read at the same time', () => {
       expect(JSON.stringify(calls[1].body.messages)).toContain('Also check the docs.')
       expect(result.stdout).toContain('"result":"Second answer."')
     } else {
-      expect(result.stdout).toContain('Pending inbox messages:')
-      expect(result.stdout).toContain('Also check the docs.')
+      const final = resultEvent(result.stdout)
+      expect(final?.result).toBe('First answer.')
+      expect(final?.pendingReplies).toEqual(['lane:main: Also check the docs.'])
     }
   }, 30000)
 
@@ -130,8 +133,40 @@ describe('a native final answer and a reply read at the same time', () => {
     const result = await runAgent(folder, bridge, 3, { MACHINEROOM_LANE_REPLIES: 'next-turn' })
     expect(result.code).toBe(1)
     const final = resultEvent(result.stdout)
-    expect(final?.result).toContain('Upstream exploded.')
-    expect(final?.result).toContain('Pending inbox messages:\nlane:main: Keep this on error.')
+    expect(final?.result).toBe('Upstream exploded.')
+    expect(final?.pendingReplies).toEqual(['lane:main: Keep this on error.'])
+  }, 30000)
+
+  it('keeps a reply in pendingReplies when the provider request fails after reading it', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'mr-native-fail-after-read-'))
+    dirs.push(folder)
+    let delivered
+    const inboxRead = new Promise((resolve) => {
+      delivered = resolve
+    })
+    const bridge = await startBridge(async (record, requests) => {
+      if (record.url === '/api/orchestrator/messages') {
+        delivered()
+        return { messages: [{ from: 'lane:main', text: 'Survive failed request.', at: '2026-11-16T10:00:30.000Z', interrupt: false }] }
+      }
+      const chatCalls = requests.filter((r) => r.url === '/v1/chat/completions').length
+      if (chatCalls === 1) {
+        await inboxRead
+        await new Promise((done) => setTimeout(done, 100))
+        return answer('First answer.')
+      }
+      return { __status: 400, body: { error: { message: 'Bad request from provider.' } } }
+    })
+
+    const result = await runAgent(folder, bridge, 3, { MACHINEROOM_LANE_REPLIES: 'next-turn' })
+    expect(result.code).toBe(1)
+    const calls = bridge.requests.filter((r) => r.url === '/v1/chat/completions')
+    expect(calls).toHaveLength(2)
+    expect(JSON.stringify(calls[1].body.messages)).toContain('Survive failed request.')
+    const final = resultEvent(result.stdout)
+    expect(final?.result).toContain('The API answered 400')
+    expect(final?.result).not.toContain('Survive failed request.')
+    expect(final?.pendingReplies).toEqual(['lane:main: Survive failed request.'])
   }, 30000)
 
   it('reports held inbox replies on a cost-limit exit', async () => {
@@ -168,7 +203,7 @@ describe('a native final answer and a reply read at the same time', () => {
     })
     expect(result.code).toBe(3)
     const final = resultEvent(result.stdout)
-    expect(final?.result).toContain('Stopped at the cost limit of $0.03.')
-    expect(final?.result).toContain('Pending inbox messages:\nlane:main: Keep this on cost limit.')
+    expect(final?.result).toBe('Stopped at the cost limit of $0.03.')
+    expect(final?.pendingReplies).toEqual(['lane:main: Keep this on cost limit.'])
   }, 30000)
 })

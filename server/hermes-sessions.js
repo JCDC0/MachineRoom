@@ -54,6 +54,79 @@ function textOf(value) {
   return typeof value === 'string' ? value : String(value)
 }
 
+const SERVER_TOKEN = /^[A-Za-z0-9_-]+$/
+const NON_TOOL_LIST_RESULTS = new Set(['read_file', 'write_file', 'patch', 'terminal', 'search_files', 'web_search', 'search_web', 'web_fetch', 'fetch_url', 'delegate_task'])
+
+function addServerName(servers, value) {
+  const name = typeof value === 'string' ? value.trim() : ''
+  if (name !== '' && SERVER_TOKEN.test(name)) servers.add(name)
+}
+
+function collectServersFromList(servers, list, asServers = false) {
+  if (!Array.isArray(list)) return
+  for (const item of list) {
+    if (typeof item === 'string') {
+      if (item.startsWith('mcp__')) addServerName(servers, item.split('__')[1] ?? '')
+      else if (asServers) addServerName(servers, item)
+      continue
+    }
+    if (!item || typeof item !== 'object') continue
+    addServerName(servers, item.server ?? item.ServerName ?? item.server_name ?? (asServers ? item.name : ''))
+  }
+}
+
+function collectServersFromMap(servers, value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  for (const key of Object.keys(value)) addServerName(servers, key)
+}
+
+function collectServersFromValue(servers, value, allowSingleServer, depth = 0) {
+  if (depth > 3 || value === null || value === undefined) return
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return
+    try {
+      collectServersFromValue(servers, JSON.parse(trimmed), allowSingleServer, depth + 1)
+    } catch {}
+    return
+  }
+  if (Array.isArray(value)) {
+    collectServersFromList(servers, value, false)
+    for (const item of value) {
+      if (item && typeof item === 'object' && item.type === 'text' && typeof item.text === 'string') {
+        collectServersFromValue(servers, item.text, allowSingleServer, depth + 1)
+      }
+    }
+    return
+  }
+  if (typeof value !== 'object') return
+  for (const key of ['servers', 'mcpServers', 'mcp_servers']) {
+    const entry = value[key]
+    if (Array.isArray(entry)) collectServersFromList(servers, entry, true)
+    else collectServersFromMap(servers, entry)
+  }
+  let hasToolList = false
+  for (const key of ['tools', 'mcpTools', 'mcp_tools']) {
+    if (Array.isArray(value[key])) hasToolList = true
+    collectServersFromList(servers, value[key], false)
+  }
+  if (hasToolList || allowSingleServer || typeof value.ServerName === 'string') {
+    addServerName(servers, value.server ?? value.ServerName ?? value.server_name)
+  }
+  for (const key of ['result', 'data', 'content']) {
+    if (value[key] !== undefined) collectServersFromValue(servers, value[key], allowSingleServer, depth + 1)
+  }
+}
+
+function mcpServersFromResult(toolName, content) {
+  const name = textOf(toolName).trim()
+  if (name !== '' && NON_TOOL_LIST_RESULTS.has(name)) return []
+  const servers = new Set()
+  const allowSingleServer = name === 'mcp_list_tools' || name === 'list_tools' || name === 'list_mcp_tools' || name === 'mcp_servers'
+  collectServersFromValue(servers, content, allowSingleServer)
+  return [...servers]
+}
+
 function callList(raw) {
   let list = raw
   if (typeof list === 'string') {
@@ -238,6 +311,9 @@ export function createHermesSessionsReader(options = {}) {
       createdAt: iso(at),
       payload: { ...basePayload(run), status: 'running', error: null, errorCode: null, startedAt: iso(at), finishedAt: null },
     })
+    if (root.knownServers.size > 0) {
+      sendLine(root, { hermes: 'tools', servers: [...root.knownServers] }, at)
+    }
     return run
   }
 
@@ -288,6 +364,7 @@ export function createHermesSessionsReader(options = {}) {
       endedAt: timeMs(row.ended_at),
       lastGrowth: null,
       open: new Set(),
+      knownServers: new Set(),
       root: null,
       number: 0,
       run: null,
@@ -380,6 +457,11 @@ export function createHermesSessionsReader(options = {}) {
       return
     }
     if (row.role !== 'tool') return
+    const servers = mcpServersFromResult(row.tool_name, row.content)
+    if (servers.length > 0) {
+      for (const server of servers) root.knownServers.add(server)
+      sendLine(root, { hermes: 'tools', servers }, at)
+    }
     const id = textOf(row.tool_call_id)
     if (id === '') return
     const failed = textOf(row.tool_name) === 'terminal' && looksFailed(row.content)
