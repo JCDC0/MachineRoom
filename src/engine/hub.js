@@ -4,7 +4,7 @@ import { OVERVIEW } from './camera.js'
 import { isOrchestrator, isSubOrchestrator } from './shapes.js'
 import { WHITE, YELLOW, easeInOut, lineMaterial, still, textSprite } from './sprites.js'
 
-export const HUB_RADIUS = 300
+export const HUB_RADIUS = 450
 export const HUB_Y = 200
 export const PARK_LIFT = 90
 export const SUB_RING_DROP = 260

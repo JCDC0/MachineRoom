@@ -10,6 +10,7 @@ import { dirname } from '../model/paths.js'
 import { CHILD_LIFE_MS, latestOpenCall } from '../model/state.js'
 import { AGENT_RING_BASE, AGENT_RING_GROW, AGENT_RING_MAX_OPACITY, AGENT_RING_MS, AGENT_RING_OPACITY_FLOOR, AGENT_RING_POOL, HUB_RADIUS, HUB_Y, ORCHESTRATOR_HOME, ORCHESTRATOR_LIFT, PARK_LIFT, RING_LEVEL_MAX, SWAY_LIFT, SWAY_RATE, SWAY_SCALE, danceEnvelope, hasSubs, isSessionReader, parkedKeysFor, readerAngles, readerPoint, ringDepth, ringLayout, ringPulse, sectorSlotAngles, sectorSubAngle, slotAngle, startDanceEnvelope, SUB_STAND_LIFT, topRingSeats, writeColor, writeOpacity } from './hub.js'
 import { INTERNET_RADIUS } from './internet.js'
+import { shownLabels } from './labelFade.js'
 import { ORCHESTRATOR_PULSE_SCALE, ORCHESTRATOR_SHAPE, PREFERRED, PULSE_BANDS, PULSE_SCALE, SUB_PULSE_SCALE, bandForPoint, isOrchestrator, isSubOrchestrator, nextSpareShape, shapeGeometry, shapesFor, vertexOffset } from './shapes.js'
 import { GREEN, RED, TUNNEL_GREY, WEB, WHITE, YELLOW, agentColor, agentColors, cssColor, easeInOut, easeRate, lineMaterial, paintAgentColor, still, textSprite } from './sprites.js'
 import { linkOnPath } from './strings.js'
@@ -2018,7 +2019,60 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     refreshTop(readersChanged)
   }
 
-  function update(state, delta, now, world, terminals, callout = null) {
+  const labelPoint = new THREE.Vector3()
+  const labelView = new THREE.Vector3()
+  const labelPool = []
+  const labelList = []
+  const labelCandidates = new Set()
+  let labelsShown = new Set()
+
+  function labelRect(view, parts, rect, camera) {
+    const scale = view.group.scale.x
+    rect.left = Infinity
+    rect.right = -Infinity
+    rect.top = Infinity
+    rect.bottom = -Infinity
+    for (const [sprite, y] of parts) {
+      labelPoint.copy(view.group.position)
+      labelPoint.y += y * scale
+      labelView.copy(labelPoint).applyMatrix4(camera.matrixWorldInverse)
+      const depth = -labelView.z
+      if (depth <= 0) return false
+      const pixels = (camera.projectionMatrix.elements[5] * viewportY) / (2 * depth)
+      labelPoint.project(camera)
+      const x = ((labelPoint.x + 1) * viewportX) / 2
+      const screenY = ((1 - labelPoint.y) * viewportY) / 2
+      const halfWidth = (sprite.scale.x * scale * pixels) / 2
+      const halfHeight = (sprite.scale.y * scale * pixels) / 2
+      rect.left = Math.min(rect.left, x - halfWidth)
+      rect.right = Math.max(rect.right, x + halfWidth)
+      rect.top = Math.min(rect.top, screenY - halfHeight)
+      rect.bottom = Math.max(rect.bottom, screenY + halfHeight)
+    }
+    return true
+  }
+
+  function chooseLabels(camera, callout) {
+    labelCandidates.clear()
+    labelList.length = 0
+    if (!camera || viewportX <= 1 || viewportY <= 1) return
+    let count = 0
+    for (const view of views.values()) {
+      if (view.parentKey || !view.group.visible || !view.label.visible || (view.labelBase ?? 1) <= 0.01) continue
+      const item = labelPool[count] ?? (labelPool[count] = { key: '', distance: 0, rects: [{}, {}] })
+      view.labelParts ??= [[[view.label, NAME_LABEL_Y]], [[view.modelText, MODEL_LABEL_Y], [view.doing, DOING_LABEL_Y]]]
+      if (!labelRect(view, view.labelParts[0], item.rects[0], camera)) continue
+      if (!labelRect(view, view.labelParts[1], item.rects[1], camera)) continue
+      item.key = view.key
+      item.distance = camera.position.distanceTo(view.group.position)
+      labelList.push(item)
+      labelCandidates.add(view.key)
+      count += 1
+    }
+    labelsShown = shownLabels(labelList, { favoured: [callout?.focus, callout?.point], shown: labelsShown })
+  }
+
+  function update(state, delta, now, world, terminals, callout = null, camera = null) {
     currentTerminals = terminals ?? null
     updateTop(state)
     if (world.back && world.right) {
@@ -2051,6 +2105,7 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     }
     busyList.length = busyCount
     const full = fullCalloutKeys(busyList, callout?.focus ?? null, callout?.hover ?? null, calloutScratch)
+    chooseLabels(camera, callout)
 
     for (const view of views.values()) {
       const entry = state.agents.get(view.key)
@@ -2151,7 +2206,11 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
       const opacity = status === 'done' ? (fresh ? 1 : 0.6) : style.opacity
       writeColor(view.shape.material, view.color)
       writeOpacity(view.shape.material, drawing ? 1 : opacity * fade * opacityFactor)
-      const labelOpacity = drawing ? 0 : fade * opacityFactor
+      view.labelBase = drawing ? 0 : fade * opacityFactor
+      const labelTarget = labelCandidates.has(view.key) && !labelsShown.has(view.key) ? 0 : 1
+      const labelShow = view.labelShow ?? 1
+      view.labelShow = isStill ? labelTarget : labelShow + (labelTarget - labelShow) * easeRate(delta, 10, false)
+      const labelOpacity = view.labelBase * view.labelShow
       writeOpacity(view.label.material, labelOpacity)
       view.doing.userData.setText(doingText(entry))
       writeOpacity(view.doing.material, labelOpacity)

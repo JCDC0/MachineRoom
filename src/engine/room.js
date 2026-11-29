@@ -409,7 +409,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   const followFocus = createFollowFocus()
   const colourOf = (key) => agentSet.views.get(key)?.color
   const masks = createWorkingMaskCache(colourOf)
-  const calloutInput = { focus: null, hover: null }
+  const calloutInput = { focus: null, hover: null, point: null }
   const touchLog = new Map()
   const pendingSpawns = []
   const pendingTouches = []
@@ -457,6 +457,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   }
 
   let hoveredKey = null
+  let pointedKey = null
   let hoverAt = 0
 
   function onPointerMove(event) {
@@ -475,6 +476,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     const calloutKey = typeof callout?.dataset?.agent === 'string' && callout.dataset.agent !== '' ? callout.dataset.agent : null
     if (calloutKey !== null) {
       hoverAt = 0
+      pointedKey = calloutKey
       let busy = 0
       for (const agent of getState().agents.values()) {
         if (agent.status === 'working' || agent.status === 'queued') busy += 1
@@ -484,6 +486,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     }
     if (target !== renderer.domElement) {
       hoveredKey = null
+      pointedKey = null
       hoverAt = 0
       return
     }
@@ -494,7 +497,8 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     for (const agent of getState().agents.values()) {
       if (agent.status === 'working') busy += 1
     }
-    hoveredKey = busy > CALLOUT_CROWD_LIMIT ? agentAt(event) : null
+    pointedKey = agentAt(event)
+    hoveredKey = busy > CALLOUT_CROWD_LIMIT ? pointedKey : null
   }
   window.addEventListener('pointermove', onPointerMove)
 
@@ -1626,7 +1630,8 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     world.mask = mask
     calloutInput.focus = followFocus.focused()
     calloutInput.hover = hoveredKey
-    agentSet.update(state, delta, now, world, terminals, calloutInput)
+    calloutInput.point = pointedKey
+    agentSet.update(state, delta, now, world, terminals, calloutInput, camera)
     for (const waiting of [...waitingTraces]) {
       const card = cards.cards.get(waiting.cardDir)
       if (now - waiting.started >= 10000 || (card && (card.leaving || card.view?.state !== 'files'))) {
