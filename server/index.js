@@ -1710,6 +1710,7 @@ export function createBridge(options = {}) {
   function holdsRunStart(parsed) {
     return (
       parsed?.type === 'heartbeat.run.queued' ||
+      parsed?.type === 'heartbeat.run.starter' ||
       (parsed?.type === 'heartbeat.run.status' && parsed.payload?.status === 'running')
     )
   }
@@ -1762,10 +1763,12 @@ export function createBridge(options = {}) {
   }
 
   function rememberLaneStarter(frame) {
-    if (frame.type !== 'heartbeat.run.status') return
+    if (frame.type !== 'heartbeat.run.status' && frame.type !== 'heartbeat.run.starter') return
     const { agent, agentId, runId, status, startedBy, finishedAt } = frame.payload
     const run = laneRuns.get(agentId)
-    if (status === 'running' && agent) {
+    if (frame.type === 'heartbeat.run.starter') {
+      if (run?.runId === runId && run.status === 'working') run.startedBy ??= cleanStartedBy(startedBy)
+    } else if (status === 'running' && agent) {
       const starter = cleanStartedBy(startedBy)
       if (run?.runId === runId && run.status === 'working') {
         run.startedBy ??= starter

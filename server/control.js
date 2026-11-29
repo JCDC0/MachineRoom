@@ -22,7 +22,7 @@ const EFFORT_KEYS = {
   pi_local: 'thinking',
 }
 
-const RUN_NOTICES = new Set(['heartbeat.run.queued', 'heartbeat.run.status'])
+const RUN_NOTICES = new Set(['heartbeat.run.queued', 'heartbeat.run.status', 'heartbeat.run.starter'])
 const DECISION_ROUTES = { approve: 'approve', reject: 'reject', 'request-revision': 'request-revision' }
 export const AGENT_REFUSAL = 'Agents come from docs/agents/lanes.json.'
 

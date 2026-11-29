@@ -7,8 +7,9 @@ import { createBridge } from '../server/index.js'
 import { activeLanesFileFor, ROOM_LANE_LINGER_MS, writeActiveLanes } from '../server/active-lanes.js'
 import { createLanesSource, createRecordsCache, laneAgents, laneCommandsFromShell, mainCheckoutOf, readAllLanes, readLanes, runsFolder, subOrchestratorAgent } from '../server/lanes-source.js'
 import { gitPath } from '../server/programPath.js'
-import { buildActivities } from '../src/model/pipeline.js'
+import { buildActivities, createPipeline } from '../src/model/pipeline.js'
 import { makeTree } from '../src/model/paths.js'
+import { apply, createState } from '../src/model/state.js'
 import { readFrames, startLaneBridge, waitFor } from './helpers/bridge.js'
 import { testGitEnv } from './helpers/gitEnv.js'
 import { makeTempDir } from './helpers/tempRoot.js'
@@ -1599,6 +1600,49 @@ describe('the lane source carries the session that started a run', () => {
       const frames = await readFrames(bridge.url, (list) => list.some(isStart))
       expect(frames.find(isStart).payload.startedBy).toEqual(session ? { harness: 'hermes', session } : undefined)
     }
+  })
+
+  it('applies a late starter after 10,001 logs without restarting the run or clearing open calls', async () => {
+    const runs = tempDir()
+    const projectRoot = tempDir()
+    const time = Date.now()
+    const lanes = { claude: realLanes.claude }
+    const { source, frames } = startSource({ runs, projectRoot, lanes, now: () => time })
+    const name = 'claude-project-20261126-120000'
+    const startedBy = { harness: 'agy', session: 'session-a' }
+    const line = {
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id: 'reading', name: 'Read', input: { file_path: 'src/a.js' } }] },
+    }
+    writeFileSync(join(runs, `${name}.meta.json`), JSON.stringify({ project: projectRoot }))
+    writeFileSync(join(runs, `${name}.log`), `${JSON.stringify(line)}\n`)
+    const log = await waitFor(() => logFrames(frames)[0], { what: 'the open tool call' })
+
+    const tree = makeTree({ root: basename(projectRoot), files: ['src/a.js'] })
+    const agents = source.agents
+    const pipeline = createPipeline({ agents, tree })
+    const state = createState(tree, agents)
+    function push(frame) {
+      const activities = pipeline.push(frame)
+      for (const activity of activities) apply(state, activity)
+      return activities.map(({ type }) => type)
+    }
+    frames.forEach(push)
+    for (let seq = 2; seq <= 10001; seq += 1) {
+      push({ ...log, id: seq, payload: { ...log.payload, seq, chunk: '' } })
+    }
+    const agent = state.agents.get('claude')
+    expect(agent.openCalls.has('reading')).toBe(true)
+
+    const offset = frames.length
+    source.rememberLaneCommand({ ...startedBy, lane: 'claude', project: projectRoot, at: time - 1000 })
+    const late = frames.slice(offset)
+    const activities = late.flatMap(push)
+    expect.soft(agent.runs).toBe(1)
+    expect.soft(agent.openCalls.has('reading')).toBe(true)
+    expect(late.map(({ type }) => type)).toEqual(['heartbeat.run.starter'])
+    expect(activities).toEqual(['run.starter'])
+    expect(agent.startedBy).toEqual(startedBy)
   })
 
   it('keeps a matched starter on an open run and through the recent window', async () => {
