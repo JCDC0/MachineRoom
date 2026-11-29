@@ -261,6 +261,57 @@ describe('frames over SSE', () => {
     expect(frameOf(logs[1]).payload.chunk).toContain('docs/b.js')
   })
 
+  it('keeps a late lane starter in history and sends the run change notices', async () => {
+    const runsDir = tempDir()
+    const projectRoot = tempDir()
+    const source = frameSource({ ...OPENCODE_SESSION, key: 'opencode-session' })
+    let rememberLaneCommand
+    const { url, writeLog } = await laneBridge({
+      runsDir, projectRoot, lanesSource: { quietMs: 60000 },
+      bridge: {
+        sessionsSource: { readers: [(shared) => {
+          rememberLaneCommand = shared.onLaneCommand
+          return source.make(shared)
+        }] },
+      },
+    })
+    const startedBy = { harness: 'opencode', session: 'starter-session' }
+    const sessionRun = { runId: 'session-run', session: startedBy.session }
+    source.state.emit(sessionFrame('heartbeat.run.status', { ...sessionRun, status: 'running' }))
+    source.state.emit(sessionFrame('heartbeat.run.status', { ...sessionRun, status: 'succeeded' }))
+    const live = await openSse(url)
+    cleanups.push(() => live.close())
+
+    const at = Date.now()
+    const name = 'opencode-project-20261127-120000'
+    const runId = `run-${name}`
+    writeFileSync(join(runsDir, `${name}.meta.json`), JSON.stringify({ project: projectRoot }))
+    writeLog(name, '{}\n')
+    const running = await live.next((event) => event.event === 'frame' && frameOf(event).payload.status === 'running')
+    expect(frameOf(running).payload.runId).toBe(runId)
+
+    rememberLaneCommand({ ...startedBy, lane: 'opencode', project: projectRoot, at })
+    let event
+    do {
+      event = await live.next()
+    } while (event.event !== 'frame' || seqOf(event.id) <= seqOf(running.id))
+    const starter = frameOf(event)
+    expect(starter).toMatchObject({ type: 'heartbeat.run.starter', payload: { runId, startedBy } })
+    for (const topic of ['agents', 'issues', 'liveRuns', 'runs']) {
+      expect(frameOf(await live.next())).toEqual({ topic })
+    }
+    live.close()
+
+    const { body: family } = await getJson(`${url}/api/family`)
+    expect(family.nodes.find(({ id }) => id === 'opencode')?.parent).toBe('session:opencode-session')
+
+    for (let seq = 1; seq <= 510; seq += 1) source.state.emit(sessionLog('filler', seq, ''))
+    const replayed = await readFrames(url, (frames) => frames.some((frame) => frame.payload.runId === 'filler' && frame.payload.seq === 510))
+    const laneFrames = replayed.filter((frame) => frame.payload.runId === runId)
+    expect(laneFrames.map(({ type }) => type)).toEqual(['heartbeat.run.queued', 'heartbeat.run.status', 'heartbeat.run.starter'])
+    expect(laneFrames[2]).toEqual(starter)
+  })
+
   it('sends no history to a client that does not ask', async () => {
     const runs = tempDir()
     const name = 'opencode-Y1c-20261024-130200'

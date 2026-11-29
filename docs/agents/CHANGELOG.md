@@ -4,6 +4,7 @@
 
 - Test runs remove their own worker temp folders once at teardown (P772b).
 - Satellites at full reveal skip delayed traces and never lower their reveal, MCP nodes with open calls survive eviction and absent beam anchors are skipped instead of deleted, and hiding the tab stops room sounds at once (P769b).
+- A late starter reaches new viewers and leaves the run and its open calls in place (P767b).
 - Edited lane harnesses update recordings and new run parsers, and omitted roster models keep their stored values (P770).
 - The family tree and room agree on the top lane starter, and verified OpenCode session IDs survive a bridge restart (P768).
 

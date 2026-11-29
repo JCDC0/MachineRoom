@@ -666,7 +666,14 @@ export function createLanesSource(options = {}) {
     } else if (!match.startedBy && commandMatchesRun(command, match)) {
       const { harness, session } = command
       match.startedBy = match.base.startedBy = { harness, session }
-      if (active.has(match.key)) emitRunning(match, at)
+      if (active.has(match.key)) {
+        emit({
+          type: 'heartbeat.run.starter',
+          companyId: match.companyId,
+          createdAt: iso(at),
+          payload: { ...match.base },
+        })
+      }
     }
   }
 

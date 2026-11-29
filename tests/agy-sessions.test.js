@@ -850,7 +850,7 @@ describe('the Antigravity session reader through the room pipeline', () => {
     expect(codex.startedBy).toEqual(starter)
     expect(codex.runs).toBe(1)
     if (late) {
-      expect(frames.filter((frame) => isLane(frame) && frame.payload.status === 'running').at(-1).payload.startedBy).toEqual(starter)
+      expect(frames.filter((frame) => isLane(frame) && frame.type === 'heartbeat.run.starter').at(-1)?.payload.startedBy).toEqual(starter)
       expect(codex.startedAt).toBe(callAt + 10000)
     }
     expect(state.agents.get('antigravity-session').sessions).toEqual(new Set([session]))

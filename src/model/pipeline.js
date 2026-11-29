@@ -118,6 +118,9 @@ export function createPipeline({ agents, tree }) {
       const startedBy = cleanStartedBy(payload.startedBy)
       const session = textOf(payload.session)
       emit({ time, type: 'run.queued', ...(startedBy ? { startedBy } : {}), ...(session ? { session } : {}) })
+    } else if (frame.type === 'heartbeat.run.starter') {
+      const startedBy = cleanStartedBy(payload.startedBy)
+      if (startedBy && once(`${runId}:starter`)) emit({ time, type: 'run.starter', startedBy })
     } else if (frame.type === 'heartbeat.run.status') {
       const running = payload.status === 'running'
       const startedBy = running ? cleanStartedBy(payload.startedBy) : null
