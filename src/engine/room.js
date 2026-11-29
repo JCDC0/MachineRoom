@@ -960,8 +960,8 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
         beamCalls.delete(callKey)
         beamCalls.set(callKey, item)
       }
-      if (place.kind === 'browser') satellites.prepareBrowser(callKey)
-      else if (place.kind === 'mcp') satellites.useMcp(place.server, callKey)
+      if (place.kind === 'browser') satellites.prepareBrowser(tracked ? callKey : null)
+      else if (place.kind === 'mcp') satellites.useMcp(place.server, tracked ? callKey : null)
       startBeamCall(item)
       return
     }
@@ -1255,6 +1255,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   }
 
   function startBrowserTrace(color) {
+    if (satellites.browserReveal() >= 1) return
     const points = satellites.browserOutline([])
     if (!points || still()) {
       satellites.revealBrowser(1)
@@ -1273,6 +1274,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   }
 
   function startMcpTrace(server, color) {
+    if ((satellites.mcpNode(server)?.reveal ?? 0) >= 1) return
     const points = satellites.mcpOutline(server, [])
     if (!points || still()) {
       satellites.revealMcp(server, 1)

@@ -1290,28 +1290,30 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     hideBeam(view)
   }
 
+  const beamScratch = new THREE.Vector3()
+
   function applyBeam(view) {
-    const calls = [...view.webCalls.values()]
-    for (let index = calls.length - 1; index >= 0; index -= 1) {
-      const entry = calls[index]
+    let picked = null
+    for (const entry of view.webCalls.values()) {
       if (entry.kind === 'internet' && !online) continue
       if (entry.follow) {
-        if (!entry.follow(view.webPlace)) {
-          view.webCalls.delete(entry.id)
-          continue
-        }
+        if (!entry.follow(beamScratch)) continue
       } else {
-        view.webPlace.set(entry.place.x, entry.place.y, entry.place.z)
+        beamScratch.set(entry.place.x, entry.place.y, entry.place.z)
       }
-      view.web = true
-      view.webKind = entry.kind
-      view.webRadius = entry.radius
-      view.webColor = entry.color
-      view.webFollow = entry.follow
-      return true
+      picked = entry
+      view.webPlace.copy(beamScratch)
     }
-    clearBeam(view)
-    return false
+    if (!picked) {
+      clearBeam(view)
+      return false
+    }
+    view.web = true
+    view.webKind = picked.kind
+    view.webRadius = picked.radius
+    view.webColor = picked.color
+    view.webFollow = picked.follow
+    return true
   }
 
   function setOnline(next) {
@@ -2343,7 +2345,7 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
           view.webCalls.clear()
           clearBeam(view)
         }
-      } else if (view.web && view.webKind === 'internet' && !online) {
+      } else if (view.webCalls.size > 0) {
         applyBeam(view)
       }
       const webOn = view.web && (view.webKind !== 'internet' || online) && (status === 'working' || status === 'queued')
@@ -2393,21 +2395,7 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
         trailOpacity(view.trail, view.stripOpacity * fade)
       }
       if (webOn) {
-        while (view.web && view.webFollow) {
-          const moved = view.webFollow(view.webPlace)
-          if (moved) break
-          let dropped = null
-          for (const call of view.webCalls.values()) {
-            if (call.kind !== 'internet' || online) dropped = call
-          }
-          if (dropped) {
-            view.webCalls.delete(dropped.id)
-            applyBeam(view)
-          } else {
-            clearBeam(view)
-          }
-        }
-        if (view.web) webTunnelEnd(view.group.position, view.webPlace, view.webRadius, webEdgePoint)
+        webTunnelEnd(view.group.position, view.webPlace, view.webRadius, webEdgePoint)
       }
       const beamVisible = webOn && view.web && fade > 0.01
       setTrailVisible(view.beamTrail, beamVisible)

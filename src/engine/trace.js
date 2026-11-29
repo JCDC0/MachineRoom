@@ -307,12 +307,13 @@ export function createTrace(scene, options = {}) {
     const step = Number(delta)
     if (Number.isFinite(step) && step > 0) elapsed += step
     const state = traceProgress(elapsed, duration, hold, fade, false)
-    onProgress?.(state.share, state.opacity, state)
     if (state.done) {
       finish()
       return false
     }
-    return writeState(state)
+    if (!writeState(state)) return false
+    onProgress?.(state.share, state.opacity, state)
+    return true
   }
 
   function dispose() {
@@ -330,9 +331,8 @@ export function createTrace(scene, options = {}) {
   const initial = traceProgress(0, duration, hold, fade, still())
   if (initial.done) {
     finish()
-  } else {
+  } else if (writeState(initial)) {
     onProgress?.(initial.share, initial.opacity, initial)
-    writeState(initial)
   }
 
   return {
