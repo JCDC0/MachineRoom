@@ -795,7 +795,7 @@ describe('the Antigravity session reader turning lines into steps', () => {
 })
 
 describe('the Antigravity session reader through the room pipeline', () => {
-  it.each([false, true])('seats the shell starter when Antigravity verifies it late=%s', async (late) => {
+  it.each([false, true])('seats the shell starter after a directory change when Antigravity verifies it late=%s', async (late) => {
     const { base, projectRoot, home, dbPath } = setup()
     const runsDir = join(base, 'runs')
     const lanes = { codex: { name: 'Codex', cli: { harness: 'codex' } } }
@@ -820,7 +820,7 @@ describe('the Antigravity session reader through the room pipeline', () => {
     const path = join(projectRoot, 'src', 'math.js')
     const calls = [
       late ? readCall(path) : projectRead(path),
-      { name: 'run_command', args: { CommandLine: JSON.stringify('node scripts/run-lane.mjs codex P1'), Cwd: JSON.stringify(projectRoot) } },
+      { name: 'run_command', args: { CommandLine: JSON.stringify('cd ./project && node ../tools/run-lane.mjs codex P1'), Cwd: JSON.stringify(base) } },
     ]
     writeTranscript(home, session, [{ ...planner(1, calls), created_at: new Date(callAt).toISOString() }])
     time = callAt + 10000
