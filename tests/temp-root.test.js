@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { Worker, threadId } from 'node:worker_threads'
 import { afterAll, describe, expect, it } from 'vitest'
-import { cleanTempRoot, staleFolders } from './helpers/cleanTemp.js'
+import cleanTemp, { cleanTempRoot, staleFolders } from './helpers/cleanTemp.js'
 import { TEMP_ROOT, makeTempDir } from './helpers/tempRoot.js'
 
 const made = []
@@ -91,5 +91,20 @@ describe('cleanTempRoot', () => {
     expect(existsSync(dead)).toBe(false)
     expect(existsSync(live)).toBe(true)
     expect(existsSync(odd)).toBe(true)
+  })
+})
+
+describe('global temp cleanup', () => {
+  it('removes this process thread folders and keeps another live process folder', () => {
+    const root = track(makeTempDir('temp-root-teardown-'))
+    const own = [join(root, `${process.pid}-1`), join(root, `${process.pid}-2`)]
+    const other = join(root, `${process.ppid}-1`)
+    for (const dir of [...own, other]) mkdirSync(dir, { recursive: true })
+
+    const teardown = cleanTemp(undefined, root)
+    teardown()
+
+    for (const dir of own) expect(existsSync(dir)).toBe(false)
+    expect(existsSync(other)).toBe(true)
   })
 })

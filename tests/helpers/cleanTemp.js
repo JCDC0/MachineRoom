@@ -1,6 +1,6 @@
 import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { TEMP_ROOT } from './tempRoot.js'
+import { TEMP_ROOT, removeTempDir } from './tempRoot.js'
 
 export function staleFolders(names, isAlive) {
   const stale = []
@@ -44,6 +44,20 @@ export function cleanTempRoot(root = TEMP_ROOT, alive = isAlive) {
   return stale
 }
 
-export default function cleanTemp() {
-  cleanTempRoot()
+export default function cleanTemp(_project, root = TEMP_ROOT) {
+  cleanTempRoot(root)
+  return () => {
+    let names
+    try {
+      names = readdirSync(root)
+    } catch {
+      return
+    }
+    const prefix = `${process.pid}-`
+    for (const name of names) {
+      if (name.startsWith(prefix) && /^[0-9]+$/.test(name.slice(prefix.length))) {
+        removeTempDir(join(root, name))
+      }
+    }
+  }
 }
