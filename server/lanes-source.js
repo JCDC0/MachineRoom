@@ -14,7 +14,7 @@ import { readEndpoints } from './endpoints.js'
 import { resolveContextWindow } from './model-list.js'
 import { claudeContextWindow } from '../src/harnesses/claude.js'
 import { contextTokensFromLog } from './orchestrator.js'
-import { activeLanesFileFor, readActiveLanesChoice, ROOM_LANE_LINGER_MS } from './active-lanes.js'
+import { activeLanesFileFor, readActiveLanesChoice, ROOM_LANE_LINGER_MS, roomLaneVisible } from './active-lanes.js'
 import { readAllLanes } from './agents-config.js'
 import { isRunnerCommand, listProcesses } from './processTree.js'
 import { gitEnv, gitPath } from './programPath.js'
@@ -452,6 +452,7 @@ export function createLanesSource(options = {}) {
   const now = options.now ?? Date.now
   const onFrame = options.onFrame ?? (() => {})
   const lingerMs = Number(options.lingerMs ?? ROOM_LANE_LINGER_MS)
+  const isHidden = options.isHidden ?? (() => false)
   const onNotice = typeof options.onNotice === 'function' ? options.onNotice : null
   const listFolder = typeof options.listFolder === 'function' ? options.listFolder : (dir) => readdirSync(dir, { withFileTypes: true })
   const watchFolder = typeof options.watchFolder === 'function' ? options.watchFolder : watch
@@ -526,11 +527,15 @@ export function createLanesSource(options = {}) {
     return [...agents, ...[...discovered.values()].filter((agent) => !Object.hasOwn(lanes, agent.key))]
   }
 
+  function runningLanes() {
+    return new Set([...active.values()].map((run) => run.agent.key))
+  }
+
   function agentsNow() {
     const list = allAgents()
     const choiceFile = activeLanesFileFor(roomRoot, folder)
     if (readActiveLanesChoice(choiceFile) === null) {
-      const running = new Set([...active.values()].map((run) => run.agent.key))
+      const running = runningLanes()
       return list.filter((agent) => agent.discovered || agent.key === 'orchestrator' || String(agent.key ?? '').startsWith('sub-') || running.has(agent.key))
     }
     return list
@@ -630,22 +635,27 @@ export function createLanesSource(options = {}) {
     }
   }
 
+  function describeRun(run) {
+    const runningOrRecent = !Number.isFinite(run.recordedEnd) || now() - run.recordedEnd <= lingerMs
+    return { ...run.agent, visible: roomLaneVisible(run.agent.key, isHidden, runningOrRecent) }
+  }
+
   function emitRunning(run, at) {
     emit({
       type: 'heartbeat.run.status',
       companyId: run.companyId,
       createdAt: iso(at),
-      payload: { ...run.base, status: 'running', error: null, errorCode: null, startedAt: iso(run.startedAt), finishedAt: null },
+      payload: { ...run.base, agent: describeRun(run), status: 'running', error: null, errorCode: null, startedAt: iso(run.startedAt), finishedAt: null },
     })
   }
 
   function beginRun(name, path, agent, { keepPaths, project, briefs, startedBy, record }) {
     const recordedStart = Date.parse(record?.startedAt)
+    const recordedEnd = Date.parse(record?.finishedAt)
     const current = now()
     let startedAt = recordedStart
     if (!Number.isFinite(startedAt)) {
       const locked = lockStartedAt(agent.key, basename(path))
-      const recordedEnd = Date.parse(record?.finishedAt)
       const latestStart = Number.isFinite(recordedEnd) ? Math.min(recordedEnd, current) : current
       startedAt = Number.isFinite(locked) && locked <= latestStart ? locked : latestStart
     }
@@ -660,7 +670,7 @@ export function createLanesSource(options = {}) {
       startedBy,
       explicitStarter: Boolean(startedBy),
       base: {
-        runId: `run-${name}`, agentId: agent.id, issueId: `issue-${name}`, agent,
+        runId: `run-${name}`, agentId: agent.id, issueId: `issue-${name}`,
       },
       companyId: `company-${name}`,
       seq: 0,
@@ -682,6 +692,8 @@ export function createLanesSource(options = {}) {
       plainLines: [],
       startedAt,
       lastGrowth: startedAt,
+      recordedEnd,
+      describeNextLog: false,
     }
     if (!record) {
       options.readLaneCommands?.()
@@ -690,7 +702,7 @@ export function createLanesSource(options = {}) {
     }
     if (run.startedBy) run.base.startedBy = run.startedBy
     active.set(run.key, run)
-    emit({ type: 'heartbeat.run.queued', companyId: run.companyId, createdAt: iso(startedAt), payload: { ...run.base } })
+    emit({ type: 'heartbeat.run.queued', companyId: run.companyId, createdAt: iso(startedAt), payload: { ...run.base, agent: describeRun(run) } })
     emitRunning(run, startedAt)
     if (record) finishRecord(run, record)
     else readNew(run)
@@ -958,12 +970,15 @@ export function createLanesSource(options = {}) {
       run.seq += 1
       const receivedAt = recordedAt ?? now()
       const at = Number.isFinite(entry.at) ? entry.at : receivedAt
+      const agent = run.describeNextLog ? describeRun(run) : null
+      run.describeNextLog = false
       emit({
         type: 'heartbeat.run.log',
         companyId: run.companyId,
         createdAt: iso(receivedAt),
         payload: {
           ...run.base,
+          ...(agent ? { agent } : {}),
           ts: iso(at),
           seq: run.seq,
           stream: 'stdout',
@@ -1044,6 +1059,7 @@ export function createLanesSource(options = {}) {
     }
     active.set(run.key, run)
     run.lastGrowth = now()
+    run.describeNextLog = true
     emitRunning(run, run.lastGrowth)
     readNew(run)
   }
@@ -1240,6 +1256,7 @@ export function createLanesSource(options = {}) {
       return allAgents()
     },
     openRuns,
+    runningLanes,
     rememberLaneCommand,
     starterFor,
     recentLanes: (windowMs, at = now()) => new Set([...ended].filter(([, run]) => at - run.at <= windowMs).map(([key]) => key)),

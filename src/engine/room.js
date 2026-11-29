@@ -303,6 +303,8 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
 
   const space = createVoid(scene, texture)
   let roster = agents.map(roomAgent)
+  const frameViews = new Set()
+  const seenDescriptors = new WeakSet(agents)
   const hub = createHub(scene, roster)
   const whirs = new Set()
   const deletedFiles = new Set()
@@ -1375,8 +1377,12 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
 
   function onActivity(activity) {
     const descriptor = activity.agentDescriptor
-    if (descriptor && descriptor.key === activity.agent && !agentSet.views.has(activity.agent)) {
-      applyRoster([...roster, roomAgent(descriptor)])
+    if (descriptor && descriptor.key === activity.agent && !seenDescriptors.has(descriptor)) {
+      seenDescriptors.add(descriptor)
+      if (descriptor.visible !== false && !agentSet.views.has(activity.agent)) {
+        frameViews.add(activity.agent)
+        applyRoster([...roster, roomAgent(descriptor)])
+      }
     }
     noteActivity(activity)
     terminals.note(activity)
@@ -1515,6 +1521,22 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     roster = list
     hub.setRoster(list)
     agentSet.setRoster(list, terminals)
+    const focused = followFocus.focused()
+    if (focused && !agentSet.views.has(focused)) {
+      const onAgent = !rig.free()
+      if (followFocus.following()) endFollow()
+      followFocus.clear()
+      followFocus.setFollowing(false)
+      followCard = null
+      pendingFollow = null
+      const named = inspected?.kind === 'agent' && inspected.id === focused
+      if (named) {
+        cards.setInspected(null)
+        inspected = null
+        onDismiss()
+      }
+      if (onAgent) rig.overview()
+    }
   }
 
   function onResize() {
@@ -1862,24 +1884,19 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     setSeatCounts(rows) {
       hub.setSeatCounts(rows)
     },
+    keepRoster(list) {
+      if (frameViews.size === 0) return
+      const keys = new Set(list.map(({ key }) => key))
+      const missing = new Set([...frameViews].filter((key) => !keys.has(key)))
+      if (missing.size === 0) return
+      for (const key of missing) frameViews.delete(key)
+      applyRoster(roster.filter(({ key }) => !missing.has(key)))
+    },
     setRoster(next) {
-      applyRoster((Array.isArray(next) ? next : []).map(roomAgent))
-      const focused = followFocus.focused()
-      if (focused && !agentSet.views.has(focused)) {
-        const onAgent = !rig.free()
-        if (followFocus.following()) endFollow()
-        followFocus.clear()
-        followFocus.setFollowing(false)
-        followCard = null
-        pendingFollow = null
-        const named = inspected?.kind === 'agent' && inspected.id === focused
-        if (named) {
-          cards.setInspected(null)
-          inspected = null
-          onDismiss()
-        }
-        if (onAgent) rig.overview()
-      }
+      const list = Array.isArray(next) ? next : []
+      frameViews.clear()
+      for (const agent of list) seenDescriptors.add(agent)
+      applyRoster(list.map(roomAgent))
     },
     dispose() {
       cancelAnimationFrame(frameId)
