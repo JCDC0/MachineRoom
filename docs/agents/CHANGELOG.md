@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Test runs remove their own worker temp folders once at teardown (P772b).
 - Edited lane harnesses update recordings and new run parsers, and omitted roster models keep their stored values (P770).
 - The family tree and room agree on the top lane starter, and verified OpenCode session IDs survive a bridge restart (P768).
 
