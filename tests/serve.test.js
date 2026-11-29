@@ -106,15 +106,25 @@ function rawGet(base, path, headers = {}) {
 
 function waitForExit(child, timeoutMs = 8000) {
   return new Promise((resolveExit, rejectExit) => {
-    if (child.exitCode !== null || child.signalCode !== null) {
+    const exited = () => child.exitCode !== null || child.signalCode !== null
+    const piped = [child.stdout, child.stderr].filter(Boolean)
+    if (exited() && piped.every((stream) => stream.readableEnded || stream.destroyed)) {
       resolveExit({ code: child.exitCode, signal: child.signalCode })
       return
     }
+    let grace = null
     const timer = setTimeout(() => rejectExit(new Error('the child process did not exit')), timeoutMs)
-    child.once('exit', (code, signal) => {
+    const finish = () => {
       clearTimeout(timer)
-      resolveExit({ code, signal })
-    })
+      clearTimeout(grace)
+      resolveExit({ code: child.exitCode, signal: child.signalCode })
+    }
+    const startGrace = () => {
+      grace = setTimeout(finish, 2000)
+    }
+    child.once('close', finish)
+    if (exited()) startGrace()
+    else child.once('exit', startGrace)
   })
 }
 
