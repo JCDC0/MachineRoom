@@ -604,3 +604,11 @@ describe('live player', () => {
     expect(agentStateWord(failedSole)).toEqual({ word: 'thinking', tool: '', command: '' })
   })
 })
+
+it('keeps an omitted model through roster normalization', () => {
+  const [agent] = toAgents([{ id: 'a', key: 'coder', name: 'Coder', adapterType: 'codex_local' }])
+  expect(agent).not.toHaveProperty('model')
+  const player = createLivePlayer({ agents: [{ ...agent, model: 'stored' }], tree: recording.tree })
+  player.addAgents([agent])
+  expect(player.state.agents.get('coder').model).toBe('stored')
+})

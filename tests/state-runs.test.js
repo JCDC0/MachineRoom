@@ -215,7 +215,7 @@ describe('two runs of one agent', () => {
 })
 
 describe('addAgents', () => {
-  it('adds a new key once and leaves an existing entry as it is', () => {
+  it('updates metadata without replacing run state', () => {
     const state = createState(tree, agents)
     apply(state, start('r1', 1))
     const existing = state.agents.get('opencode')
@@ -227,11 +227,10 @@ describe('addAgents', () => {
       { key: '', name: 'Empty' },
       { id: 'agent-opencode-new', key: 'opencode', name: 'Renamed' },
       { id: 'agent-agy2', key: 'agy2', name: 'AGY 2', harness: 'agy', model: 'gemini-4-neon-high' },
-      { id: 'agent-agy2-dup', key: 'agy2', name: 'Duplicate' },
     ])
 
     expect(state.agents.get('opencode')).toBe(existing)
-    expect(state.agents.get('opencode')).toMatchObject({ name: 'OpenCode', status: 'working', runs: 1 })
+    expect(state.agents.get('opencode')).toMatchObject({ name: 'Renamed', status: 'working', runs: 1 })
     const added = state.agents.get('agy2')
     expect(added).toMatchObject({
       key: 'agy2',
@@ -245,6 +244,12 @@ describe('addAgents', () => {
     })
     addAgents(state, [{ id: 'agent-agy2-again', key: 'agy2', name: 'Changed' }])
     expect(state.agents.get('agy2')).toBe(added)
-    expect(state.agents.get('agy2').name).toBe('AGY 2')
+    expect(state.agents.get('agy2').name).toBe('Changed')
   })
+})
+
+it('refreshes descriptor metadata and preserves an omitted model', () => {
+  const state = createState(tree, [{ id: 'a', key: 'opencode', name: 'Old', harness: 'codex', model: 'old' }])
+  apply(state, { ...start('r1', 1), agentDescriptor: { id: 'a', key: 'opencode', name: 'New', harness: 'opencode' } })
+  expect(state.agents.get('opencode')).toMatchObject({ name: 'New', harness: 'opencode', model: 'old', runs: 1 })
 })

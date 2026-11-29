@@ -98,7 +98,7 @@ export function createPipeline({ agents, tree }) {
     const descriptor = payload?.agent
     const validDescriptor = descriptor && descriptor.id === payload.agentId &&
       typeof descriptor.key === 'string' && descriptor.key !== '' && typeof descriptor.name === 'string'
-    if (!agent && validDescriptor) {
+    if (validDescriptor && (!agent || descriptor.key === agent.key)) {
       addAgents([descriptor])
       agent = byId.get(payload.agentId)
     }
@@ -220,7 +220,8 @@ export function createPipeline({ agents, tree }) {
     for (const agent of list) {
       if (!agent || typeof agent !== 'object') continue
       if (agent.id === undefined || agent.id === null || agent.id === '') continue
-      if (!byId.has(agent.id)) byId.set(agent.id, agent)
+      const previous = byId.get(agent.id)
+      if (!previous || previous.key === agent.key) byId.set(agent.id, { ...previous, ...agent })
     }
   }
 
