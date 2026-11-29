@@ -741,6 +741,7 @@ export function createBridge(options = {}) {
         readLaneCommands: () => sessionsSource?.tick(),
         subOrchestrators: () => (orchestrators ? orchestrators.subs() : []),
         lingerMs: ROOM_LANE_LINGER_MS,
+        isHidden: (key) => activeLanes.isLaneHidden(key),
         onFrame: (frame) => {
           if (frame.type === 'heartbeat.run.status' && frame.payload.status === 'running') rememberLaneParsers()
           if (orchestrators) orchestrators.onFrame(frame)
@@ -1051,8 +1052,8 @@ export function createBridge(options = {}) {
   let maskTimer = null
   let parserByAgentId = new Map()
 
-  function writeSseFrame(res, entry, options) {
-    sseWriter.write(res, `id: ${entry.id}\nevent: frame\ndata: ${entry.data}\n\n`, options)
+  function writeSseFrame(res, entry, options, data = entry.data) {
+    sseWriter.write(res, `id: ${entry.id}\nevent: frame\ndata: ${data}\n\n`, options)
   }
 
   function writeSseChange(res, event) {
@@ -1720,9 +1721,10 @@ export function createBridge(options = {}) {
     const id = `${treeStart}:${seq}`
     const data = JSON.stringify(parsed)
     const runId = parsed?.payload?.runId
+    const agent = parsed?.payload?.agent
     const endsRun = parsed?.type === 'heartbeat.run.status' && RUN_END_STATUSES.has(parsed.payload?.status)
     const at = typeof now === 'function' ? now() : Date.now()
-    const entry = { id, seq, data, runId, pinned: holdsRunStart(parsed), at }
+    const entry = { id, seq, data, runId, pinned: holdsRunStart(parsed), at, visibleLane: agent?.visible === true ? agent.key : null }
     history.push(entry)
     if (runId !== undefined && runId !== null && endsRun) {
       for (const item of history) {
@@ -1803,6 +1805,16 @@ export function createBridge(options = {}) {
     }
   }, heartbeatMs)
   heartbeatTimer.unref?.()
+
+  function visibleLaneAgents() {
+    if (!lanesSource) return []
+    const hidden = activeLanes.hiddenKeySet()
+    return roomLaneAgents(lanesSource.allAgents, {
+      isHidden: (key) => hidden.has(key),
+      running: lanesSource.runningLanes(),
+      recent: lanesSource.recentLanes(ROOM_LANE_LINGER_MS),
+    })
+  }
 
   async function handleRequest(req, res) {
     if (!isAllowedHost(req.headers.host)) {
@@ -1893,12 +1905,7 @@ export function createBridge(options = {}) {
     if (req.method === 'GET' && url.pathname === '/api/agents') {
       rememberLaneParsers()
       rememberSessionsParsers()
-      const running = new Set((lanesSource?.openRuns?.() ?? []).map((run) => run.lane))
-      const laneAgents = roomLaneAgents(lanesSource ? [...(lanesSource.allAgents ?? lanesSource.agents)] : [], {
-        isHidden: (key) => activeLanes.isLaneHidden(key),
-        running,
-        recent: lanesSource?.recentLanes?.(ROOM_LANE_LINGER_MS) ?? new Set(),
-      })
+      const laneAgents = visibleLaneAgents()
       const sessionAgents = sessionsSource ? [...sessionsSource.agents] : []
       sendJson(req, res, 200, [...laneAgents, ...sessionAgents])
       return
@@ -1958,19 +1965,32 @@ export function createBridge(options = {}) {
           ? String(req.headers['last-event-id']).trim()
           : String(url.searchParams.get('after') ?? '').trim()
       const wantsHistory = url.searchParams.get('history') === '1'
+      let visibleKeys
+      function writeHistoryFrame(entry) {
+        let data = entry.data
+        if (entry.visibleLane) {
+          visibleKeys ??= new Set(visibleLaneAgents().map(({ key }) => key))
+          if (!visibleKeys.has(entry.visibleLane)) {
+            const frame = JSON.parse(data)
+            frame.payload.agent.visible = false
+            data = JSON.stringify(frame)
+          }
+        }
+        writeSseFrame(res, entry, { connect: true }, data)
+      }
       if (lastEventId) {
         if (eventResetNeeded(history, lastEventId, treeStart, nextId)) {
           sseWriter.write(res, `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`, { connect: true })
-          for (const entry of history) writeSseFrame(res, entry, { connect: true })
+          for (const entry of history) writeHistoryFrame(entry)
         } else {
           const seq = readEventCursor(lastEventId, treeStart)
           for (const entry of history) {
-            if (entry.seq > seq) writeSseFrame(res, entry, { connect: true })
+            if (entry.seq > seq) writeHistoryFrame(entry)
           }
         }
       } else if (wantsHistory) {
         for (const entry of history) {
-          writeSseFrame(res, entry, { connect: true })
+          writeHistoryFrame(entry)
         }
       }
 

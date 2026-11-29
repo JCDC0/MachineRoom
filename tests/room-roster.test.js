@@ -131,6 +131,46 @@ it('lands the first file touch of a configured lane before a roster refresh', ()
   expect(sound.play.mock.calls.map(([kind]) => kind)).toContain('read')
 })
 
+it('does not draw a hidden lane when its history replays', () => {
+  const main = { id: 'agent-main', key: 'orchestrator', name: 'Main', parser: 'claude' }
+  const lane = { id: 'agent-opencode2', key: 'opencode2', name: 'OpenCode 2', parser: 'opencode', discovered: true, visible: false }
+  const { state, push } = makeRoom([main])
+  const createdAt = '2026-11-28T12:00:00.000Z'
+  const payload = { agentId: lane.id, runId: 'hidden-run' }
+  const frames = [
+    { type: 'heartbeat.run.queued', createdAt, payload: { ...payload, agent: lane } },
+    { type: 'heartbeat.run.status', createdAt, payload: { ...payload, agent: lane, status: 'running' } },
+    { type: 'heartbeat.run.status', createdAt, payload: { ...payload, status: 'succeeded' } },
+  ]
+  for (const activity of buildActivities(frames, { agents: [main], tree })) push(activity)
+  expect(state.agents.has(lane.key)).toBe(true)
+  room.focus(lane.key)
+  expect(room.focused()).toBeNull()
+})
+
+it('drops a frame-made view when an unchanged roster omits it', () => {
+  const main = { key: 'orchestrator', name: 'Main', parser: 'claude' }
+  const lane = { id: 'agent-opencode2', key: 'opencode2', name: 'OpenCode 2', parser: 'opencode', discovered: true, visible: true }
+  const { push } = makeRoom([main])
+  const start = { type: 'run.start', time: 1000, agent: lane.key, agentDescriptor: lane, runId: 'first-run' }
+  push(start)
+  room.focus(lane.key)
+  expect(room.focused()).toBe(lane.key)
+
+  room.keepRoster?.([main])
+  expect(room.focused()).toBeNull()
+  push({ ...start, type: 'run.end', time: 1001, ok: true })
+  room.focus(lane.key)
+  expect(room.focused()).toBeNull()
+  room.focus(main.key)
+  expect(room.focused()).toBe(main.key)
+
+  push({ ...start, time: 1002, agentDescriptor: { ...lane }, runId: 'next-run' })
+  room.keepRoster?.([main, lane])
+  room.focus(lane.key)
+  expect(room.focused()).toBe(lane.key)
+})
+
 it('uses the family session IDs to seat a lane starter after bridge history trims', async () => {
   const session = { id: 'agent-opencode-session', key: 'opencode-session', name: 'OpenCode session', parser: 'opencode' }
   let emit

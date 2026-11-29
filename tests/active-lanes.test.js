@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  ROOM_LANE_LINGER_MS,
   CONFIRM_ACTIVE_LANES_PROBLEM,
   CONFIRM_HIDE_PROBLEM,
   CONFIRM_SHOW_PROBLEM,
@@ -30,6 +31,7 @@ import { MOCK_LANE_KEYS, createMockClient } from '../src/control/mock.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 import { isHarnessAvailable } from '../server/agents-config.js'
 import { seatsFileFor, writeSeats } from '../server/seats.js'
+import { readFrames, runEnded } from './helpers/bridge.js'
 const assumeInstalled = (key, options) => key === 'claude' || key === 'opencode' || isHarnessAvailable(key, options)
 
 const cleanups = []
@@ -89,6 +91,7 @@ async function startTestBridge({
   projectRoot = tempDir('mr-proj-'),
   runsFolder = tempDir('mr-runs-'),
   lanes = SAMPLE_LANES,
+  now = Date.now,
 } = {}) {
   mkdirSync(runsFolder, { recursive: true })
   mkdirSync(join(projectRoot, 'docs', 'agents'), { recursive: true })
@@ -111,6 +114,7 @@ async function startTestBridge({
       repoRoot: projectRoot,
       pollMs: 20,
       quietMs: 60000,
+      now,
     },
     runnerCommand: { file: process.execPath, args: ['-e', 'process.exit(0)'] },
     env: {},
@@ -588,6 +592,32 @@ describe('hidden lanes per project', () => {
     const nodeIds = familyRes.body.nodes.map((n) => n.id)
     expect(nodeIds).not.toContain('opencode')
     expect(familyRes.body.nodes.find((n) => n.id === 'orchestrator').children).not.toContain('opencode')
+  })
+
+  it.each(['hidden', 'expired'])('marks descriptors invisible when a %s lane replays', async (reason) => {
+    let clock = Date.now()
+    const { url, runsFolder } = await startTestBridge({ now: () => clock })
+    const log = join(runsFolder, 'opencode-T1-20261128-120000.log')
+    writeFileSync(join(runsFolder, 'runs.jsonl'), `${JSON.stringify({ lane: 'opencode', log, exitCode: 0 })}\n`)
+    writeFileSync(log, '{}\n')
+    const until = runEnded('agent-opencode')
+    const initial = await readFrames(url, until)
+    expect(initial.slice(0, 2).map((frame) => frame.payload.agent?.visible)).toEqual([true, true])
+
+    if (reason === 'hidden') {
+      const result = await getJson(`${url}/api/lanes/opencode/hide`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: url },
+        body: JSON.stringify({ confirmed: true }),
+      })
+      expect(result.status).toBe(200)
+    } else {
+      clock += ROOM_LANE_LINGER_MS + 1
+    }
+    const { body: agents } = await getJson(`${url}/api/agents`)
+    expect(agents.map((agent) => agent.key)).not.toContain('opencode')
+    const replay = await readFrames(url, until)
+    expect(replay.slice(0, 2).map((frame) => frame.payload.agent?.visible)).toEqual([false, false])
   })
 
   it('refuses active lanes and control runs for a hidden lane with 400', async () => {

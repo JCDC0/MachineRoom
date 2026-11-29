@@ -44,7 +44,7 @@ function toolLine(path, { at = Date.now(), id = 'call-1', tool = 'read' } = {}) 
   })
 }
 
-function startSource({ runs, projectRoot = '', lanes, quietMs = 60000, pollMs = 20, scanMs, repoRoot = projectRoot, now }) {
+function startSource({ runs, projectRoot = '', lanes, quietMs = 60000, pollMs = 20, scanMs, repoRoot = projectRoot, now, isHidden }) {
   const frames = []
   const source = createLanesSource({
     folder: runs,
@@ -53,6 +53,7 @@ function startSource({ runs, projectRoot = '', lanes, quietMs = 60000, pollMs = 
     lanes,
     quietMs,
     pollMs,
+    isHidden,
     ...(scanMs ? { scanMs } : {}),
     ...(now ? { now } : {}),
     onFrame: (frame) => frames.push(frame),
@@ -289,6 +290,7 @@ describe('the live lane source', () => {
     ])
     expect(frames[1].payload.status).toBe('running')
     expect(frames[0].payload.agentId).toBe('agent-opencode')
+    expect(frames.map((frame) => frame.payload.agent?.key)).toEqual(['opencode', 'opencode', undefined, undefined, undefined])
     expect(logFrames(frames).map((frame) => frame.payload.seq)).toEqual([1, 2])
     const chunks = logFrames(frames).map((frame) => JSON.parse(frame.payload.chunk).part.state.input.path.replace(/\\/g, '/'))
     expect(chunks).toEqual([
@@ -328,6 +330,19 @@ describe('the live lane source', () => {
     expect(source.openRuns()).toEqual([])
     expect([...source.recentLanes(ROOM_LANE_LINGER_MS, end + ROOM_LANE_LINGER_MS - 1)]).toEqual(['opencode'])
     expect([...source.recentLanes(ROOM_LANE_LINGER_MS, end + ROOM_LANE_LINGER_MS + 1)]).toEqual([])
+  })
+
+  it.each(['hidden', 'expired'])('sends invisible starts when it adopts a %s lane log', (reason) => {
+    const runs = tempDir()
+    const log = join(runs, 'opencode-S6a-20261128-120000.log')
+    const clock = Date.now()
+    const finishedAt = new Date(reason === 'expired' ? clock - ROOM_LANE_LINGER_MS - 1 : clock).toISOString()
+    writeFileSync(log, '{}\n')
+    writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({ log, finishedAt, exitCode: 0 })}\n`)
+    const { frames } = startSource({
+      runs, lanes: lanesFor({}), now: () => clock, isHidden: (key) => reason === 'hidden' && key === 'opencode',
+    })
+    expect(frames.slice(0, 2).map((frame) => frame.payload.agent?.visible)).toEqual([false, false])
   })
 
   it('shows a discovered lane from a worktree in the room repo and sends its frames', async () => {
@@ -651,7 +666,9 @@ describe('the V5 audit fixes in the lane source', () => {
     const ended = await waitFor(() => endFrame(frames), { what: 'the quiet end' })
     expect(ended.payload).toMatchObject({ status: 'failed', error: 'no record' })
 
-    appendFileSync(logPath, `${toolLine(`${worktree}\\src\\two.js`, { id: 'two' })}\n`)
+    const second = toolLine(`${worktree}\\src\\two.js`, { id: 'two' })
+    const third = toolLine(`${worktree}\\src\\three.js`, { id: 'three' })
+    appendFileSync(logPath, `${second}\n${third}\n`)
     const reopened = await waitFor(
       () =>
         frames
@@ -660,8 +677,10 @@ describe('the V5 audit fixes in the lane source', () => {
       { what: 'the reopened running status' }
     )
     expect(reopened.payload.runId).toBe(ended.payload.runId)
-    await waitFor(() => logFrames(frames).length === 2, { what: 'the later line' })
-    expect(logFrames(frames)[1].payload.seq).toBe(2)
+    await waitFor(() => logFrames(frames).length === 3, { what: 'the later lines' })
+    const logs = logFrames(frames)
+    expect(logs.map((frame) => frame.payload.seq)).toEqual([1, 2, 3])
+    expect(logs.map((frame) => frame.payload.agent?.key)).toEqual([undefined, 'opencode', undefined])
   })
 
   it('waits for the lane lock before a quiet end (X4)', async () => {

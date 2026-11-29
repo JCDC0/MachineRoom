@@ -206,7 +206,7 @@ describe('frames over SSE', () => {
         started.writeLog(name, `${toolLine('src/a.js')}\n`)
       },
     })
-    expect(frames.map((frame) => frame.payload.agent?.key)).toEqual([key, key, key])
+    expect(frames.map((frame) => frame.payload.agent?.key)).toEqual([key, key, undefined])
     const activities = frames.flatMap((frame) => pipeline.push(frame))
     expect(activities.map((activity) => activity.type)).toEqual(['run.queued', 'run.start', 'tool.start', 'tool.end'])
     for (const activity of activities) apply(state, activity)
