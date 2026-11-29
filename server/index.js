@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { gzip as gzipCallback } from 'node:zlib'
 import { createSplitMasker } from '../src/briefs/audit.js'
+import { cleanStartedBy } from '../src/model/laneStarter.js'
 import { createUnreadableCounter } from '../src/model/parsers/unreadable.js'
 import { ROOM_LANE_LINGER_MS, createActiveLanesApi, roomLaneAgents } from './active-lanes.js'
 import { createAgentsConfigApi, moveRemovedLanesToProject } from './agents-config.js'
@@ -732,6 +733,8 @@ export function createBridge(options = {}) {
   })
   const serveStatic = createStaticHandler({ staticDir: options.staticDir })
   const projectSessionIds = new Map()
+  const laneRuns = new Map()
+  const bridgeRunsFolder = resolve(options.runsFolder ?? options.orchestratorFolder ?? lanesSourceObject.folder ?? runsFolder())
 
   const lanesConfig = lanesSourceOn ? lanesSourceObject.lanes ?? readLanes() : {}
   const lanesSource = lanesSourceOn
@@ -743,6 +746,7 @@ export function createBridge(options = {}) {
         lingerMs: ROOM_LANE_LINGER_MS,
         isHidden: (key) => activeLanes.isLaneHidden(key),
         onFrame: (frame) => {
+          rememberLaneStarter(frame)
           if (frame.type === 'heartbeat.run.status' && frame.payload.status === 'running') rememberLaneParsers()
           if (orchestrators) orchestrators.onFrame(frame)
           accept(frame)
@@ -773,6 +777,7 @@ export function createBridge(options = {}) {
     sessionsSourceOption === true || (sessionsSourceOption !== null && typeof sessionsSourceOption === 'object') || env.MACHINEROOM_SESSIONS === '1'
   const sessionsSource = sessionsSourceOn
     ? createSessionsSource({
+        runsFolder: bridgeRunsFolder,
         ...sessionSettings,
         projectRoot,
         onFrame: (frame) => accept(frame),
@@ -883,7 +888,6 @@ export function createBridge(options = {}) {
       },
     })
   }
-  const bridgeRunsFolder = resolve(options.runsFolder ?? options.orchestratorFolder ?? lanesSourceObject.folder ?? runsFolder())
   const harnessModelsApi = createHarnessModelsApi({
     projectRoot,
     runsFolder: bridgeRunsFolder,
@@ -919,7 +923,8 @@ export function createBridge(options = {}) {
     lanes: () => (lanesSourceOn ? lanesConfig : readLanes()),
     activeLanes: () => activeLanes,
     orchestrators: () => orchestrators,
-    laneStarter: lanesSource?.starterFor,
+    laneRuns: () => laneRuns.values(),
+    now,
     sessionIds: () => new Map(
       (sessionsSource?.agents ?? []).map(({ key }) => [key, projectSessionIds.get(key) ?? new Set()]),
     ),
@@ -1756,13 +1761,48 @@ export function createBridge(options = {}) {
     }, Math.max(0, at - Date.now()))
   }
 
+  function rememberLaneStarter(frame) {
+    if (frame.type !== 'heartbeat.run.status') return
+    const { agent, agentId, runId, status, startedBy, finishedAt } = frame.payload
+    const run = laneRuns.get(agentId)
+    if (status === 'running' && agent) {
+      const starter = cleanStartedBy(startedBy)
+      if (run?.runId === runId && run.status === 'working') {
+        run.startedBy ??= starter
+      } else {
+        laneRuns.set(agentId, { key: agent.key, runId, startedBy: starter, status: 'working', startedAt: Date.parse(frame.createdAt) })
+      }
+    } else if (finishedAt && run?.runId === runId) {
+      run.status = 'done'
+      run.endedAt = Date.parse(frame.createdAt)
+    }
+  }
+
+  function rememberProjectSession(key, id) {
+    if (!projectSessionIds.has(key)) projectSessionIds.set(key, new Set())
+    projectSessionIds.get(key).add(id)
+  }
+
+  function seedProjectSessions() {
+    for (const reader of sessionsSource?.readers ?? []) {
+      const key = reader.agent?.key
+      if (!key) continue
+      for (const id of reader.verifiedSessionIds?.() ?? []) rememberProjectSession(key, id)
+      if (key === 'antigravity-session' || key === 'hermes-session') {
+        for (const [id, session] of reader.sessions?.() ?? []) {
+          const verified = key === 'antigravity-session'
+            ? !session.skipped && !session.parentId && session.decision === 'inside'
+            : session.root === session
+          if (verified) rememberProjectSession(key, id)
+        }
+      }
+    }
+  }
+
   function accept(parsed) {
     if ((parsed.type === 'heartbeat.run.queued' || (parsed.type === 'heartbeat.run.status' && parsed.payload?.status === 'running')) && typeof parsed.payload?.session === 'string' && parsed.payload.session) {
       const agent = sessionsSource?.agents.find((item) => item.id === parsed.payload.agentId)
-      if (agent) {
-        if (!projectSessionIds.has(agent.key)) projectSessionIds.set(agent.key, new Set())
-        projectSessionIds.get(agent.key).add(parsed.payload.session)
-      }
+      if (agent) rememberProjectSession(agent.key, parsed.payload.session)
     }
     countUnreadable(parsed)
     release(masker.push(parsed, Date.now()))
@@ -2053,6 +2093,7 @@ export function createBridge(options = {}) {
     rememberLaneParsers()
     rememberSessionsParsers()
     sessionsSource?.start()
+    seedProjectSessions()
     lanesSource?.start()
     startWatcher()
     projects.recordCurrent()

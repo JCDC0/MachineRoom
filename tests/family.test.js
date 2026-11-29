@@ -38,6 +38,7 @@ import { NO_TOKEN_PROBLEM } from '../server/orchestrators.js'
 import { readSeats, seatCheck, seatsFileFor } from '../server/seats.js'
 import { createClient } from '../src/control/client.js'
 import { createMockClient } from '../src/control/mock.js'
+import { LANE_START_TOP_MS } from '../src/model/laneStarter.js'
 import { childFormProblem } from '../src/ui/family.js'
 import { readFrames, waitFor } from './helpers/bridge.js'
 import { makeTempDir } from './helpers/tempRoot.js'
@@ -151,12 +152,32 @@ describe('buildFamilyNodes pure helper', () => {
       projectRoot: root,
       runsFolder: runs,
       lanesConfig: SAMPLE_LANES,
-      top: 'hermes-session',
-      laneStarter: () => ({ harness: 'hermes', session }),
-      sessionIds: () => new Set(['here']),
+      topChoice: { top: 'hermes-session', pinned: true },
+      laneRuns: [{ key: 'opencode', status: 'working', startedBy: { harness: 'hermes', session } }],
+      sessionIds: new Map([['hermes-session', new Set(['here'])]]),
     })
     expect(build('elsewhere').find((node) => node.id === 'opencode').parent).toBe('orchestrator')
     expect(build('here').find((node) => node.id === 'opencode').parent).toBe('session:hermes-session')
+  })
+
+  it('uses the automatic starter until its run ages out or Main works', () => {
+    const root = tempDir('mr-bn-auto-')
+    const runs = tempDir('mr-bn-auto-runs-')
+    const lane = { key: 'opencode', status: 'done', endedAt: 2000, startedBy: { harness: 'opencode', session: 'here' } }
+    const build = (at, mainWorking = false) => buildFamilyNodes({
+      projectRoot: root,
+      runsFolder: runs,
+      lanesConfig: SAMPLE_LANES,
+      laneRuns: [lane],
+      sessionIds: new Map([['opencode-session', new Set(['here'])]]),
+      isWorking: (key) => mainWorking && key === 'orchestrator',
+      now: () => at,
+    })
+    const lastEligible = lane.endedAt + LANE_START_TOP_MS
+    expect(build(lastEligible)[0].id).toBe('session:opencode-session')
+    expect(build(lastEligible).find((node) => node.id === lane.key).parent).toBe('session:opencode-session')
+    expect(build(lastEligible + 1)[0].id).toBe('orchestrator')
+    expect(build(lastEligible, true)[0].id).toBe('orchestrator')
   })
 
   it('builds nodes with defaults when labels file is missing', () => {

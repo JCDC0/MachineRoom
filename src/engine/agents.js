@@ -1650,16 +1650,17 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     chosenTop = next
     pinnedTop = pinned === true
     mainHasConversation = hasConversation === true
-    pendingSessionIds = new Map(Object.entries(sessionIds ?? {}).filter(([, ids]) => Array.isArray(ids) && ids.length > 0))
+    pendingSessionIds = new Map(Object.entries(sessionIds ?? {}).filter(([, ids]) => Array.isArray(ids)))
     if (state) updateTop(state)
     else refreshTop()
     return chosenTop
   }
 
   function computeTop() {
-    const automatic = lastOwnBusy ? 'orchestrator'
-      : [lastLaneTop, lastDelegatingTop, mainHidden ? lastSessionTop : ''].find((key) => views.has(key))
-    return topKeyFor({ chosenTop, pinned: pinnedTop, laneTop: automatic, viewKeys: viewKeySet() })
+    return topKeyFor({
+      chosenTop, pinned: pinnedTop, mainBusy: lastOwnBusy, laneTop: lastLaneTop,
+      delegatingTop: lastDelegatingTop, latestTop: mainHidden ? lastSessionTop : '', viewKeys: viewKeySet(),
+    })
   }
 
   function refreshTop(readersChanged = false) {
@@ -1994,8 +1995,7 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     for (const [key, ids] of pendingSessionIds) {
       const session = state.agents.get(key)
       if (!session) continue
-      session.sessions ??= new Set()
-      for (const id of ids) session.sessions.add(id)
+      session.sessions = new Set(ids)
       pendingSessionIds.delete(key)
     }
     rememberMainWork(state)

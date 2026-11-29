@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Edited lane harnesses update recordings and new run parsers, and omitted roster models keep their stored values (P770).
+- The family tree and room agree on the top lane starter, and verified OpenCode session IDs survive a bridge restart (P768).
 
 - Shell launches use literal directory changes and can only credit the first run that starts in their lane and project (P767).
 

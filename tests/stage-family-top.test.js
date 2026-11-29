@@ -174,6 +174,7 @@ describe('the top options Stage hands the room from the family answer', () => {
         top: 'claude-session',
         pinned: true,
         mainHasConversation: true,
+        sessionIds: { 'claude-session': ['s1'], 'opencode-session': [] },
         nodes: [{ id: 'orchestrator', kind: 'orchestrator', label: 'Main' }],
       }),
       () => Promise.reject(new Error('offline')),
@@ -195,7 +196,7 @@ describe('the top options Stage hands the room from the family answer', () => {
       expect(harness.rooms).toHaveLength(1)
       expect(harness.rooms[0].topCalls.at(-1)).toEqual({
         top: 'claude-session',
-        options: { pinned: true, mainHasConversation: true, sessionIds: {} },
+        options: { pinned: true, mainHasConversation: true, sessionIds: { 'claude-session': ['s1'], 'opencode-session': [] } },
       })
 
       fake.emit({ topic: 'family' })
@@ -204,7 +205,7 @@ describe('the top options Stage hands the room from the family answer', () => {
       expect(fake.family).toHaveBeenCalledTimes(2)
       expect(harness.rooms[0].topCalls.at(-1)).toEqual({
         top: 'claude-session',
-        options: { pinned: true, mainHasConversation: true, sessionIds: {} },
+        options: { pinned: true, mainHasConversation: true, sessionIds: { 'claude-session': ['s1'], 'opencode-session': [] } },
       })
     })
   })
