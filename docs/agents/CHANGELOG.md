@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Overlapping top-level agent labels stack above the nearest agent (P775).
-
 - Test runs remove their own worker temp folders once at teardown (P772b).
 - Satellites at full reveal skip delayed traces and never lower their reveal, MCP nodes with open calls survive eviction and absent beam anchors are skipped instead of deleted, and hiding the tab stops room sounds at once (P769b).
 - A late starter reaches new viewers and leaves the run and its open calls in place (P767b).

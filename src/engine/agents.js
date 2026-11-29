@@ -10,7 +10,6 @@ import { dirname } from '../model/paths.js'
 import { CHILD_LIFE_MS, latestOpenCall } from '../model/state.js'
 import { AGENT_RING_BASE, AGENT_RING_GROW, AGENT_RING_MAX_OPACITY, AGENT_RING_MS, AGENT_RING_OPACITY_FLOOR, AGENT_RING_POOL, HUB_RADIUS, HUB_Y, ORCHESTRATOR_HOME, ORCHESTRATOR_LIFT, PARK_LIFT, RING_LEVEL_MAX, SWAY_LIFT, SWAY_RATE, SWAY_SCALE, danceEnvelope, hasSubs, isSessionReader, parkedKeysFor, readerAngles, readerPoint, ringDepth, ringLayout, ringPulse, sectorSlotAngles, sectorSubAngle, slotAngle, startDanceEnvelope, SUB_STAND_LIFT, topRingSeats, writeColor, writeOpacity } from './hub.js'
 import { INTERNET_RADIUS } from './internet.js'
-import { labelStack } from './labelStack.js'
 import { ORCHESTRATOR_PULSE_SCALE, ORCHESTRATOR_SHAPE, PREFERRED, PULSE_BANDS, PULSE_SCALE, SUB_PULSE_SCALE, bandForPoint, isOrchestrator, isSubOrchestrator, nextSpareShape, shapeGeometry, shapesFor, vertexOffset } from './shapes.js'
 import { GREEN, RED, TUNNEL_GREY, WEB, WHITE, YELLOW, agentColor, agentColors, cssColor, easeInOut, easeRate, lineMaterial, paintAgentColor, still, textSprite } from './sprites.js'
 import { linkOnPath } from './strings.js'
@@ -2019,7 +2018,7 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     refreshTop(readersChanged)
   }
 
-  function update(state, delta, now, world, terminals, callout = null, camera = null) {
+  function update(state, delta, now, world, terminals, callout = null) {
     currentTerminals = terminals ?? null
     updateTop(state)
     if (world.back && world.right) {
@@ -2410,45 +2409,6 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
         setTrailPath(view.beamTrail, view.beamPath)
         trailColor(view.beamTrail, view.webColor)
         trailOpacity(view.beamTrail, BEAM_OPACITY * fade)
-      }
-    }
-    if (camera && viewportX > 1 && viewportY > 1) {
-      camera.updateMatrixWorld()
-      const blocks = []
-      const point = new THREE.Vector3()
-      const projected = new THREE.Vector3()
-      const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1)
-      for (const view of views.values()) {
-        if (view.parentKey || !view.group.visible || !view.label.visible ||
-            (currentLadder && !view.subOrchestrator && ownerOf(currentLadder, view.key) !== 'orchestrator')) continue
-        const scale = view.group.scale.x
-        let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity, pixelsPerUnit = Infinity
-        for (const [sprite, y] of [[view.label, NAME_LABEL_Y], [view.modelText, MODEL_LABEL_Y], [view.doing, DOING_LABEL_Y]]) {
-          point.copy(view.group.position).y += y * scale
-          projected.copy(point).applyMatrix4(camera.matrixWorldInverse)
-          const depth = -projected.z
-          if (depth <= 0) { pixelsPerUnit = 0; break }
-          const pixels = camera.projectionMatrix.elements[5] * viewportY / (2 * depth)
-          projected.copy(point).project(camera)
-          const x = (projected.x + 1) * viewportX / 2
-          const screenY = (1 - projected.y) * viewportY / 2
-          left = Math.min(left, x - sprite.scale.x * scale * pixels / 2)
-          right = Math.max(right, x + sprite.scale.x * scale * pixels / 2)
-          top = Math.min(top, screenY - sprite.scale.y * scale * pixels / 2)
-          bottom = Math.max(bottom, screenY + sprite.scale.y * scale * pixels / 2)
-          pixelsPerUnit = Math.min(pixelsPerUnit, pixels * scale)
-        }
-        if (pixelsPerUnit > 0) blocks.push({ key: view.key, left, right, top, bottom, distance: camera.position.distanceTo(view.group.position), pixelsPerUnit })
-      }
-      const lifts = labelStack(blocks)
-      for (const view of views.values()) {
-        const block = blocks.find((item) => item.key === view.key)
-        const target = block ? lifts.get(view.key) / block.pixelsPerUnit : 0
-        view.labelLift = (view.labelLift ?? 0) + (target - (view.labelLift ?? 0)) * easeRate(delta, 10, isStill)
-        for (const [sprite, y] of [[view.label, NAME_LABEL_Y], [view.modelText, MODEL_LABEL_Y], [view.doing, DOING_LABEL_Y]]) {
-          sprite.position.copy(up).multiplyScalar(view.labelLift)
-          sprite.position.y += y
-        }
       }
     }
     for (const item of endedList) {

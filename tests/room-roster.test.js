@@ -2,11 +2,9 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
-import * as THREE from 'three'
 import { createOpencodeSessionsReader } from '../server/opencode-sessions.js'
 import { familyTopOptions } from '../src/Stage.jsx'
 import { createRoom } from '../src/engine/room.js'
-import { createAgents, NAME_LABEL_Y } from '../src/engine/agents.js'
 import { loadAgents } from '../src/live/source.js'
 import { makeTree } from '../src/model/paths.js'
 import { buildActivities } from '../src/model/pipeline.js'
@@ -118,35 +116,6 @@ function makeRoom(agents) {
     },
   }
 }
-
-it('lifts the farther agent labels on one line of sight and lowers them when separated', () => {
-  const roster = [{ key: 'a', name: 'Agent A' }, { key: 'b', name: 'Agent B' }]
-  makeRoom(roster)
-  const agents = createAgents(new THREE.Scene(), roster)
-  agents.setViewport(1200, 800)
-  const state = createState(tree, roster)
-  const camera = new THREE.PerspectiveCamera(50, 1.5, 1, 10000)
-  camera.position.set(0, 0, 1000)
-  camera.lookAt(0, 0, 0)
-  camera.updateProjectionMatrix()
-  const terminals = { edgePoint: (_key, _side, out) => out.set(0, 0, 0) }
-  const world = { right: new THREE.Vector3(1, 0, 0), back: new THREE.Vector3(0, 0, 1), mask: {} }
-  const a = agents.views.get('a')
-  const b = agents.views.get('b')
-  a.home.set(0, 0, 0)
-  b.home.set(0, 0, -300)
-  a.group.position.copy(a.home)
-  b.group.position.copy(b.home)
-  agents.update(state, 1, 1000, world, terminals, null, camera)
-  expect(a.label.position.y).toBeCloseTo(NAME_LABEL_Y)
-  expect(b.label.position.y).toBeGreaterThan(NAME_LABEL_Y)
-  expect(b.modelText.position.y + 150).toBeCloseTo(b.label.position.y - NAME_LABEL_Y)
-  b.home.x = 5000
-  b.group.position.copy(b.home)
-  agents.update(state, 1, 2000, world, terminals, null, camera)
-  expect(b.label.position.y).toBeCloseTo(NAME_LABEL_Y, 1)
-  agents.dispose()
-})
 
 it('lands the first file touch of a configured lane before a roster refresh', () => {
   const starter = { key: 'orchestrator', name: 'Orchestrator', parser: 'claude' }

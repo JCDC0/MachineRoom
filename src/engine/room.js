@@ -1626,7 +1626,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     world.mask = mask
     calloutInput.focus = followFocus.focused()
     calloutInput.hover = hoveredKey
-    agentSet.update(state, delta, now, world, terminals, calloutInput, camera)
+    agentSet.update(state, delta, now, world, terminals, calloutInput)
     for (const waiting of [...waitingTraces]) {
       const card = cards.cards.get(waiting.cardDir)
       if (now - waiting.started >= 10000 || (card && (card.leaving || card.view?.state !== 'files'))) {
