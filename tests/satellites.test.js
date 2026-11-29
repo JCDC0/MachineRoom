@@ -14,7 +14,7 @@ import {
   mcpOrbitPoint,
 } from '../src/engine/satellites.js'
 import { agentColor } from '../src/engine/sprites.js'
-import { TRACE_FADE_SECONDS, TRACE_HOLD_SECONDS } from '../src/engine/trace.js'
+import { TRACE_FADE_SECONDS, TRACE_HOLD_SECONDS, createTrace } from '../src/engine/trace.js'
 import { makeTree } from '../src/model/paths.js'
 import { apply, createState } from '../src/model/state.js'
 
@@ -383,14 +383,71 @@ describe('satellites pure helpers and LRU nodes', () => {
       sat.prepareBrowser('c1')
       sat.revealBrowser(0.5)
       expect(sat.browserReveal()).toBe(0.5)
+      sat.revealBrowser(0.2)
+      expect(sat.browserReveal()).toBe(0.5)
       sat.revealBrowser(1)
       expect(sat.claimBrowserTrace()).toBe(false)
+      sat.revealBrowser(0)
+      expect(sat.browserReveal()).toBe(1)
 
       sat.useMcp('github', 'c2')
       sat.revealMcp('github', 0.5)
       expect(sat.mcpNode('github').reveal).toBe(0.5)
+      sat.revealMcp('github', 0.2)
+      expect(sat.mcpNode('github').reveal).toBe(0.5)
       sat.revealMcp('github', 1)
       expect(sat.claimMcpTrace('github')).toBe(false)
+      sat.revealMcp('github', 0)
+      expect(sat.mcpNode('github').reveal).toBe(1)
+
+      const shares = []
+      const dead = createTrace(new THREE.Scene(), {
+        points: [
+          { x: 0, y: 0, z: 0 },
+          { x: 10, y: 0, z: 0 },
+        ],
+        follow: () => null,
+        onProgress: (share) => shares.push(share),
+      })
+      dead.dispose()
+      expect(shares).toEqual([1])
+    } finally {
+      sat.dispose()
+    }
+  })
+
+  it('never evicts an MCP node with an open call across twelve other servers', () => {
+    const sat = createSatellites(new THREE.Scene())
+    try {
+      sat.useMcp('alpha', 'a:1')
+      for (let index = 1; index <= MAX_MCP_NODES; index += 1) {
+        const key = `b:${index}`
+        sat.useMcp(`srv-${index}`, key)
+        sat.endCall(key)
+      }
+      expect(sat.mcpNode('alpha')).not.toBeNull()
+      expect(sat.mcpServers()).toHaveLength(MAX_MCP_NODES)
+      expect(sat.mcpNode('srv-1')).toBeNull()
+
+      for (let index = 1; index <= MAX_MCP_NODES; index += 1) {
+        sat.useMcp(`open-${index}`, `o:${index}`)
+      }
+      expect(sat.mcpNode('alpha')).not.toBeNull()
+      expect(sat.mcpNode('open-12')).not.toBeNull()
+      expect(sat.mcpServers()).toHaveLength(MAX_MCP_NODES + 1)
+
+      sat.endCall('o:1')
+      expect(sat.mcpServers()).toHaveLength(MAX_MCP_NODES)
+      expect(sat.mcpNode('alpha')).not.toBeNull()
+      expect(sat.mcpNode('open-1')).toBeNull()
+
+      for (let index = 2; index <= MAX_MCP_NODES; index += 1) {
+        sat.endCall(`o:${index}`)
+      }
+      sat.endCall('a:1')
+      sat.useMcp('after-idle')
+      expect(sat.mcpNode('alpha')).toBeNull()
+      expect(sat.mcpServers()).toHaveLength(MAX_MCP_NODES)
     } finally {
       sat.dispose()
     }
@@ -729,6 +786,105 @@ describe('browser and MCP satellites in the room', () => {
       expect(spies.satellites.mcpNode('github').reveal).toBe(1)
     } finally {
       second.room.dispose()
+    }
+  })
+
+  it('skips tracing and never blinks when a satellite reaches full reveal while a star is in flight', async () => {
+    const { room, state } = await makeRoom()
+    try {
+      tick(2)
+      const browserCall = {
+        type: 'tool.start',
+        agent: 'claude',
+        id: 'b1',
+        time: clock,
+        tool: 'mcp',
+        label: 'mcp playwright click',
+        touches: [],
+      }
+      const mcpCall = {
+        type: 'tool.start',
+        agent: 'claude',
+        id: 'm1',
+        time: clock,
+        tool: 'mcp',
+        label: 'mcp github list_issues',
+        touches: [],
+      }
+      apply(state, browserCall)
+      room.onActivity(browserCall)
+      apply(state, mcpCall)
+      room.onActivity(mcpCall)
+      expect(spies.stars).toHaveLength(2)
+
+      tick(2)
+      expect(spies.traces).toHaveLength(0)
+      expect(spies.satellites.browserReveal()).toBe(0)
+      expect(spies.satellites.mcpNode('github').reveal).toBe(0)
+
+      room.onActivity({ ...browserCall, agent: 'claude~1', id: 'b2', time: clock })
+      room.onActivity({ ...mcpCall, agent: 'claude~1', id: 'm2', time: clock })
+      expect(spies.satellites.browserReveal()).toBe(1)
+      expect(spies.satellites.mcpNode('github').reveal).toBe(1)
+
+      for (let index = 0; index < 90; index += 1) {
+        tick(1)
+        expect(spies.satellites.browserReveal()).toBe(1)
+        expect(spies.satellites.mcpNode('github').reveal).toBe(1)
+      }
+      expect(spies.traces).toHaveLength(0)
+    } finally {
+      room.dispose()
+    }
+  })
+
+  it('keeps full reveal when a child reveals a satellite while a trace is already running', async () => {
+    const { room, state } = await makeRoom()
+    try {
+      tick(2)
+      const browserCall = {
+        type: 'tool.start',
+        agent: 'claude',
+        id: 'b1',
+        time: clock,
+        tool: 'mcp',
+        label: 'mcp playwright click',
+        touches: [],
+      }
+      const mcpCall = {
+        type: 'tool.start',
+        agent: 'claude',
+        id: 'm1',
+        time: clock,
+        tool: 'mcp',
+        label: 'mcp github list_issues',
+        touches: [],
+      }
+      apply(state, browserCall)
+      room.onActivity(browserCall)
+      apply(state, mcpCall)
+      room.onActivity(mcpCall)
+
+      for (let index = 0; index < 90 && spies.traces.length < 2; index += 1) tick(1)
+      expect(spies.traces).toHaveLength(2)
+      tick(4)
+      expect(spies.satellites.browserReveal()).toBeGreaterThan(0)
+      expect(spies.satellites.browserReveal()).toBeLessThan(1)
+      expect(spies.satellites.mcpNode('github').reveal).toBeGreaterThan(0)
+      expect(spies.satellites.mcpNode('github').reveal).toBeLessThan(1)
+
+      room.onActivity({ ...browserCall, agent: 'claude~1', id: 'b2', time: clock })
+      room.onActivity({ ...mcpCall, agent: 'claude~1', id: 'm2', time: clock })
+      expect(spies.satellites.browserReveal()).toBe(1)
+      expect(spies.satellites.mcpNode('github').reveal).toBe(1)
+
+      for (let index = 0; index < 120; index += 1) {
+        tick(1)
+        expect(spies.satellites.browserReveal()).toBe(1)
+        expect(spies.satellites.mcpNode('github').reveal).toBe(1)
+      }
+    } finally {
+      room.dispose()
     }
   })
 })

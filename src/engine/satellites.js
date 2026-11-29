@@ -214,6 +214,16 @@ export function createSatellites(scene) {
     node.label.material.dispose()
   }
 
+  function trimIdleNodes(limit = MAX_MCP_NODES) {
+    if (nodes.size <= limit) return
+    for (const [key, entry] of nodes) {
+      if (nodes.size <= limit) break
+      if (entry.activeCalls.size > 0) continue
+      disposeNode(entry)
+      nodes.delete(key)
+    }
+  }
+
   function prepareBrowser(callKey = null) {
     const isNew = !browserSeen
     browserSeen = true
@@ -227,14 +237,15 @@ export function createSatellites(scene) {
   }
 
   function claimBrowserTrace() {
-    if (browserTraced) return false
+    if (browserTraced || browserReveal >= 1) return false
     browserTraced = true
     return true
   }
 
   function revealBrowser(share = 1) {
     browserSeen = true
-    browserReveal = Math.min(1, Math.max(0, Number(share) || 0))
+    const next = Math.min(1, Math.max(0, Number(share) || 0))
+    browserReveal = Math.max(browserReveal, next)
     if (browserReveal >= 1) browserTraced = true
     applyBrowserVisual()
     return browserReveal
@@ -261,12 +272,7 @@ export function createSatellites(scene) {
       nodes.delete(name)
       nodes.set(name, node)
     } else {
-      if (nodes.size >= MAX_MCP_NODES) {
-        const oldestKey = nodes.keys().next().value
-        const oldest = nodes.get(oldestKey)
-        if (oldest) disposeNode(oldest)
-        nodes.delete(oldestKey)
-      }
+      trimIdleNodes(MAX_MCP_NODES - 1)
       const params = mcpOrbitParams(name)
       const nodeGroup = new THREE.Group()
       nodeGroup.name = `mcp-${name}`
@@ -301,12 +307,13 @@ export function createSatellites(scene) {
       node.traced = true
       applyNodeVisual(node)
     }
+    trimIdleNodes(MAX_MCP_NODES)
     return { node, isNew }
   }
 
   function claimMcpTrace(server) {
     const node = nodes.get(server)
-    if (!node || node.traced) return false
+    if (!node || node.traced || node.reveal >= 1) return false
     node.traced = true
     return true
   }
@@ -314,7 +321,8 @@ export function createSatellites(scene) {
   function revealMcp(server, share = 1) {
     const node = nodes.get(server)
     if (!node) return false
-    node.reveal = Math.min(1, Math.max(0, Number(share) || 0))
+    const next = Math.min(1, Math.max(0, Number(share) || 0))
+    node.reveal = Math.max(node.reveal, next)
     if (node.reveal >= 1) node.traced = true
     applyNodeVisual(node)
     return true
@@ -339,6 +347,7 @@ export function createSatellites(scene) {
     if (callKey === null || callKey === undefined) return
     browserActiveCalls.delete(callKey)
     for (const node of nodes.values()) node.activeCalls.delete(callKey)
+    trimIdleNodes(MAX_MCP_NODES)
   }
 
   function update(delta) {

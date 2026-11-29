@@ -474,6 +474,7 @@ const engine = {
   settings: { ...DEFAULT_SETTINGS.sound },
   armed: false,
   gestureBound: false,
+  visibilityDoc: null,
   context: null,
   master: null,
   bus: null,
@@ -786,6 +787,25 @@ function sampleBins(now) {
   return true
 }
 
+function pageHidden(doc = globalThis.document) {
+  if (!doc) return false
+  if (typeof doc.hidden === 'boolean') return doc.hidden
+  return doc.visibilityState === 'hidden'
+}
+
+function onVisibilityChange() {
+  if (pageHidden(globalThis.document)) sound.stopRoom()
+}
+
+function bindVisibility() {
+  const doc = globalThis.document
+  if (!doc || typeof doc.addEventListener !== 'function') return
+  if (engine.visibilityDoc === doc) return
+  engine.visibilityDoc?.removeEventListener?.('visibilitychange', onVisibilityChange)
+  engine.visibilityDoc = doc
+  doc.addEventListener('visibilitychange', onVisibilityChange)
+}
+
 export const sound = {
   setSettings(next) {
     if (!next || typeof next !== 'object') return engine.settings
@@ -803,9 +823,11 @@ export const sound = {
   settings: () => ({ ...engine.settings }),
   arm() {
     engine.armed = true
+    bindVisibility()
     ensureContext()
   },
   armOnGesture() {
+    bindVisibility()
     const win = browserWindow()
     if (!win || engine.gestureBound) return
     engine.gestureBound = true
@@ -822,7 +844,8 @@ export const sound = {
     return sound.play(kind, place)
   },
   play(kind, place) {
-    if (!engine.armed || !engine.settings.on || globalThis.document?.hidden) return false
+    bindVisibility()
+    if (!engine.armed || !engine.settings.on || pageHidden()) return false
     const sweep = folderSweep(kind)
     const notes = computerBeep(kind)
     if (!sweep && notes.length === 0) return false
@@ -832,7 +855,7 @@ export const sound = {
     if (!context || !engine.limiter.take()) return false
     const { gain, panner } = spatialOutput(context, spatial, 1)
     const now = context.currentTime
-    const shot = { gain, sources: [] }
+    const shot = { gain, panner, sources: [] }
     engine.oneShots.add(shot)
     let remaining = sweep ? 2 : notes.length
     function onEnd() {
@@ -850,7 +873,8 @@ export const sound = {
     return true
   },
   voice(id, kind, place = {}, level = 1) {
-    if (globalThis.document?.hidden) {
+    bindVisibility()
+    if (pageHidden()) {
       sound.stopVoice(id)
       return
     }
@@ -878,7 +902,12 @@ export const sound = {
   stopRoom() {
     for (const shot of engine.oneShots) {
       shot.gain.disconnect()
-      for (const source of shot.sources) source.stop()
+      shot.panner?.disconnect()
+      for (const source of shot.sources) {
+        try {
+          source.stop()
+        } catch {}
+      }
     }
     engine.oneShots.clear()
     for (const voice of engine.voices.values()) retireVoice(voice, true)
@@ -1000,3 +1029,5 @@ export const sound = {
     engine.limiter.reset()
   },
 }
+
+bindVisibility()

@@ -348,6 +348,62 @@ describe('the stereo room sounds', () => {
     }
   })
 
+  it('stops room one-shots and held voices at once on visibilitychange when hidden', () => {
+    const saved = globalThis.document
+    const listeners = new Map()
+    const fakeDoc = {
+      hidden: false,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type).add(fn)
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn)
+      },
+      fire(type) {
+        for (const fn of [...(listeners.get(type) ?? [])]) fn()
+      },
+    }
+    globalThis.document = fakeDoc
+    try {
+      expect(sound.play('folderOpen', left)).toBe(true)
+      const shotGain = made('gain').find((node) => node.output?.kind === 'panner')
+      const [shotNoise] = made('noise')
+      const [shotClick] = made('oscillator')
+      sound.voice('star:hide', 'star', left)
+      sound.voice('whir:hide', 'whir', right, 0.8)
+      const starNoise = made('noise').at(-1)
+      const [starTone, starBeat, whirOsc] = made('oscillator').slice(1)
+      expect(vi.getTimerCount()).toBe(1)
+      expect(starTone.stop.mock.lastCall[0]).toBeGreaterThan(0.5)
+
+      context.currentTime = 0.1
+      fakeDoc.hidden = true
+      fakeDoc.fire('visibilitychange')
+
+      expect(shotGain.disconnect).toHaveBeenCalled()
+      expect(shotNoise.stop).toHaveBeenCalledTimes(2)
+      expect(shotClick.stop).toHaveBeenCalledTimes(2)
+      expect(starNoise.stop.mock.lastCall[0]).toBe(0.1)
+      expect(starTone.stop.mock.lastCall[0]).toBe(0.1)
+      expect(starBeat.stop.mock.lastCall[0]).toBe(0.1)
+      expect(whirOsc.stop.mock.lastCall[0]).toBe(0.1)
+      expect(vi.getTimerCount()).toBe(0)
+
+      fakeDoc.hidden = false
+      fakeDoc.fire('visibilitychange')
+      const before = made('panner').length
+      sound.voice('star:hide', 'star', left)
+      expect(made('panner')).toHaveLength(before + 1)
+      const resumed = made('oscillator').at(-1)
+      context.currentTime = 0.2
+      fakeDoc.fire('visibilitychange')
+      expect(resumed.stop.mock.lastCall[0]).toBeGreaterThan(0.5)
+    } finally {
+      globalThis.document = saved
+    }
+  })
+
   it('replaces the oldest of four stars and keeps it silent on later moves', () => {
     for (let index = 0; index < 5; index += 1) sound.voice(index, 'star', left)
     const sources = made('oscillator').filter((node) => node.type === 'sine')

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { INTERNET_HOME, INTERNET_RADIUS } from '../src/engine/internet.js'
-import { BROWSER_RADIUS, MCP_NODE_RADIUS } from '../src/engine/satellites.js'
+import { BROWSER_RADIUS, MAX_MCP_NODES, MCP_NODE_RADIUS } from '../src/engine/satellites.js'
 import { WEB, WHITE } from '../src/engine/sprites.js'
 import { makeTree } from '../src/model/paths.js'
 import { apply, createState } from '../src/model/state.js'
@@ -245,9 +245,8 @@ beforeEach(() => {
 })
 
 describe('overlapping web, browser and MCP beams', () => {
-  async function makeRoom() {
+  async function makeRoom(roster = [{ key: 'claude', name: 'Claude' }]) {
     const { createRoom } = await import('../src/engine/room.js')
-    const roster = [{ key: 'claude', name: 'Claude' }]
     const state = createState(makeTree({ root: 'demo', files: ['src/a.js'] }), roster)
     const room = createRoom({
       surface: roomSurface,
@@ -465,6 +464,134 @@ describe('overlapping web, browser and MCP beams', () => {
       expect(distanceBetween(view.beamPath[1], nextGithubPos)).toBeCloseTo(MCP_NODE_RADIUS, 1)
 
       send(state, room, { type: 'tool.end', id: 'm1', ok: true })
+      tick(2)
+      expect(view.beam.visible).toBe(false)
+    } finally {
+      room.dispose()
+    }
+  })
+
+  it('keeps an open MCP node and its beam across twelve other servers', async () => {
+    const { room, state } = await makeRoom([
+      { key: 'claude', name: 'Claude' },
+      { key: 'codex', name: 'Codex' },
+    ])
+    try {
+      tick(2)
+      send(state, room, {
+        type: 'tool.start',
+        agent: 'claude',
+        id: 'm1',
+        tool: 'mcp',
+        label: 'mcp alpha list',
+        touches: [],
+      })
+      tick(4)
+
+      for (let index = 1; index <= MAX_MCP_NODES; index += 1) {
+        const id = `other-${index}`
+        send(state, room, {
+          type: 'tool.start',
+          agent: 'codex',
+          id,
+          tool: 'mcp',
+          label: `mcp srv-${index} call`,
+          touches: [],
+        })
+        tick(2)
+        send(state, room, { type: 'tool.end', agent: 'codex', id, ok: true })
+        tick(1)
+      }
+
+      const view = spies.agents.views.get('claude')
+      expect(spies.satellites.mcpNode('alpha')).not.toBeNull()
+      expect(spies.satellites.mcpServers()).toHaveLength(MAX_MCP_NODES)
+      expect(view.beam.visible).toBe(true)
+      expect(view.beam.material.color.getHex()).toBe(WHITE)
+      const alphaPos = spies.satellites.mcpAnchor('alpha', new THREE.Vector3())
+      expect(distanceBetween(view.beamPath[1], alphaPos)).toBeCloseTo(MCP_NODE_RADIUS, 1)
+
+      send(state, room, {
+        type: 'tool.start',
+        agent: 'claude',
+        id: 'm2',
+        tool: 'mcp',
+        label: 'mcp alpha read',
+        touches: [],
+      })
+      tick(2)
+      send(state, room, { type: 'tool.end', agent: 'claude', id: 'm2', ok: true })
+      tick(2)
+
+      const nextAlphaPos = spies.satellites.mcpAnchor('alpha', new THREE.Vector3())
+      expect(view.beam.visible).toBe(true)
+      expect(distanceBetween(view.beamPath[1], nextAlphaPos)).toBeCloseTo(MCP_NODE_RADIUS, 1)
+
+      send(state, room, { type: 'tool.end', agent: 'claude', id: 'm1', ok: true })
+      tick(2)
+      expect(view.beam.visible).toBe(false)
+    } finally {
+      room.dispose()
+    }
+  })
+
+  it('skips a beam entry whose anchor is absent without deleting it', async () => {
+    const { room, state } = await makeRoom()
+    try {
+      tick(2)
+      send(state, room, {
+        type: 'tool.start',
+        id: 'w1',
+        tool: 'web',
+        label: 'web fetch https://example.com',
+        touches: [],
+      })
+      tick(2)
+
+      const anchor = new THREE.Vector3(300, 400, 100)
+      let present = true
+      expect(
+        spies.agents.webStart('claude', anchor, {
+          id: 'claude:absent',
+          kind: 'mcp',
+          radius: MCP_NODE_RADIUS,
+          color: WHITE,
+          follow: (out) => (present ? out.copy(anchor) : null),
+        }),
+      ).toBe(true)
+      tick(2)
+
+      const view = spies.agents.views.get('claude')
+      expect(view.beam.visible).toBe(true)
+      expect(view.beam.material.color.getHex()).toBe(WHITE)
+      expect(distanceBetween(view.beamPath[1], anchor)).toBeCloseTo(MCP_NODE_RADIUS, 1)
+
+      present = false
+      tick(3)
+      expect(view.webCalls.has('claude:absent')).toBe(true)
+      expect(view.beam.visible).toBe(true)
+      expect(view.beam.material.color.getHex()).toBe(WEB)
+      expect(distanceBetween(view.beamPath[1], INTERNET_HOME)).toBeCloseTo(INTERNET_RADIUS, 1)
+
+      send(state, room, {
+        type: 'tool.start',
+        id: 't1',
+        tool: 'read',
+        label: 'read src/a.js',
+        touches: [{ path: 'src/a.js', mode: 'read', kind: 'file' }],
+      })
+      send(state, room, { type: 'tool.end', id: 'w1', ok: true })
+      tick(2)
+      expect(view.webCalls.has('claude:absent')).toBe(true)
+      expect(view.beam.visible).toBe(false)
+
+      present = true
+      tick(2)
+      expect(view.beam.visible).toBe(true)
+      expect(view.beam.material.color.getHex()).toBe(WHITE)
+      expect(distanceBetween(view.beamPath[1], anchor)).toBeCloseTo(MCP_NODE_RADIUS, 1)
+
+      spies.agents.webEnd('claude', 'claude:absent')
       tick(2)
       expect(view.beam.visible).toBe(false)
     } finally {
