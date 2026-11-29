@@ -1470,6 +1470,29 @@ describe('the lane source carries the session that started a run', () => {
       .toEqual([{ lane: 'codex', briefs: [], project: join(project, '.worktrees', 'codex') }])
   })
 
+  it.each(['cd', 'pushd', 'Set-Location -LiteralPath'])('credits the folder named by %s before the launch', (change) => {
+    const cwd = resolve('project-a')
+    const project = resolve(cwd, '../project b')
+    expect(laneCommandsFromShell(`${change} "../project b" && node ../tools/run-lane.mjs codex --project . --task "Read files"`, cwd))
+      .toEqual([{ lane: 'codex', briefs: [], project }])
+  })
+
+  it('follows successive literal directory changes for worktree launches', () => {
+    const cwd = resolve('project-a')
+    expect(laneCommandsFromShell('cd ../project-b; Set-Location ./nested; npm run run-lane -- codex --project . --queue queue.txt --worktree', cwd))
+      .toEqual([{ lane: 'codex', briefs: [], project: resolve(cwd, '../project-b/nested/.worktrees/codex') }])
+  })
+
+  it.each(['', '$target', '%target%', '(Get-Location)', '"$target"', '~/project', '-', '"-"', 'work*'])('skips a launch after a directory change with %j', (folder) => {
+    const cwd = resolve('project-a')
+    expect(laneCommandsFromShell(`cd ${folder} && cd ./nested && node run-lane.mjs codex --project . --task "Read files"`, cwd))
+      .toEqual([])
+  })
+
+  it('skips a launch after a pushd stack rotation', () => {
+    expect(laneCommandsFromShell('pushd +1 && node run-lane.mjs codex P1', resolve('project-a'))).toEqual([])
+  })
+
   it.each([
     { reason: 'the command is 90 seconds old', start: 90000 },
     { reason: 'the command names another lane', commandLane: 'hermes' },
@@ -1508,33 +1531,41 @@ describe('the lane source carries the session that started a run', () => {
     expect(frames.find(isStart).payload.startedBy).toBe(explicit)
   })
 
-  it.each([false, true])('discards a matching entry when the run has an explicit starter, with late=%s', async (late) => {
+  it.each(['before', 'during', 'after'])('discards refused and unmatched launches verified %s an explicit run', async (when) => {
     const runs = tempDir()
     const projectRoot = tempDir()
     const now = Date.now()
     const { source, frames } = startSource({ runs, projectRoot, lanes: { opencode: realLanes.opencode }, now: () => now })
     const explicit = { harness: 'hermes', session: 'explicit' }
     const command = { ...explicit, lane: 'opencode', briefs: ['P2'], at: now - 1000 }
+    const remember = () => {
+      source.rememberLaneCommand({ ...command, session: 'refused' })
+      source.rememberLaneCommand({ ...command, session: 'other-brief', briefs: ['P3'] })
+      source.rememberLaneCommand(command)
+    }
 
-    if (!late) source.rememberLaneCommand(command)
+    if (when === 'before') remember()
     const first = 'opencode-P2-20261126-120000'
     const log = join(runs, `${first}.log`)
     writeFileSync(join(runs, `${first}.meta.json`), JSON.stringify({ briefs: ['P2'], startedBy: explicit }))
     writeFileSync(log, '{}\n')
     await waitFor(() => source.openRuns()[0], { what: 'the explicit run' })
-    if (late) source.rememberLaneCommand(command)
+    if (when === 'during') remember()
     expect(source.starterFor('opencode')).toEqual(explicit)
 
     writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({ log, exitCode: 0 })}\n`)
     await waitFor(() => endFrame(frames), { what: 'the explicit run to end' })
-    const second = 'opencode-P2-20261126-120001'
-    writeFileSync(join(runs, `${second}.meta.json`), JSON.stringify({ briefs: ['P2'] }))
-    writeFileSync(join(runs, `${second}.log`), '{}\n')
-    const next = await waitFor(() => source.openRuns().find((run) => run.name === second), { what: 'the next run' })
-    expect(next.startedBy).toBeUndefined()
+    if (when === 'after') remember()
+    for (const brief of ['P2', 'P3']) {
+      const manual = `opencode-${brief}-20261126-120001`
+      writeFileSync(join(runs, `${manual}.meta.json`), JSON.stringify({ briefs: [brief] }))
+      writeFileSync(join(runs, `${manual}.log`), '{}\n')
+      const next = await waitFor(() => source.openRuns().find((run) => run.name === manual), { what: 'the manual run' })
+      expect(next.startedBy).toBeUndefined()
+    }
   })
 
-  it('takes the newest command at or before each start and consumes it once', async () => {
+  it('takes the newest matching command and drops older entries at the first start', async () => {
     const projectRoot = tempDir()
     const runsDir = tempDir()
     const at = Date.now()
@@ -1543,7 +1574,7 @@ describe('the lane source carries the session that started a run', () => {
     const commands = [
       { session: 'newest', at: at + 1000 },
       { session: 'future', at: at + 61001 },
-      { session: 'older', at },
+      { session: 'older', at: at + 500 },
     ]
     const bridge = await startLaneBridge({
       projectRoot, runsDir, lanes: { codex: realLanes.codex }, lanesSource: { now },
@@ -1558,9 +1589,10 @@ describe('the lane source carries the session that started a run', () => {
     })
     cleanups.push(() => bridge.stop())
     time = at + 62000
-    for (const [index, session] of ['newest', 'older', undefined].entries()) {
+    for (const [index, session] of ['newest', undefined, 'future'].entries()) {
       const name = `codex-P${index + 1}-20261126-120000`
-      writeFileSync(join(runsDir, 'codex.lock'), JSON.stringify({ startedAt: new Date(at + 60000).toISOString(), log: `${name}.log` }))
+      const startedAt = new Date(at + [60000, 60500, 62000][index]).toISOString()
+      writeFileSync(join(runsDir, 'codex.lock'), JSON.stringify({ startedAt, log: `${name}.log` }))
       writeFileSync(join(runsDir, `${name}.meta.json`), JSON.stringify({ project: projectRoot }))
       bridge.writeLog(name, '{}\n')
       const isStart = (frame) => frame.payload?.runId === `run-${name}` && frame.payload.status === 'running'

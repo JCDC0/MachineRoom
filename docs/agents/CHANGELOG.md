@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Shell launches use literal directory changes and can only credit the first run that starts in their lane and project (P767).
+
 - Hidden and expired lanes stay out of the room during history replay, and lane frames carry their agent only on queued and running frames and the first log after a quiet reopen (P766).
 
 - Overflow folders clear every descendant of the ring tops (P769a).
