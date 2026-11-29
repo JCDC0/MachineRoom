@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The family tree and room agree on the top lane starter, and verified OpenCode session IDs survive a bridge restart (P768).
+
 - Shell launches use literal directory changes and can only credit the first run that starts in their lane and project (P767).
 
 - Hidden and expired lanes stay out of the room during history replay, and lane frames carry their agent only on queued and running frames and the first log after a quiet reopen (P766).

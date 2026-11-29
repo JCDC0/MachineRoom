@@ -27,10 +27,11 @@ export function isSessionTopKey(key) {
   return SESSION_TOP_KEYS.has(key)
 }
 
-export function topKeyFor({ chosenTop = '', pinned = false, laneTop = '', viewKeys = null } = {}) {
-  const drawn = viewKeys instanceof Set ? viewKeys.has(chosenTop) : Array.isArray(viewKeys) && viewKeys.includes(chosenTop)
-  if (drawn && (isSessionTopKey(chosenTop) || (pinned && chosenTop === 'orchestrator'))) return chosenTop
-  return typeof laneTop === 'string' && laneTop !== '' ? laneTop : 'orchestrator'
+export function topKeyFor({ chosenTop = '', pinned = false, mainBusy = false, laneTop = '', delegatingTop = '', latestTop = '', viewKeys = null } = {}) {
+  const drawn = (key) => viewKeys instanceof Set ? viewKeys.has(key) : Array.isArray(viewKeys) && viewKeys.includes(key)
+  if (drawn(chosenTop) && (isSessionTopKey(chosenTop) || (pinned && chosenTop === 'orchestrator'))) return chosenTop
+  if (mainBusy) return 'orchestrator'
+  return [laneTop, delegatingTop, latestTop].find((key) => isSessionTopKey(key) && drawn(key)) ?? 'orchestrator'
 }
 
 export function latestSessionTop(agents, views) {
@@ -85,27 +86,36 @@ export function delegatingSessionTop({ agents, at, windowMs = LANE_START_TOP_MS 
   return best
 }
 
+function openRun(agent) {
+  return agent?.status === 'working' || agent?.status === 'queued'
+}
+
+export function laneStarterSession(agent, agents, at, windowMs = LANE_START_TOP_MS) {
+  const startedBy = cleanStartedBy(agent?.startedBy)
+  const key = sessionKeyFor(startedBy)
+  if (!key || key === agent.key) return ''
+  const endedAt = agent.endedAt
+  const recent = Number.isFinite(endedAt) && endedAt > 0 && at >= endedAt && at - endedAt <= windowMs
+  if (!openRun(agent) && !recent) return ''
+  return sessionSawStart(key, agents.get(key)?.sessions, startedBy) ? key : ''
+}
+
 export function laneStarterTop({ agents, at, orchestratorKey = 'orchestrator', windowMs = LANE_START_TOP_MS } = {}) {
   if (!agents || typeof agents.get !== 'function') return ''
-  const own = agents.get(orchestratorKey)
-  if (own?.status === 'working' || own?.status === 'queued') return ''
+  if (openRun(agents.get(orchestratorKey))) return ''
   const now = Number.isFinite(at) ? at : 0
   let best = ''
   let bestOpen = false
   let bestAt = -Infinity
   for (const agent of agents.values()) {
-    const startedBy = cleanStartedBy(agent?.startedBy)
-    if (!startedBy) continue
-    const sessionKey = sessionKeyFor(startedBy)
-    if (!sessionKey || sessionKey === agent.key) continue
-    const session = agents.get(sessionKey)
-    if (!session || !sessionSawStart(sessionKey, session.sessions, startedBy)) continue
-    const open = agent.status === 'working' || agent.status === 'queued'
+    const sessionKey = laneStarterSession(agent, agents, now, windowMs)
+    if (!sessionKey) continue
+    const open = openRun(agent)
     const endedAt = Number.isFinite(agent.endedAt) ? agent.endedAt : 0
     const beganAt = Number.isFinite(agent.startedAt) ? agent.startedAt : endedAt
-    if (!open && !(endedAt > 0 && now >= endedAt && now - endedAt <= windowMs)) continue
     const when = open ? beganAt || endedAt : endedAt
-    if (best === '' || (open && !bestOpen) || (open === bestOpen && when > bestAt)) {
+    const newer = when > bestAt || (when === bestAt && sessionKey < best)
+    if (best === '' || (open && !bestOpen) || (open === bestOpen && newer)) {
       best = sessionKey
       bestOpen = open
       bestAt = when

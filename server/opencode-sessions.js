@@ -98,6 +98,7 @@ export function createOpencodeSessionsReader(options = {}) {
   const sent = new Map()
   const forgotten = new Map()
   const knownRows = new Map()
+  let verifiedSessionIds = new Set()
   let db = null
   let sessionStmt = null
   let sessionSinceStmt = null
@@ -263,6 +264,7 @@ export function createOpencodeSessionsReader(options = {}) {
         lastSessionUpdated: knownRows.get(id)?.time_updated ?? null,
       })
     }
+    verifiedSessionIds = new Set(included.values())
     lastSessionScanAt = at
     primed = true
   }
@@ -527,6 +529,7 @@ export function createOpencodeSessionsReader(options = {}) {
     sent.clear()
     forgotten.clear()
     knownRows.clear()
+    verifiedSessionIds.clear()
     if (db) {
       try {
         db.close()
@@ -541,6 +544,7 @@ export function createOpencodeSessionsReader(options = {}) {
     stop,
     problem: () => lastError,
     note: () => fallbackNote,
+    verifiedSessionIds: () => verifiedSessionIds,
     sessions: () => sessions,
     open: () => open,
     forgotten: () => forgotten,

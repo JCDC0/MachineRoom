@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { SESSION_HARNESSES } from '../src/harnesses/index.js'
-import { sessionSawStart } from '../src/model/laneStarter.js'
+import { isSessionTopKey, laneStarterSession, laneStarterTop, topKeyFor } from '../src/model/laneStarter.js'
 import {
   HARNESS_EFFORTS,
   HARNESS_KEYS,
@@ -252,10 +252,11 @@ export function buildFamilyNodes({
   activeLanes,
   orchestrators,
   isWorking,
-  laneStarter,
-  sessionIds,
+  laneRuns = [],
+  sessionIds = new Map(),
+  now = Date.now,
   ladder = orchestrators?.getLadder?.() ?? { subs: [] },
-  top = readTop(topFileFor(projectRoot, runsFolder)),
+  topChoice = readTopChoice(topFileFor(projectRoot, runsFolder)),
 } = {}) {
   const labelsFile = labelsFileFor(projectRoot, runsFolder)
   const labels = readLabels(labelsFile)
@@ -434,6 +435,19 @@ export function buildFamilyNodes({
     })
   }
 
+  const agents = new Map()
+  for (const run of laneRuns) {
+    if (!isHiddenLane(run.key)) agents.set(run.key, run)
+  }
+  for (const [key, sessions] of sessionIds) agents.set(key, { key, sessions })
+  const at = now()
+  const mainBusy = mainNode.working || orchAnswer?.state === 'queued'
+  const viewKeys = new Set([ORCHESTRATOR_KEY, ...sessionIds.keys()])
+  if (topChoice.pinned && isSessionTopKey(topChoice.top)) viewKeys.add(topChoice.top)
+  const top = topKeyFor({
+    chosenTop: topChoice.top, pinned: topChoice.pinned, mainBusy,
+    laneTop: laneStarterTop({ agents, at }), viewKeys,
+  })
   if (top === ORCHESTRATOR_KEY) return [mainNode, ...subNodes, ...laneNodes]
   const session = SESSION_TOPS[top]
   const sessionId = `session:${top}`
@@ -453,7 +467,7 @@ export function buildFamilyNodes({
     custom: false,
   }
   for (const node of laneNodes) {
-    if (node.parent === sessionId || !sessionSawStart(top, sessionIds?.(top), laneStarter?.(node.id))) continue
+    if (laneStarterSession(agents.get(node.id), agents, at) !== top) continue
     const parent = nodeOf.get(node.parent) ?? mainNode
     parent.children = parent.children.filter((id) => id !== node.id)
     node.parent = sessionId
@@ -516,9 +530,10 @@ export function createFamilyApi(options = {}) {
         activeLanes,
         orchestrators: orchs,
         isWorking,
-        laneStarter: options.laneStarter,
-        sessionIds: (key) => sessionIds.get(key),
-        top: choice.top,
+        laneRuns: options.laneRuns?.(),
+        sessionIds,
+        now: options.now,
+        topChoice: choice,
       })
       const keys = Object.keys(readKeys(runsDir)).sort().map((name) => ({ name }))
       const proposals = readProposals(runsDir)

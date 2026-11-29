@@ -112,6 +112,18 @@ describe('laneStarter', () => {
     agents.set('opencode-session', agent({ sessions: new Set(['s2']) }))
     expect(laneStarterTop({ agents, at: 6000 })).toBe('opencode-session')
   })
+
+  it('picks the same starter for tied runs in either roster order', () => {
+    const agents = room({
+      lane: { status: 'working', startedAt: 1000, startedBy: { harness: 'claude', session: 's1' } },
+      session: { sessions: new Set(['s1']) },
+    })
+    agents.set('opencode2', agent({ status: 'working', startedAt: 1000, startedBy: { harness: 'opencode', session: 's2' } }))
+    agents.set('opencode-session', agent({ sessions: new Set(['s2']) }))
+    const reversed = new Map([...agents].reverse())
+    expect(laneStarterTop({ agents, at: 1000 })).toBe('claude-session')
+    expect(laneStarterTop({ agents: reversed, at: 1000 })).toBe('claude-session')
+  })
 })
 
 describe('latestSessionTop', () => {
@@ -202,6 +214,24 @@ describe('delegatingSessionTop', () => {
 })
 
 describe('the chosen top', () => {
+  it('prefers a pin, busy Main and then the drawn automatic candidates in order', () => {
+    const options = {
+      chosenTop: 'orchestrator',
+      laneTop: 'opencode-session',
+      delegatingTop: 'antigravity-session',
+      latestTop: 'hermes-session',
+      viewKeys: new Set(['orchestrator', 'opencode-session', 'antigravity-session', 'hermes-session']),
+    }
+    expect(topKeyFor(options)).toBe('opencode-session')
+    expect(topKeyFor({ ...options, mainBusy: true })).toBe('orchestrator')
+    expect(topKeyFor({ ...options, pinned: true })).toBe('orchestrator')
+    expect(topKeyFor({ ...options, chosenTop: 'hermes-session', pinned: true, mainBusy: true })).toBe('hermes-session')
+    options.viewKeys.delete('opencode-session')
+    expect(topKeyFor(options)).toBe('antigravity-session')
+    options.viewKeys.delete('antigravity-session')
+    expect(topKeyFor(options)).toBe('hermes-session')
+  })
+
   it('reads a session key only', () => {
     expect(isSessionTopKey('claude-session')).toBe(true)
     expect(isSessionTopKey('opencode-session')).toBe(true)

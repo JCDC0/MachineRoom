@@ -1,6 +1,8 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createOpencodeSessionsReader } from '../server/opencode-sessions.js'
 import { familyTopOptions } from '../src/Stage.jsx'
 import { createRoom } from '../src/engine/room.js'
 import { loadAgents } from '../src/live/source.js'
@@ -8,7 +10,7 @@ import { makeTree } from '../src/model/paths.js'
 import { buildActivities } from '../src/model/pipeline.js'
 import { apply, createState } from '../src/model/state.js'
 import { getJson, readFrames, startLaneBridge } from './helpers/bridge.js'
-import { removeTempDir } from './helpers/tempRoot.js'
+import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 import { createTestDom } from './helpers/uiDom.js'
 
 vi.mock('three', async (importOriginal) => ({
@@ -213,6 +215,9 @@ it('uses the family session IDs to seat a lane starter after bridge history trim
     const pinned = await choose(session.key)
     expect(pinned.nodes.find((node) => node.id === 'opencode')?.parent).toBe(`session:${session.key}`)
     const family = await choose('')
+    expect(family.pinned).toBe(false)
+    expect(family.nodes[0].id).toBe(`session:${session.key}`)
+    expect(family.nodes.find((node) => node.id === 'opencode')?.parent).toBe(family.nodes[0].id)
     const roster = await loadAgents(url)
     const { state, push, tick } = makeRoom(roster)
     for (const activity of buildActivities(frames, { agents: roster, tree })) push(activity)
@@ -222,8 +227,73 @@ it('uses the family session IDs to seat a lane starter after bridge history trim
     tick(1)
     expect(room.setChosenTop(family.top, familyTopOptions(family))).toBe(session.key)
     expect(state.agents.get(session.key).sessions).toEqual(new Set([sessionId]))
+    expect(room.setChosenTop(family.top, { sessionIds: { [session.key]: [] } })).toBe('orchestrator')
+    expect(state.agents.get(session.key).sessions).toEqual(new Set())
   } finally {
     await started.stop()
+    removeTempDir(runsDir)
+    removeTempDir(projectRoot)
+  }
+})
+
+it('seats a running lane under its OpenCode starter after the bridge restarts', async () => {
+  const projectRoot = makeTempDir('mr-starter-project-')
+  const runsDir = makeTempDir('mr-starter-runs-')
+  const dbPath = join(runsDir, 'opencode.db')
+  const sessionKey = 'opencode-session'
+  const sessionId = 'starter'
+  const staleId = 'deleted'
+  const startedBy = { harness: 'opencode', session: sessionId }
+  const name = 'opencode-P768-20261129-120000'
+  const laneRunning = (frame) => frame.payload?.runId === `run-${name}` && frame.payload.status === 'running'
+  const db = new DatabaseSync(dbPath)
+  let started
+  try {
+    db.exec(`
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+    `)
+    const start = () => startLaneBridge({ projectRoot, runsDir, bridge: {
+      sessionsSource: { pollMs: 20, readers: [(shared) => createOpencodeSessionsReader({
+        ...shared, dbPath, idleSessionPollMs: 0, sessionPollMs: 0,
+      })] },
+    } })
+    started = await start()
+    for (const id of [sessionId, staleId]) {
+      db.prepare('INSERT INTO session_v2 VALUES (?, NULL, ?, ?, 1000)').run(id, projectRoot, id)
+      db.prepare("INSERT INTO session_message VALUES (?, ?, 'user', 1, 1000, 1000, '{}')").run(`prompt-${id}`, id)
+    }
+    writeFileSync(join(runsDir, `${name}.meta.json`), JSON.stringify({ project: projectRoot, startedBy }))
+    started.writeLog(name, '{}\n')
+    const firstFrames = await readFrames(started.url, (list) => list.some(laneRunning) &&
+      [sessionId, staleId].every((id) => list.some((frame) => frame.payload?.session === id)))
+    const roster = await loadAgents(started.url)
+    const connected = makeRoom(roster)
+    for (const activity of buildActivities(firstFrames, { agents: roster, tree })) connected.push(activity)
+    expect(room.setChosenTop('orchestrator')).toBe(sessionKey)
+    expect(connected.state.agents.get(sessionKey).sessions).toEqual(new Set([sessionId, staleId]))
+
+    await started.stop()
+    started = null
+    db.prepare('DELETE FROM session_v2 WHERE id = ?').run(staleId)
+    started = await start()
+    const restartFrames = await readFrames(started.url, (list) => list.some(laneRunning))
+    expect(restartFrames.some((frame) => frame.payload?.session)).toBe(false)
+    const { body: family } = await getJson(`${started.url}/api/family`)
+    expect(family).toMatchObject({ pinned: false, sessionIds: { [sessionKey]: [sessionId] } })
+    expect(family.nodes[0].id).toBe(`session:${sessionKey}`)
+    expect(family.nodes.find((node) => node.id === 'opencode')?.parent).toBe(family.nodes[0].id)
+    expect(room.setChosenTop(family.top, familyTopOptions(family))).toBe(sessionKey)
+    expect(connected.state.agents.get(sessionKey).sessions).toEqual(new Set([sessionId]))
+
+    room.dispose()
+    const fresh = makeRoom(roster)
+    for (const activity of buildActivities(restartFrames, { agents: roster, tree })) fresh.push(activity)
+    expect(fresh.state.agents.get(sessionKey).sessions).toBeNull()
+    expect(room.setChosenTop(family.top, familyTopOptions(family))).toBe(sessionKey)
+  } finally {
+    await started?.stop()
+    db.close()
     removeTempDir(runsDir)
     removeTempDir(projectRoot)
   }

@@ -541,10 +541,16 @@ describe('the OpenCode session reader', () => {
     expect(frames).toEqual([])
   })
 
-  it('does not replay an existing session', () => {
+  it('identifies verified roots at startup without replaying old messages', () => {
     const { dir, dbPath } = makeDatabase()
     const projectRoot = join(dir, 'project')
+    const runsFolder = join(dir, 'runs')
+    mkdirSync(runsFolder)
+    writeFileSync(join(runsFolder, 'lane.log'), '')
     addSession(dbPath, { id: 'ses-1', directory: projectRoot })
+    addSession(dbPath, { id: 'child', parent: 'ses-1', directory: projectRoot })
+    addSession(dbPath, { id: 'other', directory: `${projectRoot}-other` })
+    addSession(dbPath, { id: 'lane-session', directory: projectRoot, title: 'lane' })
     addMessage(dbPath, { id: 'm-user', sessionId: 'ses-1', type: 'user', seq: 1, time: 2000 })
     addMessage(dbPath, {
       id: 'm-assistant',
@@ -555,10 +561,11 @@ describe('the OpenCode session reader', () => {
       data: { content: [toolItem({ id: 'call-old', name: 'read', input: { path: 'src/a.js' } })] },
     })
     addMessage(dbPath, { id: 'm-idle', sessionId: 'ses-1', type: 'idle', seq: 3, time: 2002, data: { outcome: 'succeeded' } })
-    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder: join(dir, 'runs') })
+    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder })
 
     reader.tick()
     expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds()).toEqual(new Set(['ses-1']))
 
     addMessage(dbPath, { id: 'm-user-2', sessionId: 'ses-1', type: 'user', seq: 4, time: 3000 })
     reader.tick()
