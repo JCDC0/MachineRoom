@@ -158,6 +158,7 @@ describe('agentsFile and treeFile', () => {
           name: 'Hermes',
           adapterType: 'hermes_local',
           parser: 'hermes',
+          harness: 'hermes',
         },
       ],
     })
