@@ -860,3 +860,19 @@ describe('stopped Codex run flush', () => {
     expect(okActivities.find((activity) => activity.type === 'tool.end')).toMatchObject({ id: 'cmd-1', ok: true })
   })
 })
+
+it('uses edited roster and descriptor parsers for new runs', () => {
+  const tree = { rootName: 'demo', rootPath: '', files: ['src/a.js'], dirs: ['src'] }
+  const old = { id: 'a', key: 'coder', name: 'Coder', parser: 'codex', harness: 'codex' }
+  const updated = { ...old, parser: 'opencode', harness: 'opencode' }
+  for (const viaDescriptor of [false, true]) {
+    const pipeline = createPipeline({ agents: [old], tree })
+    const frame = (id, runId, type, payload) => ({ id, type, createdAt: '2026-11-20T00:00:00Z', payload: { agentId: 'a', runId, ...payload } })
+    pipeline.push(frame('one', 'r1', 'heartbeat.run.log', { stream: 'stdout', seq: 1, chunk: '{}\n' }))
+    pipeline.push(frame('end', 'r1', 'heartbeat.run.status', { status: 'succeeded' }))
+    if (!viaDescriptor) pipeline.addAgents([updated])
+    pipeline.push(frame('start', 'r2', 'heartbeat.run.status', { status: 'running', ...(viaDescriptor ? { agent: updated } : {}) }))
+    const out = pipeline.push(frame('log', 'r2', 'heartbeat.run.log', { stream: 'stdout', seq: 1, chunk: toolLine('src/a.js') + '\n' }))
+    expect(out.some((item) => item.type === 'tool.start' && item.tool === 'read')).toBe(true)
+  }
+})

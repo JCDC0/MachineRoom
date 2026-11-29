@@ -134,7 +134,7 @@ describe('AGY as a lane', () => {
   it('names the AGY agent with the process adapter the parser picker reads as AGY', () => {
     expect(agentsFile('agy', lanes)).toEqual({
       projectRoot: 'MachineRoom',
-      agents: [{ id: 'agent-agy', key: 'agy', name: 'agy', adapterType: 'process', parser: 'agy' }],
+      agents: [{ id: 'agent-agy', key: 'agy', name: 'agy', adapterType: 'process', parser: 'agy', harness: 'agy' }],
     })
   })
 
@@ -182,7 +182,7 @@ describe('Claude Code as a lane', () => {
   it('names the Claude agent with the claude_local adapter the parser picker reads as Claude', () => {
     expect(agentsFile('claude', lanes)).toEqual({
       projectRoot: 'MachineRoom',
-      agents: [{ id: 'agent-claude', key: 'claude', name: 'Claude Code', adapterType: 'claude_local', parser: 'claude' }],
+      agents: [{ id: 'agent-claude', key: 'claude', name: 'Claude Code', adapterType: 'claude_local', parser: 'claude', harness: 'claude' }],
     })
   })
 
@@ -303,4 +303,11 @@ describe('player', () => {
     expect(afterSoleFail).toMatchObject({ status: 'working', openCalls: 0, tool: '' })
     expect(agentStateWord(afterSoleFail)).toEqual({ word: 'thinking', tool: '', command: '' })
   })
+})
+
+it('records the edited lane harness', () => {
+  const lane = { name: 'Coder', worktree: 'demo', cli: { harness: 'codex' } }
+  expect(agentsFile('coder', { coder: lane }).agents[0].harness).toBe('codex')
+  lane.cli.harness = 'opencode'
+  expect(agentsFile('coder', { coder: lane }).agents[0]).toMatchObject({ parser: 'opencode', harness: 'opencode' })
 })

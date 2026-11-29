@@ -189,6 +189,7 @@ export function agentsFile(lane, lanes) {
         name: entry.name ?? key,
         adapterType,
         parser: harness,
+        harness,
       },
     ],
   }
