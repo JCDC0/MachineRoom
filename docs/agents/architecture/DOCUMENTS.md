@@ -119,6 +119,7 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-11-REVIEW-61.md`: history. The P604 review of the control route caches and the build split P602 and P603, read from the code and the merge diffs, with its fixes in P605.
 - `AUDIT-2026-11-REVIEW-62.md`: history. The P619 review of eight merges at `f8854bba`, with eleven findings fixed by P620 to P624.
 - `AUDIT-2026-11-REVIEW-63.md`: history. The P626 review of P620 to P624, which closes most of review 62 and finds 8 smaller issues.
+- `AUDIT-2026-11-REVIEW-80.md`: history. The P776 review by GPT-6.2 Sol of `b66142a4..af8bd1eb`, with 18 findings and the orchestrator's corrections (4 and 18 superseded by P775b).
 - `AUDIT-2026-11-RUNNER.md`: history. The November 2026 hunt of the runner, worktrees, reviews and merges.
 - `AUDIT-2026-11-SUMMARY.md`: plan. The five November 2026 audits ranked and checked, with the features, the design changes that need the owner and the proposed briefs.
 - `AUDIT-2026-11-SWEEP-S1.md`: history. The P506 sweep of the bridge, with six findings fixed by P514 to P516.
