@@ -10,12 +10,12 @@ How to read this file: `Where things stand`, `Rules`, `Session start` and `The l
 
 Rewrite this section at every merge and before you end a session. Keep it under ten lines: what is pushed, what is unpushed, what runs, what waits on the owner, what is next.
 
-- 2026-11-30, handoff from Claude to AGY: main is `d2435aa4`, pushed, full suite 9808 passed, CI green on Ubuntu and Windows. Nothing runs. Every lane worktree is clean and detached.
-- Fleet: `claude` (Claude Code, `claude-opus-5-5`; the harness passes no effort flag, so the owner's Claude Code effort setting applies; start it with `--mode auto`, never with the skip flag), `codex3` (GPT-6.2 Sol, reviews and judgement), `codex2` (GPT-6.1 Terra, exact code briefs; it stops early on scope, so finish a stopped run on Sol with `--continue-from`). No native lanes and no Hermes (they share the native key). AGY lanes only with the owner's word. Codex hit its usage limit on 2026-11-29 and AGY its credits.
+- 2026-12-01, role swap (the owner's word): AGY (Gemini 4 Neon High) leads from the main checkout. `codex3` (GPT-6.2 Sol, high) is the sub orchestrator: reviews, audits, defect triage, brief decomposition and finishing stopped runs with `--continue-from`. `claude` (Claude Code, `claude-opus-5-5`, high) is the primary coder: start it with `--mode auto`, never the skip flag. Coder pool: `codex2` (GPT-6.1 Terra, exact code briefs) and any coder the owner adds in conversation. AGY lanes only with the owner's word. No native lanes, no Hermes, OpenCode retired.
+- State: main holds review 80 (`AUDIT-2026-11-REVIEW-80.md`, landed from `.worktrees/codex3` with corrections) and the rules below, unpushed. Nothing runs. Every lane worktree is clean and detached. Codex hit its usage limit on 2026-11-29 and AGY its credits.
 - Start a lane from the main checkout, a few seconds apart, in the background: set `MACHINEROOM_RUNS` to `%LOCALAPPDATA%\MachineRoom\testbench` and `MACHINEROOM_LANES_DIR` to `docs/agents`, then `npm run -s run-lane -- LANE BRIEF`. Runs started this way do not wake the bench orchestrator. The bench room: `node bin/machine-room.mjs up --lanes --sessions --no-open --port 5193` with the same two variables, after `npm run build`.
-- Next, in order: (1) rerun P776 (review 80 of `b66142a4..af8bd1eb`) on `codex3` and P774b (test audit 5, second part) on `codex2`; both stopped at the Codex limit and wrote nothing. (2) Brief the fixes for docs audit 7 (`AUDIT-2026-11-DOCS-7.md`, 21 contradicted sentences, none fixed yet). (3) Check P775b by eye with four or more live lanes at 1536 by 864: labels that would cover each other fade, the focused or pointed agent keeps its labels, the hub radius is 450 (only replays I and E were seen); then retake `docs/images/team.jpg`, which still shows the old titles.
+- Next, in order (also in `PLAN.md`): (1) Batch 1 in parallel: `claude` on the review 80 launch, stop and parser fixes (findings 1, 2, 7, 9, 14, 15) and `codex3` on P774b. (2) Batch 2 in parallel: `claude` on findings 3, 5 and 12 (with 13, 8, 10 and 11 where the files are open) and the docs audit 7 fixes (`AUDIT-2026-11-DOCS-7.md`). (3) P775b by eye at 1536 by 864 with four or more live lanes, then retake `docs/images/team.jpg`. (4) Review 81 on `codex3`.
 - Known: one Windows CI run timed out in `tests/lane-send.test.jsx` (continuation CLI invocation) on untouched code; rerun before chasing it. A full suite in a lane worktree counts about 7,000 tests against about 9,800 in the main checkout with the same files: compare counts in one checkout only.
-- Waiting on the owner: P725 (messages to a working orchestrator follow the interrupt setting; plan only). Review 77 finding 10 is deferred (Hermes has no delegation link). `src/Stage.jsx` and `src/App.jsx` are forbidden to every lane, `claude` included; the previous orchestrator edited them by hand, so ask the owner whether `claude` may take them.
+- Waiting on the owner: whether `claude` may edit `src/Stage.jsx` and `src/App.jsx` (forbidden to every lane today, so the lead edits them by hand; changing it means `lanes.json` and the tests that read it), which extra coders to activate, P725 (plan only), and a push. Review 77 finding 10 is deferred (Hermes has no delegation link).
 - Push: the owner gave a standing yes for this work. A new session asks again.
 
 ## Rules
@@ -43,6 +43,9 @@ Ask the owner first:
 Always:
 
 - Code goes to lanes as briefs. Your own edits are docs, briefs and review fixes of a few lines; a larger finding goes back to a lane.
+- Overlap the sub orchestrator's read-only work (reviews, audits, brief decomposition) with coder work on separate `Files:` lists, so neither waits (2026-12-01).
+- Join tightly coupled findings of one subsystem into one brief, not many small ones that each pay for a start, a review and a merge (2026-12-01).
+- A review or audit by the sub orchestrator ends with `## Proposed briefs` grouped by separate `Files:` sets, so you can check each finding against the code and dispatch in one step (2026-12-01).
 - Keep the fleet in `Where things stand` busy: when a lane ends, review it, merge it and give it its next brief at once. Run more lanes than that list only at the owner's word.
 - On a merge run only the tests of the changed files. The full suite runs once before a push.
 - `codex3` (Sol) reviews each merged batch as a numbered review before the owner is asked for a push, and you read each finding back against the code.
@@ -140,7 +143,7 @@ Step 7. Report: what merged, the grade, minutes and cost, what runs now, and wha
 
 Step 8. Push, only at the owner's yes for that push.
 
-1. An OpenCode lane reviews the merged batch: a Q brief with the merge diffs, at most 10 findings in a new `AUDIT-...-REVIEW-N.md`. Read each finding back and brief the fixes.
+1. The sub orchestrator (`codex3`) reviews the merged batch: a Q brief with the merge diffs, at most 10 findings in a new `AUDIT-...-REVIEW-N.md`. Read each finding back and brief the fixes.
 2. `node scripts/test.mjs` (the same as `npm test`), `npm run build`, `npm run pack-check`.
 3. `npm run history-audit -- --from origin/main` must show no finding.
 4. Ask the owner. On a yes: `git push origin refs/heads/main:refs/heads/main`.
@@ -150,7 +153,7 @@ Step 8. Push, only at the owner's yes for that push.
 
 - Search `TASKS.md` and the archive for the id before you name a brief.
 - One paragraph, then three to five numbered steps. The title names the owner lane. Say what and why, the exact sentences for refusals and UI text, the names and budgets, and each test by what it proves.
-- Start with what to read and no more: `Read no part of TASKS.md beyond this brief`. Add `Use no subagents`, `Commit each step as you finish it` and `stop starting new work at minute N`. A usual OpenCode run ends in about 13 minutes.
+- Start with what to read and no more: `Read no part of TASKS.md beyond this brief`. Add `Use no subagents`, `Commit each step as you finish it` and `stop starting new work at minute N`. Size each brief for one focused pass of about 15 to 35 minutes, with explicit `Files:` and tests that fail when the change is undone.
 - End with `Files:`. One set of files per lane in a round, and name the files other lanes hold. Two briefs that need the same file run one after the other.
 - A UI brief names the by-eye checks and the window sizes. A brief that spends money or writes to another service says it needs the owner's yes.
 - A brief that runs long commands says `run every command in the foreground`. A lane that ends its turn while its own command still runs leaves nothing.
@@ -166,7 +169,7 @@ Step 8. Push, only at the owner's yes for that push.
 - A heredoc can eat backslashes and breaks on an apostrophe. Write a file that holds Windows paths with a tool.
 - Never type a git command that switches the main checkout (`git checkout NAME --`, `git switch`), never use a bare `git stash`, and never `cd` into a lane worktree: use `git -C .worktrees/LANE`.
 - The built-in browser pane and a window in the background draw about one frame a second. A frame time is real only with the owner's Brave window in front: ask for it. Reading text and the DOM works at any time.
-- Give reviews, full suites and flaky-test hunts to an OpenCode lane. Join output-heavy commands with `| Select-Object -Last 5`: a passing check needs one line.
+- Give reviews, audits and brief decomposition to `codex3`, and multi-file code that needs real test and process runs to `claude`. Join output-heavy commands with `| Select-Object -Last 5`: a passing check needs one line.
 
 ## When things go wrong
 
@@ -207,9 +210,9 @@ Then do the review yourself. A PASS is not a review.
 
 | Lane | Model | Owns |
 | --- | --- | --- |
-| Orchestrator (main checkout) | Antigravity, Gemini 4 Neon High (since 2026-11-30) | `docs/agents/**`, merges, versions |
-| `claude` (`.worktrees\claude`, made on its first run) | Claude Code, `claude-opus-5-5` | code briefs, the engine and UI included, in its own worktree; it commits on its branch and runs its own tests |
-| `codex3`, `codex2` (`.worktrees\codex3`, `codex2`) | GPT-6.2 Sol, GPT-6.1 Terra, high | Sol: reviews, audits and judgement; Terra: code briefs with exact steps. Their sandbox keeps git read-only, so the runner commits the brief's Files: every brief names every file it may touch, its tests included, and carries the full "Codex sandbox:" note |
+| Lead orchestrator (main checkout) | Antigravity, Gemini 4 Neon High (since 2026-11-30) | planning, rules, briefs, `docs/agents/**`, merges, by-eye checks, versions |
+| `claude` (`.worktrees\claude`, made on its first run) | Claude Code, `claude-opus-5-5`, high | primary coder: code briefs, the engine and UI included, in its own worktree; it commits on its branch and runs its own tests |
+| `codex3`, `codex2` (`.worktrees\codex3`, `codex2`) | GPT-6.2 Sol, GPT-6.1 Terra, high | `codex3` is the sub orchestrator: reviews, audits, judgement and brief decomposition; `codex2` is a coder: code briefs with exact steps. Coders the owner adds join this row. Their sandbox keeps git read-only, so the runner commits the brief's Files: every brief names every file it may touch, its tests included, and carries the full "Codex sandbox:" note |
 | `agy`, `agy2`, `agy3`, `agy-5` | Gemini | no lane work without the owner's word: AGY run under another orchestrator risks the owner's account |
 | `opencode` to `opencode10`, the native lanes, `hermes` | | retired or off; the runner refuses the retired ones |
 
@@ -259,6 +262,7 @@ Lane habits:
 - AGY adds aliases and extra forms nobody asked for. Cut them at the merge, with the tests that read them.
 - AGY often uses an old version prefix in its commit. Renumber when you merge.
 - Codex in its sandbox cannot write git, cannot run vitest (Vite writes into the main checkout's `node_modules`) and cannot start the processes the stop tests start. Its test report means nothing: run the tests yourself before you grade it. Brief it work that does not need a test run to be right, or say in the brief that the orchestrator runs them.
+- A Codex run that stops at the usage limit can leave a finished untracked report in its worktree, since the runner commits only on a clean end: run `git -C .worktrees/LANE status --short` before you rerun it (review 80, 2026-12-01).
 - AGY on Flash has skipped by-eye checks and left races. Name the checks in the brief and have the owner look.
 - A chain of lane runs branches each run from main as it was when the run started, so an earlier run may fix the same thing its own way. Keep main's copy.
 
