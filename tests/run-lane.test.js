@@ -3464,6 +3464,43 @@ describe('run-lane session attribution', () => {
     }
   })
 
+  it('keeps a startedBy written to the sidecar while the harness runs when it saves the session id', async () => {
+    const folder = makeTempDir('mr-lane-session-keep-')
+    const name = 'hermes-keep-run'
+    const metaPath = join(folder, `${name}.meta.json`)
+    const script = join(folder, 'fake-harness.mjs')
+    writeFileSync(script, [
+      "import { readFileSync, writeFileSync } from 'node:fs'",
+      `const file = ${JSON.stringify(metaPath)}`,
+      "const meta = JSON.parse(readFileSync(file, 'utf8'))",
+      "writeFileSync(file, JSON.stringify({ ...meta, startedBy: { harness: 'claude', session: 'starter-1' } }))",
+      "console.error('Session: 20261126_123456_a1b2c3')",
+      'process.exit(0)',
+      '',
+    ].join('\n'))
+    const command = vi.spyOn(harnessByKey.hermes, 'command').mockReturnValue({
+      file: process.execPath, args: [script], cwd: folder,
+    })
+    vi.stubEnv('MACHINEROOM_RUNS', folder)
+    vi.stubEnv('HERMES_HOME', join(folder, 'hermes'))
+    try {
+      const lane = { name: 'hermes', worktree: folder, cli: { harness: 'hermes', bin: process.execPath } }
+      await startLane({
+        options: { lane: 'hermes', minutes: 1 },
+        lane, lanes: { hermes: lane }, wanted: [], prompt: 'task', name, logPath: join(folder, `${name}.log`),
+        project: folder, task: 'task', usageFile: join(folder, `${name}.usage.json`),
+      })
+      expect(JSON.parse(readFileSync(metaPath, 'utf8'))).toMatchObject({
+        sessionId: '20261126_123456_a1b2c3',
+        startedBy: { harness: 'claude', session: 'starter-1' },
+      })
+    } finally {
+      command.mockRestore()
+      vi.unstubAllEnvs()
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
   it('reads the Claude Code and OpenCode session variables', () => {
     expect(sessionStartedBy({ CLAUDE_CODE_SESSION_ID: 'c1', OPENCODE_SESSION_ID: 'o1' })).toEqual({ harness: 'claude', session: 'c1' })
     expect(sessionStartedBy({ OPENCODE_SESSION_ID: 'o1' })).toEqual({ harness: 'opencode', session: 'o1' })

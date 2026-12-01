@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep a run's starter when the runner saves its session id, and match shell launches after a failed cd by newline or PowerShell semicolon (task P785).
 - Add review 81 of P775b, P774b and P777 to P782 with orchestrator corrections (task P783).
 - Track delegating outside sessions on the bridge for family top agreement, carry recorded run parser to the browser pipeline, and fade overlapping agent titles and lower label pairs independently (task P782).
 - Skip hidden finished lanes when seating the room top, guard frame-made views against stale roster polls, preserve roster model on omitted updates, and keep a 13th id-less MCP node on open (task P779).
