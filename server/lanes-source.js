@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, renameSync, statSync, watch } from 'node:fs'
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, renameSync, statSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
@@ -29,6 +29,7 @@ const DEFAULT_FULL_LIST_MS = 60 * 1000
 const DEFAULT_LAGGING_DROP_MS = 60 * 60 * 1000
 const META_GRACE_MS = 10 * 1000
 const LANE_START_WINDOW_MS = 60 * 1000
+const CHECKOUT_MISS_RETRY_MS = 60 * 1000
 const READ_CHUNK = 64 * 1024
 const MAX_PARTIAL = 8 * 1024 * 1024
 const QUIET_KEPT = 50
@@ -191,8 +192,8 @@ export function mainCheckoutOf(folder) {
     }).trim()
     if (!common) return ''
     return dirname(resolve(folder, common))
-  } catch {
-    return null
+  } catch (error) {
+    return error?.code === 'ETIMEDOUT' || error?.signal ? null : false
   }
 }
 
@@ -366,12 +367,15 @@ function shellDirectory(args, cwd) {
 export function laneCommandsFromShell(command, cwd) {
   if (typeof command !== 'string') return []
   const launches = []
-  const parts = command.match(/(?:[^"'&|;\r\n]|"(?:\\.|[^"\\])*"|'[^']*')+|\|\|?/g) ?? []
+  const parts = command.match(/(?:[^"'&|;\r\n]|"(?:\\.|[^"\\])*"|'[^']*')+|\|\|?|&&?|;|[\r\n]+/g) ?? []
   let directory = cwd
   let changedDirectory = false
+  let afterChange = false
   for (const part of parts) {
-    if (part === '|' || part === '||') {
-      if (changedDirectory) directory = null
+    if (/^(?:\|\|?|&&?|;|[\r\n]+)$/.test(part)) {
+      if ((part === '|' || part === '||') && changedDirectory) directory = null
+      if (afterChange && part !== '&&' && !/^[\r\n]/.test(part)) directory = null
+      afterChange = false
       continue
     }
     const tokens = part.match(/(?:[^\s"']|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []
@@ -379,6 +383,7 @@ export function laneCommandsFromShell(command, cwd) {
     if (SHELL_DIRECTORY_COMMANDS.has(program) || program === 'popd' || program === 'pop-location') {
       directory = SHELL_DIRECTORY_COMMANDS.has(program) ? shellDirectory(tokens.slice(1), directory) : null
       changedDirectory = true
+      afterChange = true
       continue
     }
     if (!directory) continue
@@ -471,6 +476,7 @@ export function createLanesSource(options = {}) {
   const worktreeRunsShown = !roomRoot || worktreeRoots.has(pathKey(roomRoot))
   let roomCheckout = roomRoot ? checkoutOf(roomRoot) : ''
   const sameRepo = new Map()
+  const checkoutMisses = new Map()
   const quietMs = Number(options.quietMs ?? DEFAULT_QUIET_MS)
   const pollMs = Number(options.pollMs ?? DEFAULT_POLL_MS)
   const scanMs = Number(options.scanMs ?? DEFAULT_SCAN_MS)
@@ -596,8 +602,11 @@ export function createLanesSource(options = {}) {
     if (!roomCheckout) return null
     const key = pathKey(project)
     if (!sameRepo.has(key)) {
+      if (now() - (checkoutMisses.get(key) ?? -Infinity) < CHECKOUT_MISS_RETRY_MS) return null
       const checkout = checkoutOf(project)
+      if (checkout === false) checkoutMisses.set(key, now())
       if (!checkout) return null
+      checkoutMisses.delete(key)
       sameRepo.set(key, pathKey(checkout) === pathKey(roomCheckout))
     }
     return sameRepo.get(key)
@@ -656,24 +665,43 @@ export function createLanesSource(options = {}) {
       briefs: (entry.briefs ?? []).map((id) => id.toUpperCase()),
     }
     let match = null
+    let busy = false
     for (const run of [...active.values(), ...quiet.values()]) {
-      if (commandPrecedesRun(command, run) && (!match || run.startedAt < match.startedAt)) match = run
+      if (commandPrecedesRun(command, run)) {
+        if (!match || run.startedAt < match.startedAt) match = run
+      } else if (active.has(run.key) && run.slot === command.slot) {
+        busy = true
+      }
     }
     const closedStart = closedLaneStarts.get(command.slot)
     if (closedStart >= command.at && (!match || closedStart <= match.startedAt)) return
     if (!match) {
-      laneCommands.push(command)
+      if (!busy) laneCommands.push(command)
     } else if (!match.startedBy && commandMatchesRun(command, match)) {
       const { harness, session } = command
       match.startedBy = match.base.startedBy = { harness, session }
-      if (active.has(match.key)) {
-        emit({
-          type: 'heartbeat.run.starter',
-          companyId: match.companyId,
-          createdAt: iso(at),
-          payload: { ...match.base },
-        })
-      }
+      emit({
+        type: 'heartbeat.run.starter',
+        companyId: match.companyId,
+        createdAt: iso(at),
+        payload: { ...match.base },
+      })
+      saveStarter(match.path, match.startedBy)
+    }
+  }
+
+  function saveStarter(logPath, startedBy) {
+    const path = String(logPath).replace(/\.log$/i, '.meta.json')
+    const temp = `${path}.${process.pid}.${now()}.tmp`
+    try {
+      const meta = JSON.parse(readFileSync(path, 'utf8'))
+      if (!meta || typeof meta !== 'object' || Array.isArray(meta) || meta.startedBy) return
+      writeFileSync(temp, `${JSON.stringify({ ...meta, startedBy })}\n`)
+      renameSync(temp, path)
+    } catch {
+      try {
+        rmSync(temp, { force: true })
+      } catch {}
     }
   }
 
@@ -691,7 +719,7 @@ export function createLanesSource(options = {}) {
     })
   }
 
-  function beginRun(name, path, agent, { keepPaths, project, briefs, startedBy, record }) {
+  function beginRun(name, path, agent, { keepPaths, project, briefs, startedBy, record, harness }) {
     const recordedStart = Date.parse(record?.startedAt)
     const recordedEnd = Date.parse(record?.finishedAt)
     const current = now()
@@ -706,6 +734,7 @@ export function createLanesSource(options = {}) {
       path,
       key: pathKey(path),
       agent,
+      parser: HARNESSES.some(({ key }) => key === harness) ? harness : agent.parser,
       project,
       slot: laneSlot(agent.key, project),
       briefs: briefs?.map((id) => id.toUpperCase()),
@@ -720,7 +749,7 @@ export function createLanesSource(options = {}) {
       buffer: '',
       decoder: new StringDecoder('utf8'),
       skipLine: false,
-      feed: createRunLineReader(agent.parser),
+      feed: null,
       rewrite: keepPaths ? (line) => line : rewriter(project || currentLanes()[agent.key]?.worktree, roomRoot),
       readLines: 0,
       threadId: '',
@@ -737,6 +766,7 @@ export function createLanesSource(options = {}) {
       recordedEnd,
       describeNextLog: false,
     }
+    run.feed = createRunLineReader(run.parser)
     if (!record) options.readLaneCommands?.()
     if (run.trackStart) {
       const starter = takeLaneStarter(run)
@@ -811,6 +841,7 @@ export function createLanesSource(options = {}) {
         briefs: meta?.briefs,
         startedBy: meta?.startedBy ?? null,
         record: getRecords().get(key),
+        harness: meta?.harness,
       })
     }
   }
@@ -931,7 +962,7 @@ export function createLanesSource(options = {}) {
     run.buffer = ''
     run.skipLine = false
     run.decoder = new StringDecoder('utf8')
-    run.feed = createRunLineReader(run.agent.parser)
+    run.feed = createRunLineReader(run.parser)
     run.readLines = 0
     run.plainLines = []
   }
@@ -1239,6 +1270,7 @@ export function createLanesSource(options = {}) {
     seen.clear()
     waitingMeta.clear()
     sameRepo.clear()
+    checkoutMisses.clear()
     pendingChecks.clear()
     lastFolderStamp = null
     lastListAt = 0

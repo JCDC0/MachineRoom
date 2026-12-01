@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
-import { KILL_TIMEOUT_MS, WINDOWS_LIST_COMMAND, descendantProcesses, isCreatedAfterLock, isLockHolderStale, isRunnerCommand, killTree, leftoverProcesses, listProcesses, parseProcessList, processListCommand, sampleProcesses, treeSpawnOptions } from '../server/processTree.js'
+import { KILL_TIMEOUT_MS, WINDOWS_LIST_COMMAND, descendantProcesses, isCreatedAfterLock, isLockHolderStale, isRunnerCommand, killTree, leftoverProcesses, listProcesses, listProcessesAsync, parseProcessList, processListCommand, sampleProcesses, treeSpawnOptions } from '../server/processTree.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
 vi.mock('node:child_process', { spy: true })
@@ -313,6 +313,19 @@ describe('listProcesses', () => {
       killTree(child)
     }
   }, 30000)
+
+  it('lists the same rows without blocking and passes its timeout to the query', async () => {
+    const stdout = JSON.stringify([{ ProcessId: 7, ParentProcessId: 1, CommandLine: 'node a.js', CreationDate: 5 }])
+    const calls = []
+    const run = (file, args, options, done) => {
+      calls.push({ file, args, timeout: options.timeout })
+      setTimeout(() => done(null, stdout), 0)
+    }
+    const syncRun = () => ({ status: 0, stdout })
+    expect(await listProcessesAsync({ platform: 'win32', run, timeout: 1234 })).toEqual(listProcesses({ platform: 'win32', run: syncRun }))
+    expect(calls).toEqual([{ ...processListCommand('win32'), timeout: 1234 }])
+    expect(await listProcessesAsync({ platform: 'win32', run: (file, args, options, done) => done(new Error('timed out'), stdout) })).toEqual([])
+  })
 
   it.runIf(process.platform === 'linux')('reads the short Linux snapshot with a creation time for a known child', async () => {
     const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })

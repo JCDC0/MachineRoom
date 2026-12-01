@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Drop busy shell launches, honour failed directory changes, emit and persist late quiet starters, parse reopened logs by recorded harness, back off deleted worktree git checks, and bound async stop-tree process queries (task P777).
 - Finish test audit 5 across the remaining 15 merges from P746 to P760, finding one test gap on pipeline flush descriptors (task P774b).
 - Align the architecture docs, DESIGN-PANELS and README with current code, covering all 21 docs audit 7 findings and 12 undocumented behaviors since P625 (task P778).
 - Agent labels that would cover each other fade instead, the focused or pointed agent always shows its labels, and the hub ring's radius is 450 instead of 300 (P775b, the owner's word; P775's lifted labels were reverted).

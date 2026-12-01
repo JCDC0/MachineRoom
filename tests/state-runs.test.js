@@ -72,6 +72,17 @@ describe('two runs of one agent', () => {
     expect(state.agents.get('opencode~2')).toMatchObject({ status: 'done', endedAt: 3 })
   })
 
+  it('applies a late starter to the current run after it ended, and not to an older run', () => {
+    const state = createState(tree, agents)
+    const startedBy = { harness: 'agy', session: 's1' }
+    apply(state, start('r1', 1))
+    apply(state, runEnd('r1', true, 2))
+    apply(state, { type: 'run.starter', agent: 'opencode', runId: 'r0', startedBy: { harness: 'codex', session: 's0' }, time: 3, order: 3 })
+    apply(state, { type: 'run.starter', agent: 'opencode', runId: 'r1', startedBy, time: 4, order: 4 })
+
+    expect(state.agents.get('opencode')).toMatchObject({ status: 'done', runId: 'r1', startedBy })
+  })
+
   it('still ends a run that never started on the agent', () => {
     const state = createState(tree, [{ key: 'opencode', name: 'OpenCode' }])
     apply(state, runEnd('r9', false, 4))
