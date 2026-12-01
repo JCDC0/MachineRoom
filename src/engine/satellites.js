@@ -214,11 +214,11 @@ export function createSatellites(scene) {
     node.label.material.dispose()
   }
 
-  function trimIdleNodes(limit = MAX_MCP_NODES) {
+  function trimIdleNodes(limit = MAX_MCP_NODES, keep = null) {
     if (nodes.size <= limit) return
     for (const [key, entry] of nodes) {
       if (nodes.size <= limit) break
-      if (entry.activeCalls.size > 0) continue
+      if (entry.activeCalls.size > 0 || entry === keep) continue
       disposeNode(entry)
       nodes.delete(key)
     }
@@ -307,7 +307,7 @@ export function createSatellites(scene) {
       node.traced = true
       applyNodeVisual(node)
     }
-    trimIdleNodes(MAX_MCP_NODES)
+    trimIdleNodes(MAX_MCP_NODES, node)
     return { node, isNew }
   }
 
