@@ -308,7 +308,7 @@ export function apply(state, activity) {
       say(agent, `run ${String(activity.runId).slice(0, 4)} started`, 'dim')
       break
     case 'run.starter':
-      if (agent.runId === activity.runId && agent.endedAt === 0) agent.startedBy ??= activity.startedBy
+      if (agent.runId === activity.runId) agent.startedBy ??= activity.startedBy
       break
     case 'tool.start': {
       const touches = Array.isArray(activity.touches) ? activity.touches : []

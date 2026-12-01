@@ -1480,7 +1480,7 @@ describe('the lane source carries the session that started a run', () => {
 
   it('follows successive literal directory changes for worktree launches', () => {
     const cwd = resolve('project-a')
-    expect(laneCommandsFromShell('cd ../project-b; Set-Location ./nested; npm run run-lane -- codex --project . --queue queue.txt --worktree', cwd))
+    expect(laneCommandsFromShell('cd ../project-b && Set-Location ./nested\nnpm run run-lane -- codex --project . --queue queue.txt --worktree', cwd))
       .toEqual([{ lane: 'codex', briefs: [], project: resolve(cwd, '../project-b/nested/.worktrees/codex') }])
   })
 
@@ -1488,6 +1488,15 @@ describe('the lane source carries the session that started a run', () => {
     const cwd = resolve('project-a')
     expect(laneCommandsFromShell(`cd ${folder} && cd ./nested && node run-lane.mjs codex --project . --task "Read files"`, cwd))
       .toEqual([])
+  })
+
+  it('credits a directory change only when the next part runs after it succeeded', () => {
+    const cwd = resolve('project-a')
+    const launch = { lane: 'codex', briefs: ['P7'], project: resolve(cwd, 'dir') }
+    expect(laneCommandsFromShell('cd missing; npm run run-lane -- codex P7', cwd)).toEqual([])
+    expect(laneCommandsFromShell('cd missing || npm run run-lane -- codex P7', cwd)).toEqual([])
+    expect(laneCommandsFromShell('cd dir && npm run run-lane -- codex P7', cwd)).toEqual([launch])
+    expect(laneCommandsFromShell('cd dir\r\nnpm run run-lane -- codex P7', cwd)).toEqual([launch])
   })
 
   it('skips a launch after a pushd stack rotation', () => {
@@ -1564,6 +1573,69 @@ describe('the lane source carries the session that started a run', () => {
       const next = await waitFor(() => source.openRuns().find((run) => run.name === manual), { what: 'the manual run' })
       expect(next.startedBy).toBeUndefined()
     }
+  })
+
+  it('drops a launch refused while the lane was busy so it does not claim a later manual run', async () => {
+    const runs = tempDir()
+    const projectRoot = tempDir()
+    let time = Date.now()
+    const { source, frames } = startSource({ runs, projectRoot, lanes: { opencode: realLanes.opencode }, now: () => time })
+    const busy = 'opencode-P7-20261126-120000'
+    const log = join(runs, `${busy}.log`)
+    writeFileSync(join(runs, `${busy}.meta.json`), JSON.stringify({ briefs: ['P7'] }))
+    writeFileSync(log, '{}\n')
+    await waitFor(() => source.openRuns()[0], { what: 'the busy run' })
+    time += 1000
+    source.rememberLaneCommand({ harness: 'hermes', session: 'refused', lane: 'opencode', briefs: ['P7'], at: time })
+    writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({ log, exitCode: 0 })}\n`)
+    await waitFor(() => endFrame(frames), { what: 'the busy run to end' })
+
+    time += 1000
+    const manual = 'opencode-P7-20261126-120002'
+    writeFileSync(join(runs, `${manual}.meta.json`), JSON.stringify({ briefs: ['P7'] }))
+    writeFileSync(join(runs, `${manual}.log`), '{}\n')
+    const next = await waitFor(() => source.openRuns().find((run) => run.name === manual), { what: 'the manual run' })
+    expect(next.startedBy).toBeUndefined()
+  })
+
+  it('emits, applies and saves a late starter for a run that went quiet', async () => {
+    const runs = tempDir()
+    const projectRoot = tempDir()
+    const lanes = { opencode: realLanes.opencode }
+    const startedBy = { harness: 'agy', session: 'session-a' }
+    const at = Date.now()
+    const { source, frames } = startSource({ runs, projectRoot, lanes, quietMs: 50 })
+    const name = 'opencode-project-20261126-120000'
+    const metaPath = join(runs, `${name}.meta.json`)
+    writeFileSync(metaPath, JSON.stringify({ project: projectRoot }))
+    writeFileSync(join(runs, `${name}.log`), `${toolLine('src/a.js')}\n`)
+    await waitFor(() => endFrame(frames), { what: 'the run to go quiet' })
+
+    const offset = frames.length
+    source.rememberLaneCommand({ ...startedBy, lane: 'opencode', project: projectRoot, at: at - 1000 })
+    const late = frames.slice(offset)
+    expect(late.map(({ type }) => type)).toEqual(['heartbeat.run.starter'])
+    expect(late[0].payload).toMatchObject({ runId: `run-${name}`, startedBy })
+    expect(JSON.parse(readFileSync(metaPath, 'utf8'))).toEqual({ project: projectRoot, startedBy })
+
+    const tree = makeTree({ root: basename(projectRoot), files: ['src/a.js'] })
+    const pipeline = createPipeline({ agents: source.agents, tree })
+    const state = createState(tree, source.agents)
+    for (const frame of frames) for (const activity of pipeline.push(frame)) apply(state, activity)
+    expect(state.agents.get('opencode')).toMatchObject({ runId: `run-${name}`, startedBy })
+    expect(state.agents.get('opencode').endedAt).toBeGreaterThan(0)
+  })
+
+  it('parses a Codex log with the Codex reader after its lane was edited to OpenCode', async () => {
+    const runs = tempDir()
+    const projectRoot = tempDir()
+    const { frames } = startSource({ runs, projectRoot, lanes: { codex: realLanes.opencode } })
+    const name = 'codex-project-20261126-120000'
+    writeFileSync(join(runs, `${name}.meta.json`), JSON.stringify({ project: projectRoot, lane: 'codex', harness: 'codex' }))
+    writeFileSync(join(runs, `${name}.log`), '{"type":"item.completed","item":{"id":"one","type":"command_execution","command":"node -v","exit_code":0}}\n')
+    const log = await waitFor(() => logFrames(frames)[0], { what: 'the Codex log line' })
+    expect(log.payload.chunk).toContain('command_execution')
+    expect(log.payload.agentId).toBe('agent-codex')
   })
 
   it('takes the newest matching command and drops older entries at the first start', async () => {
