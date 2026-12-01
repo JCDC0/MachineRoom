@@ -254,6 +254,7 @@ export function buildFamilyNodes({
   isWorking,
   laneRuns = [],
   sessionIds = new Map(),
+  delegatingTop = '',
   now = Date.now,
   ladder = orchestrators?.getLadder?.() ?? { subs: [] },
   topChoice = readTopChoice(topFileFor(projectRoot, runsFolder)),
@@ -446,7 +447,7 @@ export function buildFamilyNodes({
   if (topChoice.pinned && isSessionTopKey(topChoice.top)) viewKeys.add(topChoice.top)
   const top = topKeyFor({
     chosenTop: topChoice.top, pinned: topChoice.pinned, mainBusy,
-    laneTop: laneStarterTop({ agents, at }), viewKeys,
+    laneTop: laneStarterTop({ agents, at }), delegatingTop, viewKeys,
   })
   if (top === ORCHESTRATOR_KEY) return [mainNode, ...subNodes, ...laneNodes]
   const session = SESSION_TOPS[top]
@@ -532,6 +533,7 @@ export function createFamilyApi(options = {}) {
         isWorking,
         laneRuns: options.laneRuns?.(),
         sessionIds,
+        delegatingTop: options.delegatingTop?.() ?? '',
         now: options.now,
         topChoice: choice,
       })
