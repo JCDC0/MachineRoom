@@ -1,6 +1,6 @@
 # Orchestrator guide
 
-Since 2026-11-30 the orchestrator is Antigravity (AGY, Gemini 4 Neon High), in the main checkout `C:\GitHub\MachineRoom`. Claude (Claude Code, Opus 5.5) is a coder lane, `claude`. The owner's reason: AGY driven as a lane by another orchestrator risks a ban on the owner's account, so AGY leads and the others work under it. The orchestrator reviews and merges every branch, writes the briefs, starts the worker lanes, checks UI branches by eye and reports to the owner. It is the only agent that works in the main checkout.
+Since 2026-11-30 the orchestrator is Antigravity (AGY, Gemini 4 Neon High), in the main checkout `C:\GitHub\MachineRoom`. Since 2026-12-01 (replacing Codex), Claude Code Opus 5.5 High (`claude`) is the sub orchestrator and senior coder, and Claude Code Sonnet 5.5 High (`claude2`, `claude3`) are the coder lanes. The owner's reason: AGY driven as a lane by another orchestrator risks a ban on the owner's account, so AGY leads and the others work under it. The orchestrator reviews and merges every branch, writes the briefs, starts the worker lanes, checks UI branches by eye and reports to the owner. It is the only agent that works in the main checkout.
 
 Start a session with Antigravity in `C:\GitHub\MachineRoom`. First message: "You are the MachineRoom orchestrator. Read docs/agents/ORCHESTRATOR.md and docs/agents/OWNER.md, then docs/agents/ARCHITECTURE.md and docs/agents/PLAN.md, then tell me what is running, what waits for review and what you will do next."
 
@@ -10,13 +10,13 @@ How to read this file: `Where things stand`, `Rules`, `Session start` and `The l
 
 Rewrite this section at every merge and before you end a session. Keep it under ten lines: what is pushed, what is unpushed, what runs, what waits on the owner, what is next.
 
-- 2026-12-01, role swap (the owner's word): AGY (Gemini 4 Neon High) leads from the main checkout. `codex3` (GPT-6.2 Sol, high) is the sub orchestrator: reviews, audits, defect triage, brief decomposition and finishing stopped runs with `--continue-from`. `claude` (Claude Code, `claude-opus-5-5`, high) is the primary coder: start it with `--mode auto`, never the skip flag. `claude` may edit `src/Stage.jsx` and `src/App.jsx` (the owner, 2026-12-01). Coder pool: `codex2` (GPT-6.1 Terra, exact code briefs); extra coders only when the owner says so (not on 2026-12-01). AGY lanes only with the owner's word. No native lanes, no Hermes, OpenCode retired.
-- 2026-12-01 evening: Batch 1 merged (P778 A, P774b A-, P777 B+) and P780 (`codex2`, B+) + P779 (`claude`, A-) merged. Codex hit its usage limit until 2026-12-02 18:38 (`codex3` P781 stopped early). `claude` now runs P782 (`--mode auto`): delegating-session top agreement (review 80 finding 3 second half), browser-side recorded-harness parser, and independent top/bottom label fading.
-- State: main holds all review 80 fixes except P782, unpushed. Every lane worktree is clean and detached until P782 starts.
-- Start a lane from the main checkout, a few seconds apart, in the background: set `MACHINEROOM_RUNS` to `%LOCALAPPDATA%\MachineRoom\testbench` and `MACHINEROOM_LANES_DIR` to `docs/agents`, then `npm run -s run-lane -- LANE BRIEF`. Runs started this way do not wake the bench orchestrator. The bench room: `node bin/machine-room.mjs up --lanes --sessions --no-open --port 5193` with the same two variables, after `npm run build`.
-- Next, in order (also in `PLAN.md`): (1) Merge P782 (`claude`). (2) Check P775b by eye at 1536 by 864 with four or more live lanes, then retake `docs/images/team.jpg`. (3) Rerun review 81 on `codex3` when Codex resets (or run full suite, build, pack-check, history audit and ask the owner about a push).
+- 2026-12-01, fleet switch (the owner's word): AGY (Gemini 4 Neon High) leads from the main checkout. Codex is replaced by Claude Code: `claude` (`claude-opus-5-5`, High via owner's Claude Code setting; `--mode auto`; may edit `src/Stage.jsx` and `src/App.jsx`) is the sub orchestrator and senior coder (reviews, audits, defect triage, brief decomposition, complex coding), and `claude2` / `claude3` (`claude-sonnet-5-5`, High, `--mode auto`, `Stage.jsx` and `App.jsx` forbidden) are the coding lanes. Codex entries stay in `lanes.json` for tests only, with no new briefs. AGY lanes only with the owner's word. No native lanes, no Hermes, OpenCode retired.
+- 2026-12-01 evening: Batch 1 merged (P778 A, P774b A-, P777 B+) and P780 (`codex2`, B+) + P779 (`claude`, A-) merged. `claude` runs P782 (`--mode auto`): delegating-session top agreement (review 80 finding 3 second half), browser-side recorded-harness parser, and independent top/bottom label fading. `.worktrees/claude2` and `.worktrees/claude3` are ready for Sonnet 5.5 coding briefs.
+- State: main holds all review 80 fixes except P782, unpushed. Every lane worktree except `.worktrees/claude` (P782) is clean and detached.
+- Start a lane from the main checkout, a few seconds apart, in the background: set `MACHINEROOM_RUNS` to `%LOCALAPPDATA%\MachineRoom\testbench` and `MACHINEROOM_LANES_DIR` to `docs/agents`, then `npm run -s run-lane -- LANE BRIEF --mode auto`. Runs started this way do not wake the bench orchestrator. The bench room: `node bin/machine-room.mjs up --lanes --sessions --no-open --port 5193` with the same two variables, after `npm run build`.
+- Next, in order (also in `PLAN.md`): (1) Merge P782 (`claude`). (2) Run review 81 (`af8bd1eb..HEAD`) on `claude` (Opus 5.5, sub orchestrator) while checking P775b by eye at 1536 by 864 with four or more live lanes and retaking `docs/images/team.jpg`. (3) Dispatch any review 81 fixes to `claude2` (Sonnet 5.5, `--mode auto`). (4) Run full suite, build, pack-check, history audit and ask the owner for a push.
 - Known: one Windows CI run timed out in `tests/lane-send.test.jsx` (continuation CLI invocation) on untouched code; rerun before chasing it. A full suite in a lane worktree counts about 7,000 tests against about 9,800 in the main checkout with the same files: compare counts in one checkout only.
-- Waiting on the owner: which extra coders to activate (none until the owner says), P725 (plan only), and a push. Review 77 finding 10 is deferred (Hermes has no delegation link).
+- Waiting on the owner: P725 (plan only), and a push. Review 77 finding 10 is deferred (Hermes has no delegation link).
 - Push: the owner gave a standing yes for this work. A new session asks again.
 
 ## Rules
@@ -49,7 +49,7 @@ Always:
 - A review or audit by the sub orchestrator ends with `## Proposed briefs` grouped by separate `Files:` sets, so you can check each finding against the code and dispatch in one step (2026-12-01).
 - Keep the fleet in `Where things stand` busy: when a lane ends, review it, merge it and give it its next brief at once. Run more lanes than that list only at the owner's word.
 - On a merge run only the tests of the changed files. The full suite runs once before a push.
-- `codex3` (Sol) reviews each merged batch as a numbered review before the owner is asked for a push, and you read each finding back against the code.
+- `claude` (Opus 5.5 High, `--mode auto`) reviews each merged batch as a numbered review before the owner is asked for a push, and you read each finding back against the code.
 - Look at a visual change on the bench before you merge it, not after: tests can pass while the room looks wrong.
 - A new day after a shutdown means every harness quota is refilled, unless the owner says a weekly quota is not.
 - Check the room at 1280 by 800 and wider only. `C:\GitHub\MachineRoomTestProject` is the owner's folder for checks by eye.
@@ -144,7 +144,7 @@ Step 7. Report: what merged, the grade, minutes and cost, what runs now, and wha
 
 Step 8. Push, only at the owner's yes for that push.
 
-1. The sub orchestrator (`codex3`) reviews the merged batch: a Q brief with the merge diffs, at most 10 findings in a new `AUDIT-...-REVIEW-N.md`. Read each finding back and brief the fixes.
+1. The sub orchestrator (`claude`, Opus 5.5 High, `--mode auto`) reviews the merged batch: a Q brief with the merge diffs, at most 10 findings in a new `AUDIT-...-REVIEW-N.md`. Read each finding back and brief the fixes to `claude2` or `claude3` (Sonnet 5.5 High).
 2. `node scripts/test.mjs` (the same as `npm test`), `npm run build`, `npm run pack-check`.
 3. `npm run history-audit -- --from origin/main` must show no finding.
 4. Ask the owner. On a yes: `git push origin refs/heads/main:refs/heads/main`.
@@ -170,7 +170,7 @@ Step 8. Push, only at the owner's yes for that push.
 - A heredoc can eat backslashes and breaks on an apostrophe. Write a file that holds Windows paths with a tool.
 - Never type a git command that switches the main checkout (`git checkout NAME --`, `git switch`), never use a bare `git stash`, and never `cd` into a lane worktree: use `git -C .worktrees/LANE`.
 - The built-in browser pane and a window in the background draw about one frame a second. A frame time is real only with the owner's Brave window in front: ask for it. Reading text and the DOM works at any time.
-- Give reviews, audits and brief decomposition to `codex3`, and multi-file code that needs real test and process runs to `claude`. Join output-heavy commands with `| Select-Object -Last 5`: a passing check needs one line.
+- Give reviews, audits, brief decomposition and `Stage.jsx` / `App.jsx` work to `claude` (Opus 5.5 High, `--mode auto`), and parallel coding briefs to `claude2` / `claude3` (Sonnet 5.5 High, `--mode auto`). Join output-heavy commands with `| Select-Object -Last 5`: a passing check needs one line.
 
 ## When things go wrong
 
@@ -212,8 +212,9 @@ Then do the review yourself. A PASS is not a review.
 | Lane | Model | Owns |
 | --- | --- | --- |
 | Lead orchestrator (main checkout) | Antigravity, Gemini 4 Neon High (since 2026-11-30) | planning, rules, briefs, `docs/agents/**`, merges, by-eye checks, versions |
-| `claude` (`.worktrees\claude`, made on its first run) | Claude Code, `claude-opus-5-5`, high | primary coder: code briefs, the engine and UI included, in its own worktree; it commits on its branch and runs its own tests |
-| `codex3`, `codex2` (`.worktrees\codex3`, `codex2`) | GPT-6.2 Sol, GPT-6.1 Terra, high | `codex3` is the sub orchestrator: reviews, audits, judgement and brief decomposition; `codex2` is a coder: code briefs with exact steps. Coders the owner adds join this row. Their sandbox keeps git read-only, so the runner commits the brief's Files: every brief names every file it may touch, its tests included, and carries the full "Codex sandbox:" note |
+| `claude` (`.worktrees\claude`) | Claude Code, `claude-opus-5-5`, high (`--mode auto`) | sub orchestrator and senior coder: reviews, audits, defect triage, brief decomposition, `Stage.jsx` / `App.jsx`, and complex multi-file coding briefs |
+| `claude2`, `claude3` (`.worktrees\claude2`, `claude3`) | Claude Code, `claude-sonnet-5-5`, high (`--mode auto`) | coders: parallel coding briefs, test fixes and audit implementation (`Stage.jsx` and `App.jsx` forbidden) |
+| `codex`, `codex2`, `codex3` | GPT-6.2 Sol, GPT-6.1 Terra | replaced by Claude Opus + Sonnet on 2026-12-01 (owner's word); entries stay in `lanes.json` for tests, no briefs assigned |
 | `agy`, `agy2`, `agy3`, `agy-5` | Gemini | no lane work without the owner's word: AGY run under another orchestrator risks the owner's account |
 | `opencode` to `opencode10`, the native lanes, `hermes` | | retired or off; the runner refuses the retired ones |
 
