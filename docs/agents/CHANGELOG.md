@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Notify the family tree when the delegating session top changes or its ten-minute window lapses, pass only run queue, status and log frames to delegation tracking, and attach a run descriptor to the first frame of its own agent in trimHistory (task P784).
 - Add review 81 of P775b, P774b and P777 to P782 with orchestrator corrections (task P783).
 - Track delegating outside sessions on the bridge for family top agreement, carry recorded run parser to the browser pipeline, and fade overlapping agent titles and lower label pairs independently (task P782).
 - Skip hidden finished lanes when seating the room top, guard frame-made views against stale roster polls, preserve roster model on omitted updates, and keep a 13th id-less MCP node on open (task P779).
