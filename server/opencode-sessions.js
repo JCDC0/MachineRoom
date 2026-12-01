@@ -449,6 +449,7 @@ export function createOpencodeSessionsReader(options = {}) {
     sessionRows()
     const rows = [...knownRows.values()]
     const included = includedSessions(rows)
+    verifiedSessionIds = new Set(included.values())
     for (const [id, rootId] of included) {
       const sessionRow = knownRows.get(id)
       const forgottenEntry = forgotten.get(id)

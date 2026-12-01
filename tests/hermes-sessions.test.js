@@ -552,7 +552,7 @@ describe('the Hermes session reader', () => {
     addMessage(dbPath, {
       sessionId: 'ses-mcp',
       role: 'tool',
-      content: JSON.stringify({ tools: [{ server: 'node_repl', name: 'js' }] }),
+      content: JSON.stringify({ tools: [{ name: 'mcp__node_repl__js' }] }),
       toolCallId: 'c1',
       toolName: 'mcp_list_tools',
       timestamp: 6002,

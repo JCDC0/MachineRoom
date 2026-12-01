@@ -5197,3 +5197,18 @@ describe('stopping a running lane tells its head orchestrator', () => {
     expect(mainPrompt).toContain('Owner: Carry on.')
   }, SLOW_TEST_TIMEOUT_MS)
 })
+
+it('rejects malformed complete JSON lines but tolerates an unfinished tail', () => {
+  const dir = makeTempDir('mr-json-lines-')
+  const file = join(dir, 'records.jsonl')
+  try {
+    writeFileSync(file, '{"ok":true}\n{"unfinished"')
+    expect(readJsonLines(file)).toEqual([{ ok: true }])
+    writeFileSync(file, '{"ok":true}\ninvalid\n')
+    expect(() => readJsonLines(file)).toThrow()
+    writeFileSync(file, 'invalid\n{"unfinished"')
+    expect(() => readJsonLines(file)).toThrow()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

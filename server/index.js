@@ -589,13 +589,31 @@ export function trimHistory(history, now = Date.now) {
       if (item.runId && expired.has(item.runId)) item.pinned = false
     }
   }
+  const removed = []
   while (history.length > HISTORY_LIMIT) {
     const index = history.findIndex((item) => !item.pinned)
     if (index === -1) break
-    history.splice(index, 1)
+    removed.push(...history.splice(index, 1))
   }
   if (history.length > HISTORY_LIMIT) {
-    history.splice(0, history.length - HISTORY_LIMIT)
+    removed.push(...history.splice(0, history.length - HISTORY_LIMIT))
+  }
+  const descriptors = new Map()
+  for (const item of removed) {
+    if (!item.runId || !item.data) continue
+    const frame = JSON.parse(item.data)
+    if (frame.payload?.agent) descriptors.set(item.runId, frame.payload.agent)
+  }
+  const seen = new Set()
+  for (const item of history) {
+    if (!descriptors.has(item.runId) || seen.has(item.runId)) continue
+    seen.add(item.runId)
+    const frame = JSON.parse(item.data)
+    const agent = descriptors.get(item.runId)
+    if (!frame.payload?.agent && frame.payload?.agentId === agent.id) {
+      frame.payload.agent = agent
+      item.data = JSON.stringify(frame)
+    }
   }
 }
 
@@ -925,9 +943,12 @@ export function createBridge(options = {}) {
     orchestrators: () => orchestrators,
     laneRuns: () => laneRuns.values(),
     now,
-    sessionIds: () => new Map(
-      (sessionsSource?.agents ?? []).map(({ key }) => [key, projectSessionIds.get(key) ?? new Set()]),
-    ),
+    sessionIds: () => {
+      seedProjectSessions()
+      return new Map(
+        (sessionsSource?.agents ?? []).map(({ key }) => [key, projectSessionIds.get(key) ?? new Set()]),
+      )
+    },
     isWorking: (key) => {
       const fromSource = lanesSource ? lanesSource.openRuns().some((r) => r.lane === key) : false
       const fromRuns = runs && typeof runs.isRunning === 'function' ? runs.isRunning(key) : false

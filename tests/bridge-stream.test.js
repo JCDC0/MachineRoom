@@ -8,7 +8,7 @@ import { apply, createState } from '../src/model/state.js'
 import { resetRunState } from '../src/Stage.jsx'
 import { getJson, readFrames, startLaneBridge, waitFor } from './helpers/bridge.js'
 import { makeTempDir } from './helpers/tempRoot.js'
-import { eventResetNeeded, createSseWriter, SSE_PENDING_LIMIT } from '../server/index.js'
+import { eventResetNeeded, createSseWriter, SSE_PENDING_LIMIT, trimHistory } from '../server/index.js'
 
 const KEY = 'sk-or-v1-' + '0123456789abcdef'.repeat(4)
 const cleanups = []
@@ -926,4 +926,46 @@ it('uses edited roster and descriptor parsers for new runs', () => {
     const out = pipeline.push(frame('log', 'r2', 'heartbeat.run.log', { stream: 'stdout', seq: 1, chunk: toolLine('src/a.js') + '\n' }))
     expect(out.some((item) => item.type === 'tool.start' && item.tool === 'read')).toBe(true)
   }
+})
+
+it('keeps a descriptor on the first retained frame of a finished run', () => {
+  const agent = { id: 'a', key: 'coder', name: 'Coder', parser: 'codex' }
+  const frame = (seq, payload) => ({ id: String(seq), type: 'heartbeat.run.log', createdAt: '2026-11-20T00:00:00Z', payload: { agentId: 'a', runId: 'r', stream: 'stdout', seq, chunk: JSON.stringify({ type: 'item.started', item: { id: String(seq), type: 'command_execution', command: 'ls' } }) + '\n', ...payload } })
+  const history = Array.from({ length: 503 }, (_, i) => ({ runId: 'r', pinned: false, at: 1, data: JSON.stringify(frame(i, i === 0 ? { agent } : {})) }))
+  trimHistory(history, 1)
+  history.push({ runId: 'r', pinned: false, at: 1, data: JSON.stringify({ ...frame(503, {}), type: 'heartbeat.run.status', payload: { agentId: 'a', runId: 'r', status: 'succeeded' } }) })
+  trimHistory(history, 1)
+  expect(JSON.parse(history[0].data).payload.agent).toEqual(agent)
+  const pipeline = createPipeline({ agents: [], tree: { rootName: 'project', files: [], dirs: [] } })
+  expect(pipeline.push(JSON.parse(history[0].data))).toEqual(expect.arrayContaining([expect.objectContaining({ agent: 'coder', type: 'tool.start' })]))
+})
+
+it('carries an unknown lane descriptor through parser flush', () => {
+  const agent = { id: 'a', key: 'coder', name: 'Coder', parser: 'codex' }
+  const tree = { rootName: 'project', files: [], dirs: [] }
+  const pipeline = createPipeline({ agents: [], tree })
+  const state = createState(tree, [])
+  const chunk = JSON.stringify({ type: 'item.started', item: { id: 'call', type: 'command_execution', command: 'ls' } })
+  expect(pipeline.push({ type: 'heartbeat.run.log', createdAt: '2026-11-20T00:00:00Z', payload: { agentId: 'a', agent, runId: 'r', stream: 'stdout', chunk } })).toEqual([])
+  const activity = pipeline.flush().find((item) => item.type === 'tool.start')
+  expect(activity.agentDescriptor).toEqual(agent)
+  apply(state, activity)
+  expect(state.agents.get('coder').calls.has('call')).toBe(true)
+})
+
+it('refreshes project session membership after a later reader tick', async () => {
+  const projectRoot = tempDir()
+  const runsDir = tempDir()
+  let verified = false
+  const agent = { ...OPENCODE_SESSION, key: 'opencode-session' }
+  const reader = { agent, tick() {}, stop() {}, verifiedSessionIds: () => new Set(verified ? ['starter-session'] : []) }
+  const { url, writeLog } = await laneBridge({ projectRoot, runsDir, lanesSource: { quietMs: 60000 }, bridge: { sessionsSource: { readers: [reader], pollMs: 20 } } })
+  const name = 'opencode-project-20261127-120000'
+  writeFileSync(join(runsDir, `${name}.meta.json`), JSON.stringify({ lane: 'opencode', project: projectRoot, harness: 'opencode', startedBy: { harness: 'opencode', session: 'starter-session' } }))
+  writeLog(name, '{}\n')
+  await waitFor(async () => (await getJson(`${url}/api/family`)).body.nodes.some((node) => node.id === 'opencode' && node.working))
+  expect((await getJson(`${url}/api/family`)).body.nodes.find((node) => node.id === 'opencode').parent).toBe('orchestrator')
+  verified = true
+  const family = (await getJson(`${url}/api/family`)).body
+  expect(family.nodes.find((node) => node.id === 'opencode').parent).toBe('session:opencode-session')
 })

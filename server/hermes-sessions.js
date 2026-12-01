@@ -72,6 +72,9 @@ function collectServersFromList(servers, list, asServers = false) {
     }
     if (!item || typeof item !== 'object') continue
     addServerName(servers, item.server ?? item.ServerName ?? item.server_name ?? (asServers ? item.name : ''))
+    if (!asServers && typeof item.name === 'string' && item.name.startsWith('mcp__')) {
+      addServerName(servers, item.name.split('__')[1] ?? '')
+    }
   }
 }
 
