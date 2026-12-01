@@ -124,6 +124,15 @@ describe('laneStarter', () => {
     expect(laneStarterTop({ agents, at: 1000 })).toBe('claude-session')
     expect(laneStarterTop({ agents: reversed, at: 1000 })).toBe('claude-session')
   })
+
+  it('skips a lane the caller does not show', () => {
+    const agents = room({
+      lane: { status: 'done', startedAt: 1000, endedAt: 2000, startedBy: { harness: 'claude', session: 's1' } },
+      session: { sessions: new Set(['s1']) },
+    })
+    expect(laneStarterTop({ agents, at: 2000 })).toBe('claude-session')
+    expect(laneStarterTop({ agents, at: 2000, visible: (key) => key !== 'opencode' })).toBe('')
+  })
 })
 
 describe('latestSessionTop', () => {

@@ -298,3 +298,18 @@ it('seats a running lane under its OpenCode starter after the bridge restarts', 
     removeTempDir(projectRoot)
   }
 })
+
+it('does not seat the starter of a hidden lane that finished recently', () => {
+  const main = { id: 'agent-main', key: 'orchestrator', name: 'Main', parser: 'claude' }
+  const session = { id: 'agent-opencode-session', key: 'opencode-session', name: 'OpenCode session', parser: 'opencode' }
+  const lane = { id: 'agent-opencode2', key: 'opencode2', name: 'OpenCode 2', parser: 'opencode', discovered: true, visible: false }
+  const { state, push } = makeRoom([main, session])
+  const startedBy = { harness: 'opencode', session: 's1' }
+  const base = { agent: lane.key, agentDescriptor: lane, runId: 'hidden-run' }
+  push({ ...base, type: 'run.start', time: 1000, startedBy })
+  push({ ...base, type: 'run.end', time: 2000, ok: true })
+  expect(state.agents.get(lane.key)).toMatchObject({ startedBy, status: 'done' })
+  room.focus(lane.key)
+  expect(room.focused()).toBeNull()
+  expect(room.setChosenTop('', { sessionIds: { [session.key]: ['s1'] } })).toBe('orchestrator')
+})
