@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Align the architecture docs, DESIGN-PANELS and README with current code, covering all 21 docs audit 7 findings and 12 undocumented behaviors since P625 (task P778).
 - Agent labels that would cover each other fade instead, the focused or pointed agent always shows its labels, and the hub ring's radius is 450 instead of 300 (P775b, the owner's word; P775's lifted labels were reverted).
 - Test runs remove their own worker temp folders once at teardown (P772b).
 - Satellites at full reveal skip delayed traces and never lower their reveal, MCP nodes with open calls survive eviction and absent beam anchors are skipped instead of deleted, and hiding the tab stops room sounds at once (P769b).

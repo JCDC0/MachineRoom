@@ -54,7 +54,7 @@ MachineRoom keeps its records, logs and costs on this computer; the agents still
 - Replay a recorded run or the rolling live session.
 - Track this month's cost per lane.
 
-![The control drawer open on Dispatch](docs/images/drawer.png)
+![The Work drawer open on Start](docs/images/drawer.png)
 
 ## Docs
 
@@ -66,8 +66,8 @@ MachineRoom keeps its records, logs and costs on this computer; the agents still
 
 MachineRoom is built by coding agents under the owner's direction, and the room shows them doing it:
 
-- [Claude Code](https://claude.com/claude-code) as the orchestrator.
-- [Antigravity](https://antigravity.google) with Gemini 4 Neon and Hydrogen as a sub orchestrator and a coder.
+- [Claude Code](https://claude.com/claude-code) as a coder.
+- [Antigravity](https://antigravity.google) with Gemini 4 Neon and Hydrogen as the orchestrator and a coder.
 - [Codex](https://openai.com/codex) with GPT-6.2 Sol and GPT-6.1 Terra as a sub orchestrator, a coder and a reviewer.
 - The native DeepSeek lane (`scripts/mr-agent.mjs`) over OpenRouter.
 - [OpenCode](https://opencode.ai) and [Hermes Agent](https://github.com/NousResearch/hermes-agent) in earlier rounds.
