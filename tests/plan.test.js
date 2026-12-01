@@ -75,7 +75,8 @@ describe('pathAllowed', () => {
   })
 
   it('reads each lane of the real lanes.json', () => {
-    expect(pathAllowed('src/Stage.jsx', lanes.claude.forbidden)).toBe(false)
+    expect(pathAllowed('src/Stage.jsx', lanes.claude.forbidden)).toBe(true)
+    expect(pathAllowed('src/Stage.jsx', lanes.codex.forbidden)).toBe(false)
     expect(pathAllowed('server/index.js', lanes.opencode.forbidden)).toBe(true)
     expect(pathAllowed('src/engine/room.js', lanes.agy2.forbidden)).toBe(false)
     expect(pathAllowed('src/engine/room.js', lanes.agy.forbidden)).toBe(true)
@@ -101,8 +102,8 @@ describe('pathAllowed', () => {
   })
 
   it('reads a Windows path and a leading ./', () => {
-    expect(pathAllowed('src\\Stage.jsx', lanes.claude.forbidden)).toBe(false)
-    expect(pathAllowed('./src/Stage.jsx', lanes.claude.forbidden)).toBe(false)
+    expect(pathAllowed('src\\Stage.jsx', lanes.codex.forbidden)).toBe(false)
+    expect(pathAllowed('./src/Stage.jsx', lanes.codex.forbidden)).toBe(false)
     expect(pathAllowed('src/briefs/plan.js', [])).toBe(true)
     expect(pathAllowed('src/briefs/plan.js', undefined)).toBe(true)
   })

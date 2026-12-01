@@ -295,7 +295,9 @@ describe('lanes', () => {
       else expect(lanes[key].forbidden, key).toContain('src/engine/**')
       expect(lanes[key].forbidden, key).toContain('src/Stage.jsx')
     }
-    for (const key of ['hermes', 'claude']) expect(lanes[key].forbidden).toContain('src/Stage.jsx')
+    expect(lanes.hermes.forbidden).toContain('src/Stage.jsx')
+    expect(lanes.claude.forbidden).not.toContain('src/Stage.jsx')
+    expect(lanes.claude.forbidden).not.toContain('src/App.jsx')
   })
 })
 
