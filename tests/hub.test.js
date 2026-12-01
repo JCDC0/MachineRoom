@@ -311,6 +311,11 @@ describe('the park ring of each level', () => {
     expect(layout.ringOfKey('l2').level).toBe(1)
   })
 
+  it('keeps the inner ring at a fixed 450 however crowded the hub is', () => {
+    expect(HUB_RADIUS).toBe(450)
+    for (const slots of [1, 12, 40, 99]) expect(ringRadius(0, slots)).toBe(450)
+  })
+
   it('widens a ring only when its slots need it', () => {
     expect(ringRadius(0, 99)).toBe(HUB_RADIUS)
     expect(ringRadius(1, 3)).toBe(HUB_RADIUS)

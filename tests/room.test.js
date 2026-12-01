@@ -226,6 +226,7 @@ let roomGl
 let roomCss
 let motionMatches = false
 const windowListeners = new Map()
+const documentListeners = new Map()
 
 beforeAll(() => {
   savedWindow = globalThis.window
@@ -260,6 +261,16 @@ beforeAll(() => {
     createElement: (tag) => (tag === 'canvas' ? fakeCanvas() : fakeElement(tag)),
     querySelectorAll: () => [],
     body: fakeElement('body'),
+    addEventListener(type, fn) {
+      if (!documentListeners.has(type)) documentListeners.set(type, [])
+      documentListeners.get(type).push(fn)
+    },
+    removeEventListener(type, fn) {
+      const list = documentListeners.get(type)
+      if (!list) return
+      const index = list.indexOf(fn)
+      if (index !== -1) list.splice(index, 1)
+    },
   }
   globalThis.requestAnimationFrame = (fn) => {
     roomFrame = fn
@@ -570,6 +581,40 @@ describe('the room takes the chosen top and the depth', () => {
     } finally {
       room.dispose()
     }
+  })
+
+  it('collapses an expanded callout when the pointer leaves the page or the window loses focus', async () => {
+    const keys = ['a0', 'a1', 'a2', 'a3', 'a4']
+    const { room, state } = await makeRoom(['src/a.js'], keys)
+    const listening = () => [windowListeners.get('blur')?.length ?? 0, documentListeners.get('pointerleave')?.length ?? 0]
+    try {
+      keys.forEach((key, index) => {
+        apply(state, { time: 1000 + index * 100, type: 'tool.start', agent: key, id: `t${index}`, tool: 'read', label: `read ${index}`, touches: [] })
+        tick()
+      })
+      room.setTasks(new Map(keys.map((key, index) => [key, `task ${index}`])))
+      tick()
+      const callout = createdNodes.findLast((node) => node.dataset?.agent === 'a0' && node.className.includes('mr-callout'))
+      const task = callout.children[1]
+      expect(listening()).toEqual([1, 1])
+
+      for (const fn of windowListeners.get('pointermove') ?? []) fn({ target: callout.children[0] })
+      tick()
+      expect(task.style.display).toBe('')
+      for (const fn of [...(documentListeners.get('pointerleave') ?? [])]) fn({})
+      tick()
+      expect(task.style.display).toBe('none')
+
+      for (const fn of windowListeners.get('pointermove') ?? []) fn({ target: callout.children[0] })
+      tick()
+      expect(task.style.display).toBe('')
+      for (const fn of [...(windowListeners.get('blur') ?? [])]) fn({})
+      tick()
+      expect(task.style.display).toBe('none')
+    } finally {
+      room.dispose()
+    }
+    expect(listening()).toEqual([0, 0])
   })
 
   it('mounts, renders, resizes and disposes a second CSS3D layer for callouts after the cards', async () => {

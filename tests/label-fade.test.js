@@ -35,6 +35,14 @@ describe('shownLabels', () => {
     expect([...shownLabels(list)]).toEqual(['b'])
   })
 
+  it('hides a farther title that sits on a nearer kept lower pair, unless it is favoured', () => {
+    const below = [agent('near', 500, box(0, 100)), agent('far', 900, box(400, 0))]
+    const titles = [agent('near', 500, box(0, 0)), agent('far', 900, box(20, 105))]
+    expect([...shownLabels(titles, { below })]).toEqual(['near'])
+    expect(shownLabels(titles, { below, favoured: ['far'] })).toEqual(new Set(['near', 'far']))
+    expect(shownLabels([agent('near', 500, box(10, 105)), agent('far', 900, box(400, 200))], { below })).toEqual(new Set(['near', 'far']))
+  })
+
   it('breaks equal distances by key', () => {
     const shown = shownLabels([agent('b', 500, box(0, 0)), agent('a', 500, box(10, 0))])
     expect([...shown]).toEqual(['a'])
