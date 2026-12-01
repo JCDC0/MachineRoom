@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { gzip as gzipCallback } from 'node:zlib'
 import { createSplitMasker } from '../src/briefs/audit.js'
-import { cleanStartedBy, delegatingSessionTop } from '../src/model/laneStarter.js'
+import { LANE_START_TOP_MS, cleanStartedBy, delegatingSessionTop } from '../src/model/laneStarter.js'
 import { createPipeline } from '../src/model/pipeline.js'
 import { apply as applyActivity, createState } from '../src/model/state.js'
 import { createUnreadableCounter } from '../src/model/parsers/unreadable.js'
@@ -609,10 +609,10 @@ export function trimHistory(history, now = Date.now) {
   const seen = new Set()
   for (const item of history) {
     if (!descriptors.has(item.runId) || seen.has(item.runId)) continue
-    seen.add(item.runId)
     const frame = JSON.parse(item.data)
     const agent = descriptors.get(item.runId)
     if (!frame.payload?.agent && frame.payload?.agentId === agent.id) {
+      seen.add(item.runId)
       frame.payload.agent = agent
       item.data = JSON.stringify(frame)
       item.visibleLane = agent.visible === true ? agent.key : null
@@ -797,6 +797,7 @@ export function createBridge(options = {}) {
   const sessionsSourceOn =
     sessionsSourceOption === true || (sessionsSourceOption !== null && typeof sessionsSourceOption === 'object') || env.MACHINEROOM_SESSIONS === '1'
   const DELEGATION_ACTIVITIES = new Set(['run.queued', 'run.start', 'run.end', 'agent.spawn', 'agent.end'])
+  const DELEGATION_FRAMES = new Set(['heartbeat.run.queued', 'heartbeat.run.status', 'heartbeat.run.log'])
   let delegation = null
   const sessionsSource = sessionsSourceOn
     ? createSessionsSource({
@@ -1829,7 +1830,43 @@ export function createBridge(options = {}) {
     }
   }
 
+  let delegationTop = ''
+  let delegationTimer = null
+
+  function delegationExpiryDelay(agents, at, topKey) {
+    if (!agents || !topKey) return null
+    let latestEnd = -Infinity
+    const session = agents.get(topKey)
+    if (Number.isFinite(session?.lastChildEnd?.endedAt)) latestEnd = Math.max(latestEnd, session.lastChildEnd.endedAt)
+    for (const child of agents.values()) {
+      if (child?.parent !== topKey) continue
+      if (child.status === 'working' || child.status === 'queued') return null
+      if ((child.status === 'done' || child.status === 'error') && Number.isFinite(child.endedAt)) {
+        latestEnd = Math.max(latestEnd, child.endedAt)
+      }
+    }
+    if (latestEnd === -Infinity) return null
+    return Math.max(1, latestEnd + LANE_START_TOP_MS + 1 - at)
+  }
+
+  function refreshDelegationTop() {
+    clearTimeout(delegationTimer)
+    delegationTimer = null
+    const at = now()
+    const top = delegation ? delegatingSessionTop({ agents: delegation.state.agents, at }) : ''
+    if (top !== delegationTop) {
+      delegationTop = top
+      notifyHeard({ topic: 'family' })
+    }
+    const delay = top && !stopped ? delegationExpiryDelay(delegation.state.agents, at, top) : null
+    if (delay !== null) {
+      delegationTimer = setTimeout(refreshDelegationTop, delay)
+      delegationTimer.unref?.()
+    }
+  }
+
   function trackDelegation(frame) {
+    if (!DELEGATION_FRAMES.has(frame.type)) return
     const agents = sessionsSource?.agents ?? []
     if (!agents.some((agent) => agent.id === frame.payload?.agentId)) return
     delegation ??= {
@@ -1839,6 +1876,7 @@ export function createBridge(options = {}) {
     for (const activity of delegation.pipeline.push(frame)) {
       if (DELEGATION_ACTIVITIES.has(activity.type)) applyActivity(delegation.state, activity)
     }
+    refreshDelegationTop()
   }
 
   function accept(parsed) {
@@ -2162,6 +2200,7 @@ export function createBridge(options = {}) {
       clearTimeout(maskTimer)
       maskTimer = null
     }
+    clearTimeout(delegationTimer)
     runs.stopAll()
     orchestrators?.close()
     networkApi.stop()

@@ -8,6 +8,7 @@ import { apply, createState } from '../src/model/state.js'
 import { resetRunState } from '../src/Stage.jsx'
 import { getJson, readFrames, startLaneBridge, waitFor } from './helpers/bridge.js'
 import { makeTempDir } from './helpers/tempRoot.js'
+import { LANE_START_TOP_MS } from '../src/model/laneStarter.js'
 import { eventResetNeeded, createSseWriter, SSE_PENDING_LIMIT, trimHistory } from '../server/index.js'
 
 const KEY = 'sk-or-v1-' + '0123456789abcdef'.repeat(4)
@@ -969,4 +970,76 @@ it('refreshes project session membership after a later reader tick', async () =>
   verified = true
   const family = (await getJson(`${url}/api/family`)).body
   expect(family.nodes.find((node) => node.id === 'opencode').parent).toBe('session:opencode-session')
+})
+
+describe('delegation family notices', () => {
+  const CLAUDE_SESSION = { id: 'claude-agent', key: 'claude-session', name: 'Claude session', adapterType: 'claude_local', parser: 'claude' }
+  const clock = { t: Date.parse('2026-12-01T00:00:00Z') }
+  const claudeLine = (item) => JSON.stringify(item) + '\n'
+  const taskUse = (id) => claudeLine({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Task', input: { description: 'Read notes', subagent_type: 'Explore' } }] } })
+  const taskEnd = (id) => claudeLine({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: false, content: '' }] } })
+  const readUse = (id) => claudeLine({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: 'a.js' } }] } })
+  const frame = (type, payload) => ({ id: nextFrameId++, companyId: 'c', type, createdAt: new Date(clock.t).toISOString(), payload: { agentId: CLAUDE_SESSION.id, ...payload } })
+  const log = (runId, seq, chunk) => frame('heartbeat.run.log', { runId, seq, stream: 'stdout', chunk })
+  const isFamily = (event) => event.event === 'change' && frameOf(event).topic === 'family'
+  const isFrame = (seq) => (event) => event.event === 'frame' && frameOf(event).payload.seq === seq
+
+  async function delegationBridge() {
+    const source = frameSource(CLAUDE_SESSION)
+    const started = await laneBridge({ bridge: { now: () => clock.t, sessionsSource: { readers: [source.make], pollMs: 20 } } })
+    const live = await openSse(started.url)
+    cleanups.push(() => live.close())
+    return { ...started, live, emit: source.state.emit }
+  }
+
+  it('notifies once when the delegation top changes and again when the window lapses', async () => {
+    const timers = []
+    const real = globalThis.setTimeout
+    globalThis.setTimeout = (fn, ms, ...rest) => {
+      const timer = real(fn, ms, ...rest)
+      if (ms >= LANE_START_TOP_MS - 120000 && ms <= LANE_START_TOP_MS + 1) timers.push({ fn, ms })
+      return timer
+    }
+    cleanups.push(() => { globalThis.setTimeout = real })
+    const { live, emit } = await delegationBridge()
+    emit(frame('heartbeat.run.status', { runId: 'r1', status: 'running' }))
+    emit(log('r1', 1, taskUse('t1')))
+    await live.next(isFamily)
+    emit(log('r1', 2, readUse('x1')))
+    await live.next(isFrame(2))
+    expect(await live.next(isFamily, 150).catch(() => 'none')).toBe('none')
+    expect(timers).toHaveLength(0)
+    emit(log('r1', 3, taskEnd('t1')))
+    await live.next(isFrame(3))
+    expect(timers.at(-1)?.ms).toBe(LANE_START_TOP_MS + 1)
+    clock.t += 60000
+    emit(log('r1', 4, readUse('x2')))
+    await live.next(isFrame(4))
+    expect(timers.at(-1)?.ms).toBe(LANE_START_TOP_MS + 1 - 60000)
+    clock.t += LANE_START_TOP_MS + 5000
+    timers.at(-1).fn()
+    await live.next(isFamily)
+  })
+
+  it('keeps tracking delegation after a run ends', async () => {
+    const { live, emit } = await delegationBridge()
+    emit(frame('heartbeat.run.status', { runId: 'r1', status: 'running' }))
+    emit(log('r1', 1, taskUse('t1')))
+    emit(log('r1', 2, taskEnd('t1')))
+    emit(frame('heartbeat.run.status', { runId: 'r1', status: 'succeeded' }))
+    clock.t += LANE_START_TOP_MS + 5000
+    emit(frame('heartbeat.run.status', { runId: 'r2', status: 'running' }))
+    await live.next(isFamily)
+    emit(log('r2', 1, taskUse('t2')))
+    await live.next(isFamily)
+  })
+})
+
+it('keeps a descriptor when another agent frame comes first in a run', () => {
+  const agent = { id: 'a', key: 'coder', name: 'Coder', parser: 'codex', visible: true }
+  const frame = (seq, payload) => ({ id: String(seq), type: 'heartbeat.run.log', createdAt: '2026-11-20T00:00:00Z', payload: { agentId: 'a', runId: 'r', stream: 'stdout', seq, chunk: '{}\n', ...payload } })
+  const history = Array.from({ length: 503 }, (_, i) => ({ runId: 'r', pinned: false, at: 1, data: JSON.stringify(frame(i, i === 0 ? { agent } : i === 3 ? { agentId: 'b' } : {})) }))
+  trimHistory(history, 1)
+  expect(JSON.parse(history[0].data).payload.agent).toBeUndefined()
+  expect(JSON.parse(history[1].data).payload.agent).toEqual(agent)
 })
