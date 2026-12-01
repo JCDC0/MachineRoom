@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Skip hidden finished lanes when seating the room top, guard frame-made views against stale roster polls, preserve roster model on omitted updates, and keep a 13th id-less MCP node on open (task P779).
 - Preserve run agent descriptors across history trims, refresh OpenCode verified sessions after delayed primes, match id-less Codex MCP calls by server and tool, read Hermes mcp__ tool object names, tighten readJsonLines and check globalSetup registration (task P780).
 - Drop busy shell launches, honour failed directory changes, emit and persist late quiet starters, parse reopened logs by recorded harness, back off deleted worktree git checks, and bound async stop-tree process queries (task P777).
 - Finish test audit 5 across the remaining 15 merges from P746 to P760, finding one test gap on pipeline flush descriptors (task P774b).

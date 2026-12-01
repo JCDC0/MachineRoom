@@ -452,6 +452,24 @@ describe('satellites pure helpers and LRU nodes', () => {
       sat.dispose()
     }
   })
+
+  it('keeps a thirteenth MCP node opened without a call id while twelve others hold calls', () => {
+    const sat = createSatellites(new THREE.Scene())
+    try {
+      for (let index = 1; index <= MAX_MCP_NODES; index += 1) sat.useMcp(`busy-${index}`, `b:${index}`)
+      const { node, isNew } = sat.useMcp('untracked')
+      expect(isNew).toBe(true)
+      expect(sat.mcpNode('untracked')).toBe(node)
+      expect(node.group.parent).not.toBeNull()
+      expect(sat.mcpAnchor('untracked', new THREE.Vector3())).not.toBeNull()
+
+      sat.endCall('b:1')
+      expect(sat.mcpNode('busy-1')).toBeNull()
+      expect(sat.mcpNode('untracked')).toBe(node)
+    } finally {
+      sat.dispose()
+    }
+  })
 })
 
 describe('browser and MCP satellites in the room', () => {

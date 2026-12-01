@@ -100,14 +100,15 @@ export function laneStarterSession(agent, agents, at, windowMs = LANE_START_TOP_
   return sessionSawStart(key, agents.get(key)?.sessions, startedBy) ? key : ''
 }
 
-export function laneStarterTop({ agents, at, orchestratorKey = 'orchestrator', windowMs = LANE_START_TOP_MS } = {}) {
+export function laneStarterTop({ agents, at, orchestratorKey = 'orchestrator', windowMs = LANE_START_TOP_MS, visible = null } = {}) {
   if (!agents || typeof agents.get !== 'function') return ''
   if (openRun(agents.get(orchestratorKey))) return ''
   const now = Number.isFinite(at) ? at : 0
   let best = ''
   let bestOpen = false
   let bestAt = -Infinity
-  for (const agent of agents.values()) {
+  for (const [key, agent] of agents) {
+    if (typeof visible === 'function' && !visible(key)) continue
     const sessionKey = laneStarterSession(agent, agents, now, windowMs)
     if (!sessionKey) continue
     const open = openRun(agent)

@@ -256,14 +256,15 @@ export function createLater(delay = 250) {
   return { later, clear }
 }
 
-function roomAgent(agent) {
+export function roomAgent(agent, previous = null) {
+  const model = Object.hasOwn(agent, 'model') ? agent.model : previous?.model
   return {
     key: agent.key,
     name: agent.name,
     shape: agent.parser ?? agent.key,
     role: agent.role ?? null,
     harness: typeof agent.harness === 'string' ? agent.harness : null,
-    model: typeof agent.model === 'string' ? agent.model : null,
+    model: typeof model === 'string' ? model : null,
     effort: typeof agent.effort === 'string' ? agent.effort : null,
     subOrchestrator: agent.subOrchestrator === true,
     sessionReader: agent.sessionReader === true,
@@ -302,8 +303,9 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   let bloom = null
 
   const space = createVoid(scene, texture)
-  let roster = agents.map(roomAgent)
-  const frameViews = new Set()
+  let roster = agents.map((agent) => roomAgent(agent))
+  const frameViews = new Map()
+  let frameRevision = 0
   const seenDescriptors = new WeakSet(agents)
   const hub = createHub(scene, roster)
   const whirs = new Set()
@@ -1386,7 +1388,8 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     if (descriptor && descriptor.key === activity.agent && !seenDescriptors.has(descriptor)) {
       seenDescriptors.add(descriptor)
       if (descriptor.visible !== false && !agentSet.views.has(activity.agent)) {
-        frameViews.add(activity.agent)
+        frameRevision += 1
+        frameViews.set(activity.agent, frameRevision)
         applyRoster([...roster, roomAgent(descriptor)])
       }
     }
@@ -1891,19 +1894,24 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     setSeatCounts(rows) {
       hub.setSeatCounts(rows)
     },
-    keepRoster(list) {
+    rosterRevision() {
+      return frameRevision
+    },
+    keepRoster(list, since = Infinity) {
       if (frameViews.size === 0) return
       const keys = new Set(list.map(({ key }) => key))
-      const missing = new Set([...frameViews].filter((key) => !keys.has(key)))
+      const missing = new Set([...frameViews].filter(([key, made]) => made <= since && !keys.has(key)).map(([key]) => key))
       if (missing.size === 0) return
       for (const key of missing) frameViews.delete(key)
       applyRoster(roster.filter(({ key }) => !missing.has(key)))
     },
-    setRoster(next) {
+    setRoster(next, since = Infinity) {
       const list = Array.isArray(next) ? next : []
-      frameViews.clear()
+      const keys = new Set(list.map(({ key }) => key))
+      for (const [key, made] of frameViews) if (made <= since || keys.has(key)) frameViews.delete(key)
       for (const agent of list) seenDescriptors.add(agent)
-      applyRoster(list.map(roomAgent))
+      const before = new Map(roster.map((agent) => [agent.key, agent]))
+      applyRoster([...list.map((agent) => roomAgent(agent, before.get(agent.key))), ...roster.filter(({ key }) => frameViews.has(key))])
     },
     dispose() {
       cancelAnimationFrame(frameId)

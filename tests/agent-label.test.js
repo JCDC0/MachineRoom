@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentModelText, agentTitle, doingText, modelLabel, nameLabel } from '../src/engine/agents.js'
+import { roomAgent } from '../src/engine/room.js'
 import { addAgents, apply, createState } from '../src/model/state.js'
 
 describe('agent name label', () => {
@@ -101,6 +102,23 @@ describe('agentModelText', () => {
     addAgents(state, [roster])
     expect(agentModelText(roster, entry)).toBe('OLD · LOW')
     expect(agentModelText({ model: 'gpt-6.2-sol', effort: 'high' }, null)).toBe('GPT-6.2-SOL · HIGH')
+  })
+
+  it('keeps the report when a roster update omits the model, and clears on an explicit empty model', () => {
+    const descriptor = { key: 'codex', name: 'Codex', parser: 'codex', model: 'configured' }
+    const state = createState({ files: [], dirs: [], created: [] }, [descriptor])
+    const entry = state.agents.get(descriptor.key)
+    apply(state, { type: 'agent.model', agent: descriptor.key, model: 'reported', time: 1 })
+    const shown = roomAgent(descriptor)
+    const omitted = { key: 'codex', name: 'Codex', parser: 'codex' }
+    addAgents(state, [omitted])
+    expect(agentModelText(roomAgent(omitted, shown), entry)).toBe('REPORTED')
+    for (const model of [null, '']) {
+      const cleared = { ...omitted, model }
+      addAgents(state, [cleared])
+      expect(roomAgent(cleared, shown).model).toBe(model)
+      expect(agentModelText(roomAgent(cleared, shown), entry)).toBe('')
+    }
   })
 })
 

@@ -2003,7 +2003,7 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     }
     rememberMainWork(state)
     const at = state.liveNow ?? state.latest
-    lastLaneTop = laneStarterTop({ agents: state.agents, at })
+    lastLaneTop = laneStarterTop({ agents: state.agents, at, visible: (key) => views.has(key) })
     lastDelegatingTop = delegatingSessionTop({ agents: state.agents, at })
     lastSessionTop = latestSessionTop(state.agents, views)
     const ranNow = []
