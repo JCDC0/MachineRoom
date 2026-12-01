@@ -29,6 +29,7 @@ const DEFAULT_FULL_LIST_MS = 60 * 1000
 const DEFAULT_LAGGING_DROP_MS = 60 * 60 * 1000
 const META_GRACE_MS = 10 * 1000
 const LANE_START_WINDOW_MS = 60 * 1000
+const CHECKOUT_MISS_RETRY_MS = 60 * 1000
 const READ_CHUNK = 64 * 1024
 const MAX_PARTIAL = 8 * 1024 * 1024
 const QUIET_KEPT = 50
@@ -191,8 +192,8 @@ export function mainCheckoutOf(folder) {
     }).trim()
     if (!common) return ''
     return dirname(resolve(folder, common))
-  } catch {
-    return null
+  } catch (error) {
+    return error?.code === 'ETIMEDOUT' || error?.signal ? null : false
   }
 }
 
@@ -475,6 +476,7 @@ export function createLanesSource(options = {}) {
   const worktreeRunsShown = !roomRoot || worktreeRoots.has(pathKey(roomRoot))
   let roomCheckout = roomRoot ? checkoutOf(roomRoot) : ''
   const sameRepo = new Map()
+  const checkoutMisses = new Map()
   const quietMs = Number(options.quietMs ?? DEFAULT_QUIET_MS)
   const pollMs = Number(options.pollMs ?? DEFAULT_POLL_MS)
   const scanMs = Number(options.scanMs ?? DEFAULT_SCAN_MS)
@@ -600,8 +602,11 @@ export function createLanesSource(options = {}) {
     if (!roomCheckout) return null
     const key = pathKey(project)
     if (!sameRepo.has(key)) {
+      if (now() - (checkoutMisses.get(key) ?? -Infinity) < CHECKOUT_MISS_RETRY_MS) return null
       const checkout = checkoutOf(project)
+      if (checkout === false) checkoutMisses.set(key, now())
       if (!checkout) return null
+      checkoutMisses.delete(key)
       sameRepo.set(key, pathKey(checkout) === pathKey(roomCheckout))
     }
     return sameRepo.get(key)
@@ -1265,6 +1270,7 @@ export function createLanesSource(options = {}) {
     seen.clear()
     waitingMeta.clear()
     sameRepo.clear()
+    checkoutMisses.clear()
     pendingChecks.clear()
     lastFolderStamp = null
     lastListAt = 0

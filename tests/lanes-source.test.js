@@ -906,6 +906,44 @@ describe('the V5 audit fixes in the lane source', () => {
     expect(logFrames(frames)).toHaveLength(1)
   })
 
+  it('answers false, not null, for a folder that is gone', () => {
+    expect(mainCheckoutOf(join(tempDir(), 'gone'))).toBe(false)
+  })
+
+  it.each([
+    { miss: 'a deleted worktree', answer: false, backsOff: true },
+    { miss: 'a timed-out check', answer: null, backsOff: false },
+  ])('checks $miss again only as often as it should', async ({ answer, backsOff }) => {
+    const base = tempDir()
+    const runs = join(base, 'runs')
+    const main = join(base, 'project')
+    const worktree = join(base, 'worktree')
+    mkdirSync(runs, { recursive: true })
+    const log = 'opencode-gone-20261024-140001'
+    writeFileSync(join(runs, `${log}.meta.json`), JSON.stringify({ project: worktree }))
+    writeFileSync(join(runs, `${log}.log`), `${toolLine(`${worktree}/src/a.js`)}\n`)
+    let shift = 0
+    let calls = 0
+    const source = createLanesSource({
+      folder: runs, projectRoot: main, repoRoot: main,
+      lanes: lanesFor({ opencode: worktree }), scanMs: 10, pollMs: 10,
+      now: () => Date.now() + shift,
+      mainCheckoutOf: (folder) => folder === worktree ? (calls += 1, answer) : main,
+      watchFolder: () => ({ on() {}, close() {} }),
+    })
+    cleanups.push(() => source.stop())
+    source.start()
+    await waitFor(() => calls >= 1, { what: 'the first check' })
+    await new Promise((done) => setTimeout(done, 200))
+    if (backsOff) {
+      expect(calls).toBe(1)
+      shift = 60001
+      await waitFor(() => calls === 2, { what: 'the check a minute later' })
+    } else {
+      expect(calls).toBeGreaterThan(2)
+    }
+  })
+
   it('registers the lane parsers and agents when a lane is activated (X16)', async () => {
     const base = tempDir()
     const runs = join(base, 'runs')
