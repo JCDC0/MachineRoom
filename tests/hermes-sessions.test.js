@@ -594,4 +594,31 @@ describe('the Hermes session reader', () => {
     expect(secondCall).toMatchObject({ tool: 'mcp', label: 'mcp node_repl js' })
     expect(callPlace(secondCall)).toEqual({ kind: 'mcp', server: 'node_repl' })
   })
+
+  it('reads mcp__SERVER__TOOL prefixes from tool objects when server is omitted', () => {
+    const { projectRoot, runsFolder, dbPath } = setup()
+    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder })
+    reader.tick()
+
+    addSession(dbPath, { id: 'ses-mcp-prefix', cwd: projectRoot })
+    addMessage(dbPath, { sessionId: 'ses-mcp-prefix', role: 'assistant', calls: [call('mcp_list_tools', {}, 'c1')], timestamp: 7001 })
+    addMessage(dbPath, {
+      sessionId: 'ses-mcp-prefix',
+      role: 'tool',
+      content: JSON.stringify({ tools: [{ name: 'mcp__node_repl__js' }] }),
+      toolCallId: 'c1',
+      toolName: 'mcp_list_tools',
+      timestamp: 7002,
+    })
+    addMessage(dbPath, { sessionId: 'ses-mcp-prefix', role: 'assistant', calls: [call('mcp_node_repl_js', { code: '1 + 1' }, 'c2')], timestamp: 7003 })
+    reader.tick()
+
+    expect(lines(frames)).toContainEqual({ hermes: 'tools', servers: ['node_repl'] })
+    const parser = createHermesParser({ rootName: 'project', rootPath: projectRoot, files: [], dirs: [], agentKey: 'hermes-session' })
+    const activities = []
+    for (const frame of logFrames(frames)) activities.push(...parser.push(frame.payload.chunk, Date.parse(frame.payload.ts)))
+    const nodeCall = activities.find((activity) => activity.type === 'tool.start' && activity.id === 'c2')
+    expect(nodeCall).toMatchObject({ tool: 'mcp', label: 'mcp node_repl js' })
+    expect(callPlace(nodeCall)).toEqual({ kind: 'mcp', server: 'node_repl' })
+  })
 })

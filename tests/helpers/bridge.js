@@ -86,11 +86,13 @@ export async function waitFor(check, { timeoutMs = SPAWN_WAIT_MS, everyMs = 25, 
 
 export function readJsonLines(file) {
   if (!existsSync(file)) return []
-  const items = []
-  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
-    if (line.trim() === '') continue
+  const text = readFileSync(file, 'utf8')
+  const lines = text.split(/\r?\n/)
+  const tail = lines.pop()
+  const items = lines.filter((line) => line.trim() !== '').map((line) => JSON.parse(line))
+  if (tail.trim() !== '') {
     try {
-      items.push(JSON.parse(line))
+      items.push(JSON.parse(tail))
     } catch {}
   }
   return items

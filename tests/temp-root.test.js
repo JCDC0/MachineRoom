@@ -108,3 +108,8 @@ describe('global temp cleanup', () => {
     expect(existsSync(other)).toBe(true)
   })
 })
+
+it('registers temp cleanup as Vitest global setup', async () => {
+  const config = (await import('../vite.config.js')).default
+  expect(config.test.globalSetup).toContain('./tests/helpers/cleanTemp.js')
+})

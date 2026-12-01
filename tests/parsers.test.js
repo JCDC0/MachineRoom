@@ -1122,3 +1122,11 @@ describe('live pipeline root path', () => {
     expect(activities[0].touches).toEqual([{ path: 'src/agent-sandbox/math.js', mode: 'write', kind: 'file' }])
   })
 })
+
+it('matches id-less MCP completions by server and tool before FIFO', () => {
+  const parser = createCodexParser(ctx)
+  const item = (type, server, tool) => ({ type, item: { type: 'mcp_tool_call', server, tool } })
+  const starts = parser.push(lines(item('item.started', 'alpha', 'read'), item('item.started', 'beta', 'write')), 1000)
+  const ends = parser.push(lines(item('item.failed', 'beta', 'write'), item('item.completed', 'alpha', 'read')), 2000)
+  expect(ends.map(({ id, ok }) => ({ id, ok }))).toEqual([{ id: starts[1].id, ok: false }, { id: starts[0].id, ok: true }])
+})

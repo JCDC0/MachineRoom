@@ -28,13 +28,16 @@ export function createCodexParser(ctx) {
     const key = String(item.type ?? prefix)
     const pending = anonymous.get(key) ?? []
     if (isComplete) {
-      const id = pending.length ? pending.shift() : `${prefix}-${(counter += 1)}`
+      const match = key === 'mcp_tool_call' && item.server && item.tool
+        ? pending.findIndex((entry) => entry.server === item.server && entry.tool === item.tool)
+        : -1
+      const id = pending.length ? pending.splice(match < 0 ? 0 : match, 1)[0].id : `${prefix}-${(counter += 1)}`
       if (pending.length) anonymous.set(key, pending)
       else anonymous.delete(key)
       return id
     }
     const id = `${prefix}-${(counter += 1)}`
-    pending.push(id)
+    pending.push({ id, server: item.server, tool: item.tool })
     anonymous.set(key, pending)
     return id
   }
