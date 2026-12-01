@@ -1,5 +1,15 @@
 # Plan
 
+## Next, as of 2026-12-01 night
+
+Batch 3 (`P786`, `P784`, `P785`) merged at `4d2091af`, closing all Review 81 findings. Visual check at 1536 by 864 (`scenario-i`) passed with 0 console errors. Review 82 (`P787`, `d711cb20..HEAD`) runs on `claude` (Opus 5.5, `--mode auto`). Nothing is pushed; standing push permission is active for tonight's session after the full push gate.
+
+Next, in order:
+
+1. Land Review 82 (`claude` Opus) and fix any new findings.
+2. Run the full suite (`node scripts/test.mjs`), `npm run build`, `npm run pack-check`, and `npm run history-audit -- --from origin/main`.
+3. Push `main` to `origin` and verify CI (`gh run list`).
+
 ## Next, as of 2026-12-01
 
 The team since 2026-12-01 (the owner's word): Antigravity (Gemini 4 Neon High) is the lead orchestrator in the main checkout. Replacing Codex, Claude Code Opus 5.5 High (`claude`, `--mode auto`, may edit `src/Stage.jsx` and `src/App.jsx`) is the sub orchestrator and senior coder (reviews, audits, brief decomposition, complex coding), and Claude Code Sonnet 5.5 High (`claude2`, `claude3`, `--mode auto`) are the coders. Batch 1 (P778, P774b, P777) and P780 + P779 are merged; P782 is running on `claude`. Nothing is pushed.
