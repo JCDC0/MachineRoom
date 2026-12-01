@@ -163,7 +163,7 @@ export function createPipeline({ agents, tree }) {
         if (!firstRunByAgent.has(agent.key)) firstRunByAgent.set(agent.key, runId)
         const runToken = firstRunByAgent.get(agent.key) === runId ? '' : `r:${runId}`
         entry = {
-          parser: createParser(agent, { ...ctx, agentKey: agent.key, runToken, ...(worktree ? { worktree } : {}) }),
+          parser: createParser({ ...agent, parser: textOf(payload.parser) || agent.parser }, { ...ctx, agentKey: agent.key, runToken, ...(worktree ? { worktree } : {}) }),
           agent,
           agentDescriptor,
           runId,

@@ -8,7 +8,9 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { gzip as gzipCallback } from 'node:zlib'
 import { createSplitMasker } from '../src/briefs/audit.js'
-import { cleanStartedBy } from '../src/model/laneStarter.js'
+import { cleanStartedBy, delegatingSessionTop } from '../src/model/laneStarter.js'
+import { createPipeline } from '../src/model/pipeline.js'
+import { apply as applyActivity, createState } from '../src/model/state.js'
 import { createUnreadableCounter } from '../src/model/parsers/unreadable.js'
 import { ROOM_LANE_LINGER_MS, createActiveLanesApi, roomLaneAgents } from './active-lanes.js'
 import { createAgentsConfigApi, moveRemovedLanesToProject } from './agents-config.js'
@@ -794,6 +796,8 @@ export function createBridge(options = {}) {
   const sessionSettings = sessionsSourceOption && typeof sessionsSourceOption === 'object' ? sessionsSourceOption : {}
   const sessionsSourceOn =
     sessionsSourceOption === true || (sessionsSourceOption !== null && typeof sessionsSourceOption === 'object') || env.MACHINEROOM_SESSIONS === '1'
+  const DELEGATION_ACTIVITIES = new Set(['run.queued', 'run.start', 'run.end', 'agent.spawn', 'agent.end'])
+  let delegation = null
   const sessionsSource = sessionsSourceOn
     ? createSessionsSource({
         runsFolder: bridgeRunsFolder,
@@ -944,6 +948,7 @@ export function createBridge(options = {}) {
     orchestrators: () => orchestrators,
     laneRuns: () => laneRuns.values(),
     now,
+    delegatingTop: () => (delegation ? delegatingSessionTop({ agents: delegation.state.agents, at: now() }) : ''),
     sessionIds: () => {
       seedProjectSessions()
       return new Map(
@@ -1824,7 +1829,20 @@ export function createBridge(options = {}) {
     }
   }
 
+  function trackDelegation(frame) {
+    const agents = sessionsSource?.agents ?? []
+    if (!agents.some((agent) => agent.id === frame.payload?.agentId)) return
+    delegation ??= {
+      pipeline: createPipeline({ agents, tree: { rootName: basename(projectRoot), files: [], dirs: [] } }),
+      state: createState({ files: [], dirs: [], created: [] }, agents),
+    }
+    for (const activity of delegation.pipeline.push(frame)) {
+      if (DELEGATION_ACTIVITIES.has(activity.type)) applyActivity(delegation.state, activity)
+    }
+  }
+
   function accept(parsed) {
+    trackDelegation(parsed)
     if ((parsed.type === 'heartbeat.run.queued' || (parsed.type === 'heartbeat.run.status' && parsed.payload?.status === 'running')) && typeof parsed.payload?.session === 'string' && parsed.payload.session) {
       const agent = sessionsSource?.agents.find((item) => item.id === parsed.payload.agentId)
       if (agent) rememberProjectSession(agent.key, parsed.payload.session)

@@ -331,3 +331,40 @@ it('keeps a frame-made view when an older roster poll answers after the frame', 
   room.focus(lane.key)
   expect(room.focused()).toBeNull()
 })
+
+it('promotes a delegating OpenCode session over an idle Main in the family tree and the room', async () => {
+  const session = { id: 'agent-opencode-session', key: 'opencode-session', name: 'OpenCode session', parser: 'opencode' }
+  let emit
+  const started = await startLaneBridge({
+    bridge: {
+      sessionsSource: { readers: [(shared) => {
+        emit = shared.emit
+        return { agent: session, tick() {} }
+      }] },
+    },
+  })
+  const { url, projectRoot, runsDir } = started
+  try {
+    const createdAt = new Date().toISOString()
+    const payload = { agentId: session.id, runId: 'delegating-run', session: 'delegating' }
+    const chunk = `${JSON.stringify({
+      type: 'tool_use',
+      part: { type: 'tool', id: 'task-1', tool: 'subagent', state: { status: 'completed', input: { description: 'look around' } } },
+    })}\n`
+    emit({ id: 'delegate-start', type: 'heartbeat.run.status', createdAt, payload: { ...payload, status: 'running' } })
+    emit({ id: 'delegate-log', type: 'heartbeat.run.log', createdAt, payload: { ...payload, seq: 1, stream: 'stdout', chunk } })
+    const frames = await readFrames(url, (list) => list.some((frame) => frame.type === 'heartbeat.run.log'))
+
+    const family = (await getJson(`${url}/api/family`)).body
+    expect(family.pinned).toBe(false)
+    expect(family.nodes[0].id).toBe(`session:${session.key}`)
+    const roster = await loadAgents(url)
+    const { push } = makeRoom(roster)
+    for (const activity of buildActivities(frames, { agents: roster, tree })) push(activity)
+    expect(room.setChosenTop(family.top, familyTopOptions(family))).toBe(session.key)
+  } finally {
+    await started.stop()
+    removeTempDir(runsDir)
+    removeTempDir(projectRoot)
+  }
+})

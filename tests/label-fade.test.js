@@ -79,8 +79,7 @@ afterAll(() => {
 })
 
 describe('the agents fade labels that would cover each other', () => {
-  function scene() {
-    const roster = [{ key: 'a', name: 'Agent A' }, { key: 'b', name: 'Agent B' }]
+  function scene(roster = [{ key: 'a', name: 'Agent A' }, { key: 'b', name: 'Agent B' }]) {
     const agents = createAgents(new THREE.Scene(), roster)
     agents.setViewport(1200, 800)
     const state = createState(makeTree({ root: 'demo', files: ['src/a.js'] }), roster)
@@ -128,6 +127,25 @@ describe('the agents fade labels that would cover each other', () => {
     step({ focus: 'b', hover: null, point: null })
     expect(b.label.material.opacity).toBeGreaterThan(0.3)
     expect(a.label.material.opacity).toBeLessThan(0.02)
+    agents.dispose()
+  })
+
+  it('fades only the farther lower pair when the model lines overlap and the titles do not', () => {
+    const model = 'a-very-long-model-name-for-this-test'
+    const { agents, a, b, place, step } = scene([{ key: 'a', name: 'A', model }, { key: 'b', name: 'B', model }])
+    place(a, 0, 0)
+    place(b, 150, -300)
+    step()
+    expect(a.label.material.opacity).toBeGreaterThan(0.3)
+    expect(b.label.material.opacity).toBeGreaterThan(0.3)
+    expect(a.modelText.material.opacity).toBeGreaterThan(0.3)
+    expect(b.modelText.material.opacity).toBeLessThan(0.02)
+    expect(b.doing.material.opacity).toBeLessThan(0.02)
+    step({ focus: 'b', hover: null, point: null })
+    expect(b.label.material.opacity).toBeGreaterThan(0.3)
+    expect(b.modelText.material.opacity).toBeGreaterThan(0.3)
+    expect(a.label.material.opacity).toBeGreaterThan(0.3)
+    expect(a.modelText.material.opacity).toBeLessThan(0.02)
     agents.dispose()
   })
 

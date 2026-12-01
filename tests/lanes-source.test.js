@@ -1699,6 +1699,24 @@ describe('the lane source carries the session that started a run', () => {
     expect(log.payload.agentId).toBe('agent-codex')
   })
 
+  it('lets the browser parse a reopened Codex log with Codex after its lane was edited to OpenCode', async () => {
+    const runs = tempDir()
+    const projectRoot = tempDir()
+    const { source, frames } = startSource({ runs, projectRoot, lanes: { codex: realLanes.opencode } })
+    const name = 'codex-project-20261201-120000'
+    writeFileSync(join(runs, `${name}.meta.json`), JSON.stringify({ project: projectRoot, lane: 'codex', harness: 'codex' }))
+    writeFileSync(join(runs, `${name}.log`), '{"type":"item.completed","item":{"id":"one","type":"command_execution","command":"node -v","exit_code":0}}\n')
+    await waitFor(() => logFrames(frames)[0], { what: 'the Codex log line' })
+    const agent = source.agents.find(({ key }) => key === 'codex')
+    expect(agent.parser).toBe('opencode')
+
+    const tree = makeTree({ root: basename(projectRoot), files: ['src/a.js'] })
+    const pipeline = createPipeline({ agents: source.agents, tree })
+    const activities = frames.flatMap((frame) => pipeline.push(frame))
+    expect(activities.find(({ type }) => type === 'tool.start')?.label).toContain('node -v')
+    expect(agent.parser).toBe('opencode')
+  })
+
   it('takes the newest matching command and drops older entries at the first start', async () => {
     const projectRoot = tempDir()
     const runsDir = tempDir()

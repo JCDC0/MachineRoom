@@ -773,6 +773,7 @@ export function createLanesSource(options = {}) {
       if (!record) run.startedBy ??= starter
     }
     if (run.startedBy) run.base.startedBy = run.startedBy
+    run.base.parser = run.parser
     active.set(run.key, run)
     emit({ type: 'heartbeat.run.queued', companyId: run.companyId, createdAt: iso(startedAt), payload: { ...run.base, agent: describeRun(run) } })
     emitRunning(run, startedAt)

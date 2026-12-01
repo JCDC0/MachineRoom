@@ -2022,9 +2022,11 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
   const labelPoint = new THREE.Vector3()
   const labelView = new THREE.Vector3()
   const labelPool = []
-  const labelList = []
+  const titleList = []
+  const lowerList = []
   const labelCandidates = new Set()
-  let labelsShown = new Set()
+  let titlesShown = new Set()
+  let lowersShown = new Set()
 
   function labelRect(view, parts, rect, camera) {
     const scale = view.group.scale.x
@@ -2054,22 +2056,32 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
 
   function chooseLabels(camera, callout) {
     labelCandidates.clear()
-    labelList.length = 0
+    titleList.length = 0
+    lowerList.length = 0
     if (!camera || viewportX <= 1 || viewportY <= 1) return
     let count = 0
     for (const view of views.values()) {
       if (view.parentKey || !view.group.visible || !view.label.visible || (view.labelBase ?? 1) <= 0.01) continue
-      const item = labelPool[count] ?? (labelPool[count] = { key: '', distance: 0, rects: [{}, {}] })
+      const item = labelPool[count] ?? (labelPool[count] = {
+        title: { key: '', distance: 0, rects: [{}] },
+        lower: { key: '', distance: 0, rects: [{}] },
+      })
       view.labelParts ??= [[[view.label, NAME_LABEL_Y]], [[view.modelText, MODEL_LABEL_Y], [view.doing, DOING_LABEL_Y]]]
-      if (!labelRect(view, view.labelParts[0], item.rects[0], camera)) continue
-      if (!labelRect(view, view.labelParts[1], item.rects[1], camera)) continue
-      item.key = view.key
-      item.distance = camera.position.distanceTo(view.group.position)
-      labelList.push(item)
+      if (!labelRect(view, view.labelParts[0], item.title.rects[0], camera)) continue
+      if (!labelRect(view, view.labelParts[1], item.lower.rects[0], camera)) continue
+      const distance = camera.position.distanceTo(view.group.position)
+      item.title.key = view.key
+      item.lower.key = view.key
+      item.title.distance = distance
+      item.lower.distance = distance
+      titleList.push(item.title)
+      lowerList.push(item.lower)
       labelCandidates.add(view.key)
       count += 1
     }
-    labelsShown = shownLabels(labelList, { favoured: [callout?.focus, callout?.point], shown: labelsShown })
+    const favoured = [callout?.focus, callout?.point]
+    titlesShown = shownLabels(titleList, { favoured, shown: titlesShown })
+    lowersShown = shownLabels(lowerList, { favoured, shown: lowersShown })
   }
 
   function update(state, delta, now, world, terminals, callout = null, camera = null) {
@@ -2207,20 +2219,24 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
       writeColor(view.shape.material, view.color)
       writeOpacity(view.shape.material, drawing ? 1 : opacity * fade * opacityFactor)
       view.labelBase = drawing ? 0 : fade * opacityFactor
-      const labelTarget = labelCandidates.has(view.key) && !labelsShown.has(view.key) ? 0 : 1
+      const candidate = labelCandidates.has(view.key)
+      const titleTarget = candidate && !titlesShown.has(view.key) ? 0 : 1
+      const lowerTarget = candidate && !lowersShown.has(view.key) ? 0 : 1
       const labelShow = view.labelShow ?? 1
-      view.labelShow = isStill ? labelTarget : labelShow + (labelTarget - labelShow) * easeRate(delta, 10, false)
-      const labelOpacity = view.labelBase * view.labelShow
-      writeOpacity(view.label.material, labelOpacity)
+      const lowerShow = view.lowerShow ?? 1
+      view.labelShow = isStill ? titleTarget : labelShow + (titleTarget - labelShow) * easeRate(delta, 10, false)
+      view.lowerShow = isStill ? lowerTarget : lowerShow + (lowerTarget - lowerShow) * easeRate(delta, 10, false)
+      const lowerOpacity = view.labelBase * view.lowerShow
+      writeOpacity(view.label.material, view.labelBase * view.labelShow)
       view.doing.userData.setText(doingText(entry))
-      writeOpacity(view.doing.material, labelOpacity)
+      writeOpacity(view.doing.material, lowerOpacity)
       view.doing.visible = view.label.visible
       const modelText = agentModelText(agentByKey.get(view.key), entry)
       if (view.modelShown !== modelText) {
         view.modelShown = modelText
         view.modelText.userData.setText?.(modelText)
       }
-      writeOpacity(view.modelText.material, labelOpacity)
+      writeOpacity(view.modelText.material, lowerOpacity)
       view.modelText.visible = view.label.visible
       const ringColor = statusRingColor(status, entry)
       const ringFade = drawing ? 0 : opacity * fade * opacityFactor
