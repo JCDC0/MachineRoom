@@ -371,16 +371,21 @@ export function laneCommandsFromShell(command, cwd) {
   let directory = cwd
   let changedDirectory = false
   let afterChange = false
+  let before = null
+  let prior = null
   for (const part of parts) {
     if (/^(?:\|\|?|&&?|;|[\r\n]+)$/.test(part)) {
       if ((part === '|' || part === '||') && changedDirectory) directory = null
-      if (afterChange && part !== '&&' && !/^[\r\n]/.test(part)) directory = null
+      if (afterChange && part === ';') prior = before
+      else if (afterChange && part !== '&&') directory = null
       afterChange = false
       continue
     }
     const tokens = part.match(/(?:[^\s"']|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []
     const program = tokens[0]?.toLowerCase()
     if (SHELL_DIRECTORY_COMMANDS.has(program) || program === 'popd' || program === 'pop-location') {
+      before = directory
+      prior = null
       directory = SHELL_DIRECTORY_COMMANDS.has(program) ? shellDirectory(tokens.slice(1), directory) : null
       changedDirectory = true
       afterChange = true
@@ -395,9 +400,16 @@ export function laneCommandsFromShell(command, cwd) {
     if (script === -1) continue
     const launch = shellRunOptions(words.slice(script + 1))
     if (!launch?.lane || !LANE_KEY.test(launch.lane)) continue
-    const project = resolve(directory, launch.project ?? '')
-    const target = launch.worktree ? worktreeFor(project, launch.lane) : project
-    if (target) launches.push({ lane: launch.lane, briefs: launch.briefs, project: target })
+    const seenTargets = new Set()
+    for (const base of [directory, prior]) {
+      if (!base) continue
+      const project = resolve(base, launch.project ?? '')
+      const target = launch.worktree ? worktreeFor(project, launch.lane) : project
+      if (target && !seenTargets.has(target)) {
+        seenTargets.add(target)
+        launches.push({ lane: launch.lane, briefs: launch.briefs, project: target })
+      }
+    }
   }
   return launches
 }

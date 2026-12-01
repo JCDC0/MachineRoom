@@ -2432,7 +2432,12 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       if (meta.sessionId === id) return true
       const temp = `${metaPath}.${process.pid}.tmp`
       try {
-        writeFileSync(temp, `${JSON.stringify({ ...meta, sessionId: id })}\n`)
+        let current = meta
+        try {
+          const disk = JSON.parse(readFileSync(metaPath, 'utf8'))
+          if (disk && typeof disk === 'object' && !Array.isArray(disk)) current = disk
+        } catch {}
+        writeFileSync(temp, `${JSON.stringify({ ...current, sessionId: id })}\n`)
         renameSync(temp, metaPath)
         meta.sessionId = id
         clearInterval(sessionPoll)

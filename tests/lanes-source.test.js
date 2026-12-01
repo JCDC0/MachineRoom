@@ -1518,7 +1518,7 @@ describe('the lane source carries the session that started a run', () => {
 
   it('follows successive literal directory changes for worktree launches', () => {
     const cwd = resolve('project-a')
-    expect(laneCommandsFromShell('cd ../project-b && Set-Location ./nested\nnpm run run-lane -- codex --project . --queue queue.txt --worktree', cwd))
+    expect(laneCommandsFromShell('cd ../project-b && Set-Location ./nested && npm run run-lane -- codex --project . --queue queue.txt --worktree', cwd))
       .toEqual([{ lane: 'codex', briefs: [], project: resolve(cwd, '../project-b/nested/.worktrees/codex') }])
   })
 
@@ -1531,10 +1531,16 @@ describe('the lane source carries the session that started a run', () => {
   it('credits a directory change only when the next part runs after it succeeded', () => {
     const cwd = resolve('project-a')
     const launch = { lane: 'codex', briefs: ['P7'], project: resolve(cwd, 'dir') }
-    expect(laneCommandsFromShell('cd missing; npm run run-lane -- codex P7', cwd)).toEqual([])
+    expect(laneCommandsFromShell('cd missing; npm run run-lane -- codex P7', cwd)).toEqual([
+      { ...launch, project: resolve(cwd, 'missing') },
+      { ...launch, project: cwd },
+    ])
     expect(laneCommandsFromShell('cd missing || npm run run-lane -- codex P7', cwd)).toEqual([])
     expect(laneCommandsFromShell('cd dir && npm run run-lane -- codex P7', cwd)).toEqual([launch])
-    expect(laneCommandsFromShell('cd dir\r\nnpm run run-lane -- codex P7', cwd)).toEqual([launch])
+    expect(laneCommandsFromShell('cd dir\r\nnpm run run-lane -- codex P7', cwd)).toEqual([])
+    expect(laneCommandsFromShell('cd missing\nnpm run run-lane -- codex P7', cwd)).toEqual([])
+    expect(laneCommandsFromShell('cd dir; npm run run-lane -- codex P7', cwd)).toEqual([launch, { ...launch, project: cwd }])
+    expect(laneCommandsFromShell('cd .; npm run run-lane -- codex P7', cwd)).toEqual([{ ...launch, project: cwd }])
   })
 
   it('skips a launch after a pushd stack rotation', () => {
