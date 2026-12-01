@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBridge } from '../server/index.js'
 import { activeLanesFileFor, writeActiveLanes } from '../server/active-lanes.js'
 import { chatFileFor } from '../server/orchestrator.js'
@@ -11,6 +11,19 @@ import { laneLockText } from '../src/briefs/run.js'
 import { getJson, readJsonLines, waitFor } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
+
+const listCalls = vi.hoisted(() => [])
+
+vi.mock('../server/processTree.js', async (importOriginal) => {
+  const real = await importOriginal()
+  return {
+    ...real,
+    listProcessesAsync: (options) => {
+      listCalls.push({ at: Date.now(), timeout: options?.timeout })
+      return real.listProcessesAsync(options)
+    },
+  }
+})
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const PROMPT = 'project={{PROJECT}}\nmachineroom={{MACHINEROOM}}\nruns={{RUNS}}\nbridge={{BRIDGE}}'
@@ -450,6 +463,19 @@ describe('POST /api/orchestrator/stop-tree', () => {
     expect(stopped.body.stoppedLanes).toEqual([])
     expect(stopped.body.stillRunning).toEqual(['inside1'])
   })
+
+  it('bounds every process query after a stop by the 5 second settle deadline', async () => {
+    const ladder = { subs: [{ id: 'scout', name: 'Scout', harness: 'claude', model: 'sonnet', lanes: ['inside1'], scope: ['src/**'], restricted: false, setBy: 'owner' }] }
+    const rig = await makeRig({ ladder, spawnSurvivorFor: 'inside1' })
+    expect((await tokenPost(rig.url, '/api/control/runs', { lane: 'inside1', task: 'Spawn child', allowDirty: true, confirmed: true }, rig.token('scout'))).status).toBe(202)
+    await waitFor(() => existsSync(rig.survivorPidFile) && Number(readFileSync(rig.survivorPidFile, 'utf8').trim()) > 0, { what: 'surviving child pid' })
+    listCalls.length = 0
+    const stopped = await tokenPost(rig.url, '/api/orchestrator/stop-tree', { id: 'scout', confirmed: true }, rig.token('scout'))
+    expect(stopped.body.stillRunning).toEqual(['inside1'])
+    expect(listCalls.length).toBeGreaterThan(1)
+    const deadline = listCalls[0].at + 5000
+    for (const call of listCalls) expect(call.at + call.timeout).toBeLessThanOrEqual(deadline + 50)
+  }, SLOW_TEST_TIMEOUT_MS)
 
   it('waits for a slow child to stop before reporting the lane', async () => {
     const ladder = { subs: [{ id: 'scout', name: 'Scout', harness: 'claude', model: 'sonnet', lanes: ['inside1'], scope: ['src/**'], restricted: false, setBy: 'owner' }] }

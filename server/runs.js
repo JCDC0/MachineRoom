@@ -21,7 +21,7 @@ import { modelAllowed } from './harness-models.js'
 import { readHarnessSettings } from './harness-settings.js'
 import { mergeCommitsFromLog, outcomeTable } from './outcomes.js'
 import { gitEnv, gitPath } from './programPath.js'
-import { descendantProcesses, isLockHolderStale, killTree, leftoverProcesses, listProcesses, treeSpawnOptions } from './processTree.js'
+import { descendantProcesses, isLockHolderStale, killTree, leftoverProcesses, listProcesses, listProcessesAsync, treeSpawnOptions } from './processTree.js'
 import { createLaneLockCheck, laneAgents, laneLockAlive, lanesFolder, readAllLanes, runsFolder as defaultRunsFolder } from './lanes-source.js'
 import { readLaneLock } from '../scripts/lane-lock.mjs'
 import { NO_ACTIVE_CHOICE_PROBLEM, activeLanesFileFor, hiddenLaneProblem, projectLanesFileFor, readActiveLanesChoice, readHiddenLanes } from './active-lanes.js'
@@ -645,7 +645,7 @@ function writeTimedCache(map, key, value, timestamp) {
   map.set(key, { value, at: timestamp })
 }
 
-export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand, sendJson, readJsonBody, notify = () => {}, orchestrators = () => null, lanesSource = () => null, lanesFile = '', runsFolder = '', activeLanes = null, isLaneActive = null, onMessage = () => {}, onRefusal = null, platform = process.platform, list = listProcesses, stat = statSync, readFile = readFileSync, summarize = summarizeRun, resolvePath = realPath, bridgeUrl = '', refreshModelDetails = () => {}, now = Date.now }) {
+export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand, sendJson, readJsonBody, notify = () => {}, orchestrators = () => null, lanesSource = () => null, lanesFile = '', runsFolder = '', activeLanes = null, isLaneActive = null, onMessage = () => {}, onRefusal = null, platform = process.platform, list = listProcesses, listAsync = list === listProcesses ? listProcessesAsync : async (options) => list(options), stat = statSync, readFile = readFileSync, summarize = summarizeRun, resolvePath = realPath, bridgeUrl = '', refreshModelDetails = () => {}, now = Date.now }) {
   let resolvedRoot = projectRoot ? resolvePath(projectRoot) : ''
   const resolvedBriefs = briefsDir ? resolve(briefsDir) : resolvedRoot ? join(resolvedRoot, 'docs', 'agents') : ''
   const laneFile = lanesFile ? resolve(lanesFile) : join(lanesFolder(), 'lanes.json')
@@ -861,6 +861,15 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
   function safeListProcesses() {
     try {
       const items = list({ platform })
+      return Array.isArray(items) && items.length > 0 ? items : null
+    } catch {
+      return null
+    }
+  }
+
+  async function safeListProcessesAsync(timeout) {
+    try {
+      const items = await listAsync({ platform, timeout })
       return Array.isArray(items) && items.length > 0 ? items : null
     } catch {
       return null
@@ -1914,12 +1923,14 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       }
     }))
 
-    let processesAfter = safeListProcesses()
-    let byPidAfter = new Map((processesAfter ?? []).map((proc) => [proc.pid, proc]))
     const stopDeadline = Date.now() + 5000
+    let processesAfter = await safeListProcessesAsync(5000)
+    let byPidAfter = new Map((processesAfter ?? []).map((proc) => [proc.pid, proc]))
     while ((processesAfter === null || tracked.some((entry) => isTrackedLaneAlive(entry, processesAfter, byPidAfter))) && Date.now() < stopDeadline) {
       await new Promise((done) => setTimeout(done, Math.min(STOP_SETTLE_MS, Math.max(0, stopDeadline - Date.now()))))
-      processesAfter = safeListProcesses()
+      const left = stopDeadline - Date.now()
+      if (left <= 0) break
+      processesAfter = await safeListProcessesAsync(left)
       byPidAfter = new Map((processesAfter ?? []).map((proc) => [proc.pid, proc]))
     }
 

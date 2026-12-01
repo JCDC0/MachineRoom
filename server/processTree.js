@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -96,16 +96,40 @@ export function listProcesses({ platform = process.platform, run = spawnSync, ti
       return []
     }
   }
-  const command = commands || platform === 'win32' ? processListCommand(platform) : { file: 'ps', args: ['-eo', 'pid,ppid,lstart'] }
-  const result = run(command.file, command.args, {
+  const command = listCommand(platform, commands)
+  const result = run(command.file, command.args, listOptions(platform, timeout))
+  if (result?.error || result?.status !== 0) return []
+  return listedRows(result.stdout, platform)
+}
+
+export function listProcessesAsync({ platform = process.platform, run = execFile, timeout = LIST_TIMEOUT_MS, commands = true } = {}) {
+  if (!commands && platform === 'linux') return Promise.resolve(listProcesses({ platform, commands }))
+  const command = listCommand(platform, commands)
+  return new Promise((done) => {
+    try {
+      run(command.file, command.args, listOptions(platform, timeout), (error, stdout) => done(error ? [] : listedRows(stdout, platform)))
+    } catch {
+      done([])
+    }
+  })
+}
+
+function listCommand(platform, commands) {
+  return commands || platform === 'win32' ? processListCommand(platform) : { file: 'ps', args: ['-eo', 'pid,ppid,lstart'] }
+}
+
+function listOptions(platform, timeout) {
+  return {
     encoding: 'utf8',
     windowsHide: true,
     timeout,
     maxBuffer: 32 * 1024 * 1024,
     ...(platform !== 'win32' ? { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } } : {}),
-  })
-  if (result?.error || result?.status !== 0) return []
-  const rows = parseProcessList(String(result.stdout ?? ''), { platform })
+  }
+}
+
+function listedRows(stdout, platform) {
+  const rows = parseProcessList(String(stdout ?? ''), { platform })
   if (platform === 'linux') {
     for (const row of rows) {
       const current = linuxProcess(row.pid)
