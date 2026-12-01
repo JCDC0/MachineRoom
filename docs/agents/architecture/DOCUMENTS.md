@@ -26,6 +26,7 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-11.md`: history. The November 2026 co-orchestrator review of the unpushed work from U96 to U105 and `server/git.js`, with three proposed backend briefs.
 - `AUDIT-2026-11-BACKEND.md`: history. The November 2026 audit of the bridge and the runner, with the orchestrator's corrections.
 - `AUDIT-2026-11-CORE.md`: history. The November 2026 audit of the pure logic and the tests, with the orchestrator's corrections.
+- `AUDIT-2026-11-DEAD-CODE.md`: history. The audit of code that may have no callers.
 - `AUDIT-2026-11-CONTRACT.md`: history. The November 2026 hunt of the page and the bridge against each other, with a table of every write route and its guard.
 - `AUDIT-2026-11-DESIGN.md`: history. The November 2026 design review of how the room shows its work, with features and a full design.
 - `AUDIT-2026-11-DESIGN-2.md`: history. The P600 review of the lower panel design against the owner's brief, with findings ranked by owner impact.
@@ -35,6 +36,7 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-11-DOCS-4.md`: history. The P548 audit of `LIVE.md`, `ROOM.md`, `CODE.md` and `ACTIVITIES.md` against the code, with 21 findings fixed by P553.
 - `AUDIT-2026-11-DOCS-5.md`: history. The P582 audit of `ARCHITECTURE.md` and the seven detail files, with 11 findings fixed by P584 to P587.
 - `AUDIT-2026-11-DOCS-6.md`: history. The 2026-11-19 audit of the architecture files, the plan, the design spec and README at `8cc3e892`, with 29 findings and the fixes in P631.
+- `AUDIT-2026-11-DOCS-7.md`: history. The P773 source and build audit of the architecture, design and README.
 - `AUDIT-2026-11-DOCS-P70-P76.md`: history. The documentation audit for the P70 to P76 merges, read sentence by sentence against the code.
 - `AUDIT-2026-11-ENGINE.md`: history. The November 2026 audit of the engine.
 - `AUDIT-2026-11-LOGS.md`: history. The November 2026 hunt that ran 464 real run logs through the parsers.
@@ -47,8 +49,10 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-11-LIGHT-BROWSER.md`: history. The November 2026 hunt of the room's script, style, layout, heap and DOM cost in a headless Chromium at 40,000 and 200,000 files, at load, at rest and at work, with three proposed briefs.
 - `AUDIT-2026-11-LANES.md`: history. The November 2026 hunt of how lanes are given work, from the run and outcome records and the routing code, with twelve findings and the orchestrator's corrections.
 - `AUDIT-2026-11-FIRSTRUN.md`: history. The November 2026 hunt of a first run on a new project, with features.
+- `AUDIT-2026-11-FLAKES.md`: history. The audit of flaky tests.
 - `AUDIT-2026-11-FLEET-ROOM.md`: history. The P98 audit of the room's default lane list and the one brief path that still read the development fleet.
 - `AUDIT-2026-11-FRAME.md`: history. The November 2026 audit of the frame cost of music, bloom and light trails.
+- `AUDIT-2026-11-LATER-CHECK.md`: history. The follow-up audit of work left for later.
 - `AUDIT-2026-11-PANELS.md`: history. The November 2026 hunt of the page's panels.
 - `AUDIT-2026-11-PANELS-2.md`: history. The second November 2026 hunt of the page's panels, with features.
 - `AUDIT-2026-11-READINESS.md`: history. The P164 daily-use readiness audit from install to a reviewed merge on another project, with blockers, bug patches and suggested features.
@@ -119,6 +123,22 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-11-REVIEW-61.md`: history. The P604 review of the control route caches and the build split P602 and P603, read from the code and the merge diffs, with its fixes in P605.
 - `AUDIT-2026-11-REVIEW-62.md`: history. The P619 review of eight merges at `f8854bba`, with eleven findings fixed by P620 to P624.
 - `AUDIT-2026-11-REVIEW-63.md`: history. The P626 review of P620 to P624, which closes most of review 62 and finds 8 smaller issues.
+- `AUDIT-2026-11-REVIEW-64.md`: history. Review 64 and its findings.
+- `AUDIT-2026-11-REVIEW-65.md`: history. Review 65 and its findings.
+- `AUDIT-2026-11-REVIEW-66.md`: history. Review 66 and its findings.
+- `AUDIT-2026-11-REVIEW-67.md`: history. Review 67 and its findings.
+- `AUDIT-2026-11-REVIEW-68.md`: history. Review 68 and its findings.
+- `AUDIT-2026-11-REVIEW-69.md`: history. Review 69 and its findings.
+- `AUDIT-2026-11-REVIEW-70.md`: history. Review 70 and its findings.
+- `AUDIT-2026-11-REVIEW-71.md`: history. Review 71 and its findings.
+- `AUDIT-2026-11-REVIEW-72.md`: history. Review 72 and its findings.
+- `AUDIT-2026-11-REVIEW-73.md`: history. Review 73 and its findings.
+- `AUDIT-2026-11-REVIEW-74.md`: history. Review 74 and its findings.
+- `AUDIT-2026-11-REVIEW-75.md`: history. Review 75 and its findings.
+- `AUDIT-2026-11-REVIEW-76.md`: history. Review 76 and its findings.
+- `AUDIT-2026-11-REVIEW-77.md`: history. Review 77 and its findings.
+- `AUDIT-2026-11-REVIEW-78.md`: history. Review 78 and its findings.
+- `AUDIT-2026-11-REVIEW-79.md`: history. Review 79 and its findings.
 - `AUDIT-2026-11-REVIEW-80.md`: history. The P776 review by GPT-6.2 Sol of `b66142a4..af8bd1eb`, with 18 findings and the orchestrator's corrections (4 and 18 superseded by P775b).
 - `AUDIT-2026-11-RUNNER.md`: history. The November 2026 hunt of the runner, worktrees, reviews and merges.
 - `AUDIT-2026-11-SUMMARY.md`: plan. The five November 2026 audits ranked and checked, with the features, the design changes that need the owner and the proposed briefs.
@@ -129,6 +149,7 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-11-TESTS-2.md`: history. Second test audit of 37 commits from `12c25524..HEAD`, checking undo proofs and recording fixes in `tests/tree-read.test.js`.
 - `AUDIT-2026-11-TESTS-3.md`: history. The P558 test audit of the P526 to P555 merges, undoing one hunk at a time, with 13 findings fixed by P571 to P573.
 - `AUDIT-2026-11-TESTS-4.md`: history. The P607 test audit of the P556 to P609 merges from `acea70f0`, undoing one hunk at a time, with its fixes in P615 to P617.
+- `AUDIT-2026-11-TESTS-5.md`: history. The fifth test audit.
 - `AUDIT-2026-11-TREE-COST.md`: history. The measurement of what the deleted-file list costs on every tree read, since P51.
 - `AUDIT-2026-11-TRIAL-PLAN.md`: history. Code review of the ulolTris trial plan against `1a0d6f81`, checking each claim and listing current guarantees.
 - `AUDIT-2026-11-UI.md`: history. The November 2026 audit of the page.
@@ -143,7 +164,7 @@ Every file in this folder, and what it is for:
 - `FLAKY-2026-11.md`: history. The November 2026 hunt of the flaky tests on main, with each cause and its fix.
 - `AGENT-SEATS.md`: built plan. Seats on the park rings and the slash commands that let an orchestrator make and turn on its own agents within them; built as P636 to P640, with what differs from the plan at its top.
 - `FREE-HIERARCHY.md`: current. The owner's free hierarchy goal, what works and does not yet, and the test tree runbook.
-- `HARNESSES.md`: plan. The harness registry and the steps H1 to H15, with what is built.
+- `HARNESSES.md`: built plan. The harness registry and steps H1 to H15, with the shipped work marked.
 - `HIERARCHY.md`: plan. The sub-orchestrator ladder and its sectors, with what is built.
 - `HOUSE-RULES.md`: prompt the code reads. The rules in every lane prompt.
 - `LADDER-READINESS.md`: current. P327 No-Go readiness audit for running the sub-orchestrator ladder on Lowbeam without code fixes.

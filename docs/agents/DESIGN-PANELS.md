@@ -14,11 +14,11 @@ The reference is a sleek project list (Antigravity style): quiet rows, the name 
 ## Rules for all three areas
 
 - Black background, white text, the five room colours only (`#e5ff00` active, `#ff2a2a` failure, `#2aff80` finished, `#2a9dff` web). Jost and Space Mono, weights 400 and 500, never bold. Spacing on an 8px base.
-- One control height: 28px. One list row height: 32px for one line, 44px for two lines.
+- Shared controls use 28px. The sidebar input and select use 22px. Model search, model sort and the sidebar form's primary button use 24px. List rows use 32px for one line or 44px for two lines.
 - New tokens on `:root`: `--surface-1: rgb(255 255 255 / 0.04)` (row hover), `--surface-2: rgb(255 255 255 / 0.08)` (selected row, chip hover, user bubble), `--border-soft: rgb(255 255 255 / 0.16)`, `--text-faint: rgb(255 255 255 / 0.38)`, `--radius-s: 6px`, `--radius-m: 12px`, `--control-h: 28px`.
-- No native select is ever shown in its browser default look. A select is styled as a chip (`appearance: none`, the chip border, a muted chevron).
+- The select chip uses `appearance: none`, the chip border and a muted chevron. `.mr-side-select` and `.mr-picker-sort` keep their native arrows.
 - A status is said once per view.
-- Every control keeps a visible focus ring (`1px solid var(--white)`, offset 2px) and a 24px hit area at least.
+- Shared controls use the white focus ring with a 2px offset and a hit area of at least 24px. On focus, `.mr-side-input`, `.mr-side-select` and `.mr-picker-search` use a yellow border with `outline: none`. The 22px sidebar fields fall below 24px.
 
 ## Shared controls (P597)
 
@@ -42,12 +42,12 @@ One small module, `src/ui/controls.jsx`, and one block in `src/styles.css`, used
 One composer component serves the orchestrator chat and a lane's conversation.
 
 - A box: `--radius-m`, `1px solid var(--border-soft)`, padding 12px. The text area first, with its placeholder and no label.
-- One toolbar row under it. Left: `To` (a select chip), `Model`, `Effort` when the harness has it, `Mode` when it can be set, then a kebab with `Compact…` and `Show agent messages` (a check item). In a lane's conversation the left side shows `To` (Orchestrator, subs and runnable lanes, when `recipientOptions` is passed), `Run`, `Worktree` (only when composable on a non-running selection), and `Lane message options` (`Send and interrupt`, only while the selected run is running). Right: `Stop` (a red text chip, only while working) and Send (a 32px round icon button, the arrow there today).
+- One toolbar row under it. Left: `To` (a select chip), `Model`, `Effort` when the harness has it, `Mode` when it can be set, then a kebab with `Compact…` and `Show agent messages` (a check item). In a lane's conversation the left side shows `To` (Orchestrator, subs and runnable lanes, when `recipientOptions` is passed), `Run`, `Worktree` (only when composable on a non-running selection), and `Lane message options` (while the selected run is running, `Send and interrupt` and `Send after current action`). Right: `Stop` (a red text chip, only while working) and Send (a 32px round icon button, the arrow there today). The regular Send button follows the saved lane reply setting.
 - One status line under the box, Space Mono 11, muted: a dot in the status colour (`--yellow` working, `--green` waiting or finished, `--red` paused, failed or stopped), then the status, then `Run HH:MM:SS` in a composable lane plus `· Context ...` whenever context tokens are reported; in history mode the run time shows on the `Run` chip only (P618).
 
 ## A lane's conversation (P598)
 
-- One header row, 40px: the breadcrumb on the left (`project /` plus an 8px colour dot and uppercase lane name), `Back` on the right as a text chip, and an optional `.mr-lane-conv-tools` bar below it for `Edit from this plan` or history `Retry`.
+- One header row, 40px: the breadcrumb on the left (`PROJECT /` plus an 8px colour dot and uppercase lane name), `Back` on the right as a text chip, and an optional `.mr-lane-conv-tools` bar below it for `Edit from this plan` or history `Retry`.
 - The `Run` chip lives in the composer toolbar: `Run 11:20:16` with a small dot in the run's status colour. Its list shows each run's time and status.
 - Gone: the `To` select above the transcript, the `Run` label outside the panel, the full width run select, the loose `FINISHED`, the `MESSAGE` label and the boxed `SEND`.
 - The brief card at the top and the tool call chips stay, in the chip style.
@@ -55,12 +55,12 @@ One composer component serves the orchestrator chat and a lane's conversation.
 ## The Agents list (P599)
 
 - Section header: `AGENTS` in Space Mono 11 muted, the count on the right (`1 of 18 working`). On hover or focus the header shows a `+` icon button (`Add a lane`) and a kebab (`Add sub orchestrator…`, `Select lanes`, `Build a team…`). `TEAMS` uses a collapsible `.mr-family-heading` with a count badge and chevron instead of those actions, and `BUILD A TEAM` uses `.mr-side-head.is-button` with a `+`/`-` twist.
-- An agent row is a two line `.ui-row`: an 8px status dot (yellow working, red paused, white idle/waiting, `--text-faint` off) and the name in Jost 14; on the right one muted word (`working`, `waiting`, `idle` or `off`). The second line, Space Mono 11 muted: `harness · model`, cut with an ellipsis and a title.
+- An agent row is a two line `.ui-row`: an 8px status dot (yellow working, red paused, white idle/waiting, `--text-faint` off) and the name in Jost 14. The muted second line starts with `working`, `waiting`, `idle` or `off` and continues with `harness · model`. It uses Space Mono 11, with an ellipsis and a title.
 - The `LANE` and `ORCHESTRATOR` pills go.
-- Trailing actions on non-session rows, shown on hover or focus: a chat icon button (`Open conversation with <name>` for lanes, `Open chat with <name>` for orchestrators) and a kebab starting with `Make sub from this lane…` (lanes) or `Add a lane under this…` (orchestrators), plus `Turn off` or `Turn on` (lanes only) and red `Delete…` (lanes and subs only). Delete keeps today's confirm card. The always visible switch, trash and plus go.
-- A lane that is off: its name at 55 percent, the word `off` on the right.
+- Trailing actions on non-session rows, shown on hover or focus: a chat icon button (`Open conversation with <name>` for lanes, `Open chat with <name>` for orchestrators) and a kebab starting with `Make sub from this lane…` (lanes) or `Add a lane under this…` (orchestrators), plus `Turn off` or `Turn on` (lanes only) and red `Delete…` (lanes and subs only). Delete keeps today's confirm card. The always visible switch, trash and plus go. The top row menus can pin Main or a session, or restore automatic choice. Built-in fleet AGY rows are chat only. They stay out of selection and seats. The custom lane remove confirmation offers `Hide`.
+- A lane that is off: its name at 55 percent, the word `off` at the start of the detail line.
 - Selecting: `Select lanes` in the header kebab turns on select mode. Each lane row then shows a slide switch on its left (slide to select), a click on the row toggles it, and a bar above the list says `4 selected` with the chips `Make sub` (`aria-label="Make sub orchestrator"`), `Clear` and `Done`. Escape or `Done` ends select mode. No square checkboxes.
-- The tree: 16px indent per level, a 1px `--border-soft` guide line. The fold button uses `.mr-family-more-head` with `.ui-chip-chevron`, reading `Show N more lanes` when closed and `Hide N more lanes` when open.
+- The tree: 16px indent per level, a 1px `--border-soft` guide line. The fold button uses `.mr-family-more-head` with `.ui-chip-chevron`, reading `Show N more lanes` when closed and `Hide N more lanes` when open. Each orchestrator uses a 240px box. Child boxes sit side by side and come before the parent's lanes in keyboard order. Seats above the tree shows each ring's count and limit. When an outside session takes the top, its box contains Main and the hub follows the choice.
 - Hover card on a row: name, harness and model, effort and mode (omitted on session rows), `Status STATE` with optional ` · TASK` (using raw `paused` rather than `waiting`), and the last run's time and outcome (or the current step on a session row).
 
 ## Checking it
