@@ -33,7 +33,7 @@ Read this before you answer the owner or brief work for them. It is short on pur
 - Read `ORCHESTRATOR.md` sections `Where things stand`, `The loop` and `Working method`, and nothing else until a task needs it. Search large files (`TASKS.md`, `CHANGELOG.md`, the audits) for an id or a name; never read them whole.
 - Use the scripts, not hand-made git: `npm run merge-lane -- LANE` runs the merge and the checks, and `--finish` writes the changelog line, the outcome and the commit.
 - On a merge run only the tests of the changed files. The full suite runs once before a push.
-- Give reviews, audits and brief decomposition to the sub orchestrator (`codex3`, GPT-6.2 Sol), multi-file code to `claude` (`--mode auto`), and read each finding back against the code.
+- Give reviews, audits, brief decomposition and `Stage.jsx` / `App.jsx` work to the sub orchestrator (`claude`, Opus 5.5 High, `--mode auto`), coding briefs to `claude2` / `claude3` (Sonnet 5.5 High, `--mode auto`), and read each finding back against the code.
 - Start lanes as tracked background commands and wait for the notice. Do not poll and do not sleep.
 - Join output-heavy commands with `| Select-Object -Last 5` or `| tail -5`. A passing check needs one line.
 - Commands for the owner are in PowerShell 5.1: no `&&`, one command per block.

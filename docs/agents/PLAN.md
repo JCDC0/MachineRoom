@@ -2,14 +2,14 @@
 
 ## Next, as of 2026-12-01
 
-The team since 2026-12-01 (the owner's word): Antigravity (Gemini 4 Neon High) is the lead orchestrator in the main checkout. Codex GPT-6.2 Sol, high (`codex3`) is the sub orchestrator: reviews, audits, brief decomposition and finishing stopped runs. Claude Code Opus 5.5, high (`claude`, `--mode auto`) is the primary coder. `codex2` (Terra) and any coder the owner adds are the coder pool. Review 80 was recovered from `.worktrees/codex3` and landed with corrections (`AUDIT-2026-11-REVIEW-80.md`): findings 4 and 18 are superseded by P775b, one High and eight Mediums hold. Nothing runs and nothing is pushed.
+The team since 2026-12-01 (the owner's word): Antigravity (Gemini 4 Neon High) is the lead orchestrator in the main checkout. Replacing Codex, Claude Code Opus 5.5 High (`claude`, `--mode auto`, may edit `src/Stage.jsx` and `src/App.jsx`) is the sub orchestrator and senior coder (reviews, audits, brief decomposition, complex coding), and Claude Code Sonnet 5.5 High (`claude2`, `claude3`, `--mode auto`) are the coders. Batch 1 (P778, P774b, P777) and P780 + P779 are merged; P782 is running on `claude`. Nothing is pushed.
 
-Next session, in order:
+Next, in order:
 
-1. Batch 1 in parallel: `claude` on the review 80 launch, stop and parser fixes (findings 1, 2, 7, 9, 14, 15), and `codex3` on P774b (test audit 5, second part).
-2. Batch 2 in parallel: `claude` on the review 80 family, history and parser fixes (3, 5, 12, with 13, 8, 10 and 11 where the files are open), and the fixes for docs audit 7 (`AUDIT-2026-11-DOCS-7.md`).
-3. P775b by eye at 1536 by 864 with four or more live lanes, then retake `docs/images/team.jpg`.
-4. Review 81 on `codex3`, then the full suite, build, pack-check, history audit and the owner's yes for the push.
+1. Merge P782 (`claude` Opus).
+2. Run Review 81 (`af8bd1eb..HEAD`) on `claude` (Opus 5.5, sub orchestrator) while checking P775b by eye at 1536 by 864 with four or more live lanes and retaking `docs/images/team.jpg`.
+3. Dispatch any Review 81 fixes to `claude2` / `claude3` (Sonnet 5.5, `--mode auto`).
+4. Run the full suite, build, pack-check, history audit and ask the owner before pushing.
 
 ## Next, as of 2026-11-24 21:10
 
