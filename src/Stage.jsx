@@ -1099,14 +1099,17 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
 
     async function updateRoster() {
       const isLatest = latest()
+      const asked = roomRef.current
+      const revision = asked?.rosterRevision?.()
       try {
         const next = await loadAgents(live.bridge)
         if (!active || !isLatest()) return
-        roomRef.current?.keepRoster?.(next)
+        const since = roomRef.current === asked && Number.isFinite(revision) ? revision : Infinity
+        roomRef.current?.keepRoster?.(next, since)
         if (!diffRoster(liveRosterRef.current, next).changed) return
         liveRosterRef.current = next
         learnRosterRef.current?.(next)
-        roomRef.current?.setRoster(next)
+        roomRef.current?.setRoster(next, since)
         setLiveRoster(next)
       } catch {}
     }

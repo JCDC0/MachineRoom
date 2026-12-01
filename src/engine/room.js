@@ -303,7 +303,8 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
 
   const space = createVoid(scene, texture)
   let roster = agents.map(roomAgent)
-  const frameViews = new Set()
+  const frameViews = new Map()
+  let frameRevision = 0
   const seenDescriptors = new WeakSet(agents)
   const hub = createHub(scene, roster)
   const whirs = new Set()
@@ -1386,7 +1387,8 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     if (descriptor && descriptor.key === activity.agent && !seenDescriptors.has(descriptor)) {
       seenDescriptors.add(descriptor)
       if (descriptor.visible !== false && !agentSet.views.has(activity.agent)) {
-        frameViews.add(activity.agent)
+        frameRevision += 1
+        frameViews.set(activity.agent, frameRevision)
         applyRoster([...roster, roomAgent(descriptor)])
       }
     }
@@ -1891,19 +1893,23 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     setSeatCounts(rows) {
       hub.setSeatCounts(rows)
     },
-    keepRoster(list) {
+    rosterRevision() {
+      return frameRevision
+    },
+    keepRoster(list, since = Infinity) {
       if (frameViews.size === 0) return
       const keys = new Set(list.map(({ key }) => key))
-      const missing = new Set([...frameViews].filter((key) => !keys.has(key)))
+      const missing = new Set([...frameViews].filter(([key, made]) => made <= since && !keys.has(key)).map(([key]) => key))
       if (missing.size === 0) return
       for (const key of missing) frameViews.delete(key)
       applyRoster(roster.filter(({ key }) => !missing.has(key)))
     },
-    setRoster(next) {
+    setRoster(next, since = Infinity) {
       const list = Array.isArray(next) ? next : []
-      frameViews.clear()
+      const keys = new Set(list.map(({ key }) => key))
+      for (const [key, made] of frameViews) if (made <= since || keys.has(key)) frameViews.delete(key)
       for (const agent of list) seenDescriptors.add(agent)
-      applyRoster(list.map(roomAgent))
+      applyRoster([...list.map(roomAgent), ...roster.filter(({ key }) => frameViews.has(key))])
     },
     dispose() {
       cancelAnimationFrame(frameId)
