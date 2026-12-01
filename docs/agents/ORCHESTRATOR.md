@@ -17,7 +17,7 @@ Rewrite this section at every merge and before you end a session. Keep it under 
 - Next, in order (also in `PLAN.md`): (1) Merge P782 (`claude`). (2) Run review 81 (`af8bd1eb..HEAD`) on `claude` (Opus 5.5, sub orchestrator) while checking P775b by eye at 1536 by 864 with four or more live lanes and retaking `docs/images/team.jpg`. (3) Dispatch any review 81 fixes to `claude2` (Sonnet 5.5, `--mode auto`). (4) Run full suite, build, pack-check, history audit and ask the owner for a push.
 - Known: one Windows CI run timed out in `tests/lane-send.test.jsx` (continuation CLI invocation) on untouched code; rerun before chasing it. A full suite in a lane worktree counts about 7,000 tests against about 9,800 in the main checkout with the same files: compare counts in one checkout only.
 - Waiting on the owner: P725 (plan only), and a push. Review 77 finding 10 is deferred (Hermes has no delegation link).
-- Push: the owner gave a standing yes for this work. A new session asks again.
+- Push: standing yes given on 2026-12-01 21:15 for this 3-hour session (until ~00:15); still run review, full suite, build, pack-check and history audit before every push. A new session asks again.
 
 ## Rules
 
