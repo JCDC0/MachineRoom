@@ -2024,6 +2024,7 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
   const labelPool = []
   const titleList = []
   const lowerList = []
+  const lowerKept = []
   const labelCandidates = new Set()
   let titlesShown = new Set()
   let lowersShown = new Set()
@@ -2080,8 +2081,12 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
       count += 1
     }
     const favoured = [callout?.focus, callout?.point]
-    titlesShown = shownLabels(titleList, { favoured, shown: titlesShown })
     lowersShown = shownLabels(lowerList, { favoured, shown: lowersShown })
+    lowerKept.length = 0
+    for (const lower of lowerList) {
+      if (lowersShown.has(lower.key)) lowerKept.push(lower)
+    }
+    titlesShown = shownLabels(titleList, { favoured, shown: titlesShown, below: lowerKept })
   }
 
   function update(state, delta, now, world, terminals, callout = null, camera = null) {

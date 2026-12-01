@@ -16,7 +16,20 @@ function clashes(agent, others, pad) {
   return false
 }
 
-export function shownLabels(agents, { favoured = [], shown = null } = {}) {
+function under(agent, below, wanted, pad) {
+  for (const other of below) {
+    const ahead = wanted.has(other.key) || other.distance < agent.distance || (other.distance === agent.distance && other.key < agent.key)
+    if (other.key === agent.key || !ahead) continue
+    for (const a of agent.rects) {
+      for (const b of other.rects) {
+        if (meets(a, b, pad)) return true
+      }
+    }
+  }
+  return false
+}
+
+export function shownLabels(agents, { favoured = [], shown = null, below = [] } = {}) {
   const wanted = new Set(favoured.filter((key) => typeof key === 'string' && key !== ''))
   const before = shown instanceof Set ? shown : new Set()
   const rank = (agent) => (wanted.has(agent.key) ? -1 : agent.distance * (before.has(agent.key) ? LABEL_KEEP : 1))
@@ -25,7 +38,7 @@ export function shownLabels(agents, { favoured = [], shown = null } = {}) {
   const result = new Set()
   for (const agent of ordered) {
     const pad = before.has(agent.key) ? LABEL_GAP / 2 : LABEL_GAP * 1.5
-    if (!wanted.has(agent.key) && clashes(agent, kept, pad)) continue
+    if (!wanted.has(agent.key) && (clashes(agent, kept, pad) || under(agent, below, wanted, pad))) continue
     kept.push(agent)
     result.add(agent.key)
   }
