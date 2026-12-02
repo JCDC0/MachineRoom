@@ -1,5 +1,14 @@
 # Plan
 
+## Next, as of 2026-12-02 Review 86 and Push
+
+Reviews 84A/84B (`P805`, `P806`), fixes (`P807` to `P810`), Review 85 (`P811`), Review 85 fixes (`P812`, `P813`), and Review 86 (`P814`, 0 High, 0 Medium, 1 Low edge) all landed cleanly on `main`.
+
+Next, in order:
+
+1. Pass the full push gate (`node scripts/test.mjs`, `npm run build`, `npm run pack-check`, `npm run history-audit -- --from origin/main`), push `main` to `origin`, and verify CI (`gh run list`).
+2. Start the next autonomous Claude + GPT work wave: clear expiry error via `run.start` on reopened expired runs (Review 86 Low) plus remaining non-regression items and roadmap work.
+
 ## Next, as of 2026-12-02 Dual Review 84
 
 Wave 1 (`P795` to `P800`), `P801`, and Wave 2 (`P802` to `P804`) all merged cleanly at `85496325`. Dual cross-model Review 84 runs (`P805` on `claude` Opus covering backend/core/runner, `P806` on `codex3` Sol covering engine/Stage/App/UI) alongside a 1536 by 864 browser verification.
