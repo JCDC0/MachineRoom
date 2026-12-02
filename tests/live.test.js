@@ -279,6 +279,29 @@ describe('incremental pipeline', () => {
     expect(pipeline.context.dirs).toEqual(['', 'src'])
   })
 
+  it('learns files from earlier replay frames for subsequent shell commands', () => {
+    const tree = makeTree({ root: 'demo', files: [] })
+    const agent = { id: 'a', key: 'claude', parser: 'claude' }
+    const log = (seq, name, input) => ({
+      type: 'heartbeat.run.log',
+      createdAt: new Date(seq * 1000).toISOString(),
+      payload: {
+        agentId: agent.id, runId: 'r1', stream: 'stdout', seq,
+        chunk: `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `call-${seq}`, name, input }] } })}\n`,
+      },
+    })
+    const frames = [
+      log(1, 'Write', { file_path: 'src/new.txt' }),
+      log(2, 'Read', { file_path: 'src/other.txt' }),
+      log(3, 'Bash', { command: 'cat src/new.txt src/other.txt' }),
+    ]
+    const shell = buildActivities(frames, { agents: [agent], tree }).find((activity) => activity.tool === 'shell')
+    expect(shell.touches).toEqual([
+      { kind: 'file', mode: 'read', path: 'src/new.txt' },
+      { kind: 'file', mode: 'read', path: 'src/other.txt' },
+    ])
+  })
+
   it('answers a Hermes read and an ls command before any index is warmed', () => {
     const tree = makeTree({ root: 'project', files: ['src/math.js', 'docs/notes.md'], created: [] })
     const agents = [{ id: 'h1', key: 'hermes', name: 'Hermes', parser: 'hermes' }]
@@ -359,7 +382,7 @@ describe('incremental pipeline', () => {
     expect(pipeline.remembered()).toMatchObject({ runs: 1, parsers: 1 })
   })
 
-  it('forgets a run after 30 minutes without a frame and starts a new parser for it', () => {
+  it('keeps open calls and split results of running sessions across idle sweeps', () => {
     const pipeline = createPipeline({ agents: recording.agents, tree: recording.tree })
     const agent = recording.agents.find((entry) => entry.key === 'claude')
     const base = Date.parse('2026-10-20T00:00:00Z')
@@ -372,21 +395,42 @@ describe('incremental pipeline', () => {
       payload: { agentId: agent.id, ...payload },
     })
 
+    const result = `${JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'old-call' }] } })}\n`
     pipeline.push(frame('s1', 'heartbeat.run.status', 0, { runId: 'idle-run', status: 'running' }))
-    pipeline.push(frame('l1', 'heartbeat.run.log', 1000, { runId: 'idle-run', stream: 'stdout', seq: 1, ts: at(1000), chunk: read('old-call') }))
+    pipeline.push(frame('l1', 'heartbeat.run.log', 1000, { runId: 'idle-run', stream: 'stdout', seq: 1, ts: at(1000), chunk: read('old-call') + result.slice(0, 30) }))
     expect(pipeline.remembered()).toMatchObject({ runs: 1, parsers: 1 })
 
     pipeline.push(frame('s2', 'heartbeat.run.status', RUN_IDLE_MS, { runId: 'other-run', status: 'running' }))
     expect(pipeline.remembered()).toMatchObject({ runs: 2, parsers: 1 })
 
     pipeline.push(frame('s3', 'heartbeat.run.status', RUN_IDLE_MS + 1001, { runId: 'other-run', status: 'succeeded' }))
-    expect(pipeline.remembered()).toMatchObject({ runs: 0, parsers: 0 })
+    expect(pipeline.remembered()).toMatchObject({ runs: 1, parsers: 1 })
 
     const out = pipeline.push(
-      frame('l2', 'heartbeat.run.log', RUN_IDLE_MS + 2000, { runId: 'idle-run', stream: 'stdout', seq: 2, ts: at(RUN_IDLE_MS + 2000), chunk: read('new-call') })
+      frame('l2', 'heartbeat.run.log', RUN_IDLE_MS + 2000, { runId: 'idle-run', stream: 'stdout', seq: 2, ts: at(RUN_IDLE_MS + 2000), chunk: result.slice(30) })
     )
-    expect(out.filter((activity) => activity.type === 'tool.start').map((activity) => activity.id)).toEqual(['new-call'])
-    expect(pipeline.remembered()).toMatchObject({ runs: 1, parsers: 1 })
+    expect(out).toEqual([expect.objectContaining({ type: 'tool.end', id: 'old-call', ok: true })])
+    pipeline.push(frame('s4', 'heartbeat.run.status', RUN_IDLE_MS + 2001, { runId: 'idle-run', status: 'succeeded' }))
+    expect(pipeline.remembered()).toMatchObject({ runs: 0, parsers: 0 })
+  })
+
+  it('closes visible calls when evicting a run inferred from logs', () => {
+    const agent = { id: 'a', key: 'claude', parser: 'claude' }
+    const tree = makeTree({ root: 'demo', files: [] })
+    const pipeline = createPipeline({ agents: [agent], tree })
+    const player = createLivePlayer({ agents: [agent], tree })
+    const chunk = `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'read', name: 'Read', input: { file_path: 'a.txt' } }] } })}\n`
+    player.push(pipeline.push({
+      type: 'heartbeat.run.log', createdAt: new Date(0).toISOString(),
+      payload: { agentId: agent.id, runId: 'inferred', stream: 'stdout', chunk },
+    }))
+    expect(player.state.agents.get(agent.key).openCalls.size).toBe(1)
+
+    const expired = pipeline.push({ type: 'other', createdAt: new Date(RUN_IDLE_MS + 1).toISOString() })
+    expect(expired).toEqual([expect.objectContaining({ type: 'run.end', runId: 'inferred', ok: false, error: 'Run expired after inactivity.' })])
+    player.push(expired)
+    expect(player.state.agents.get(agent.key).openCalls.size).toBe(0)
+    expect(pipeline.remembered()).toMatchObject({ runs: 0, parsers: 0 })
   })
 
   it('drops a half line held by a run parser that went idle', () => {

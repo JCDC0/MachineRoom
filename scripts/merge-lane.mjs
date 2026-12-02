@@ -293,6 +293,10 @@ export function prepareMerge({
   }
 
   const changedRes = git(root, ['diff', '--cached', '--name-only', '-z'])
+  if (!changedRes.ok) {
+    git(root, ['merge', '--abort'])
+    return { ok: false, error: `Could not list staged changes: ${changedRes.stderr}` }
+  }
   const changedFiles = (changedRes.stdout ?? '').split('\0').filter(Boolean)
 
   return {
@@ -320,13 +324,14 @@ export async function runChecks({
   const npmCli = npmCliPath(env, execPath)
 
   const checks = []
-  const relatedFiles = changedFiles.map((file) => (file.startsWith('-') ? `./${file}` : file))
-
-  checks.push({
-    name: 'vitest related',
-    command: [execPath, actualVitest, 'related', '--run', ...relatedFiles],
-    timeoutMs: TEST_TIMEOUT_MS,
-  })
+  if (changedFiles.length > 0) {
+    const relatedFiles = changedFiles.map((file) => (file.startsWith('-') ? `./${file}` : file))
+    checks.push({
+      name: 'vitest related',
+      command: [execPath, actualVitest, 'related', '--run', ...relatedFiles],
+      timeoutMs: TEST_TIMEOUT_MS,
+    })
+  }
 
   if (npmCli) {
     checks.push({
@@ -513,6 +518,12 @@ export function finishMerge({
   }
 
   const clFile = changelogPath ?? join(root, 'docs', 'agents', 'CHANGELOG.md')
+  const clPath = relative(root, clFile).split(sep).join('/')
+  const clStatus = git(root, ['--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', clPath])
+  if (!clStatus.ok) return { ok: false, error: `Could not check the changelog status: ${clStatus.stderr}` }
+  if ((clStatus.stdout ?? '').split(/\r?\n/).some((entry) => entry && entry[1] !== ' ')) {
+    return { ok: false, error: 'docs/agents/CHANGELOG.md has unstaged changes. Review and stage them before finishing.' }
+  }
   let clText = ''
   try {
     clText = readFileSync(clFile, 'utf8')
@@ -524,26 +535,44 @@ export function finishMerge({
   const unreleased = range ? clText.split(/\r?\n/).slice(range.from - 1, range.to) : []
   let skippedChangelogLine = unreleased.includes(`- ${lineText}`)
   if (!skippedChangelogLine && idsList.length > 0) {
-    const clPath = relative(root, clFile).split(sep).join('/')
-    const diff = git(root, ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '-U0', 'HEAD', '--', clPath])
+    const diff = git(root, ['--literal-pathspecs', 'diff', '--cached', '--no-ext-diff', '--no-textconv', '-U0', 'HEAD', '--', clPath])
     if (!diff.ok) return { ok: false, error: 'Could not check the merged changelog.' }
     skippedChangelogLine = addedUnreleasedBullets(clText, diff.stdout).some(
       (item) => (item.text.match(/\w+/g) ?? []).some((id) => idsList.includes(id)),
     )
   }
-  if (!skippedChangelogLine) {
-    const updatedCl = insertUnreleasedLine(clText, lineText)
-    writeFileSync(clFile, updatedCl)
-  }
-
-  git(root, ['add', '-u'])
-  const docsAgents = join(root, 'docs', 'agents')
-  if (existsSync(docsAgents)) {
-    git(root, ['add', 'docs/agents/'])
-  }
 
   const pkgFile = packageJsonPath ?? join(root, 'package.json')
-  const version = JSON.parse(readFileSync(pkgFile, 'utf8')).version
+  const pkgPath = relative(root, pkgFile).split(sep).join('/')
+  const pkg = git(root, ['show', `:${pkgPath}`])
+  if (!pkg.ok) return { ok: false, error: `Could not read staged package.json: ${pkg.stderr}` }
+  let version
+  try {
+    version = JSON.parse(pkg.stdout).version
+  } catch {
+    return { ok: false, error: 'Staged package.json is invalid.' }
+  }
+
+  if (!skippedChangelogLine) {
+    let updatedCl
+    try {
+      updatedCl = insertUnreleasedLine(clText, lineText)
+      writeFileSync(clFile, updatedCl)
+    } catch (error) {
+      return { ok: false, error: `Could not write the changelog: ${error.message}` }
+    }
+    const stage = git(root, ['--literal-pathspecs', 'add', '--', clPath])
+    if (!stage.ok) {
+      let error = `Could not stage the changelog: ${stage.stderr}`
+      try {
+        if (readFileSync(clFile, 'utf8') === updatedCl) writeFileSync(clFile, clText)
+      } catch {
+        error += ' The changelog could not be restored.'
+      }
+      return { ok: false, error }
+    }
+  }
+
   const idsText = idsList.join(', ')
   const commitSubject = idsText ? `${version}: Merge ${idsText}, ${subject.trim()}` : `${version}: Merge ${subject.trim()}`
   const commitMessage = trailer && trailer.trim() ? `${commitSubject}\n\n${trailer.trim()}\n` : `${commitSubject}\n`

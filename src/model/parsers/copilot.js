@@ -28,7 +28,7 @@ export function createCopilotParser(ctx) {
   const parentKey = ctx?.agentKey ?? 'agent'
 
   function ensureRunStart(time) {
-    if (runStarted) return
+    if (ctx?.outerRunLifecycle || runStarted) return
     runStarted = true
     out.push({ time, type: 'run.start', agent: parentKey })
   }
@@ -178,14 +178,12 @@ export function createCopilotParser(ctx) {
       reader.push(chunk, time)
       return [...out]
     },
-    flush(time) {
+    flush(time, status) {
       out.length = 0
       reader.flush(time)
-      for (const [id] of calls) {
-        out.push({ ...toolEnd({ time, id, ok: true }), agent: parentKey })
-      }
-      calls.clear()
-      ensureRunEnd(time, true)
+      const ok = status === undefined || status === 'succeeded'
+      for (const id of calls.keys()) endCall(id, ok, time)
+      ensureRunEnd(time, ok)
       return [...out]
     },
   }

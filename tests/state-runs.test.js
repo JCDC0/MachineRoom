@@ -35,6 +35,41 @@ const spawn = (runId, child, time) => ({
 const runEnd = (runId, ok, time) => ({ type: 'run.end', agent: 'opencode', runId, ok, error: ok ? null : 'failed', time, order: time })
 
 describe('two runs of one agent', () => {
+  it('colors only the writes of the run that finishes successfully', () => {
+    const state = createState(tree, agents)
+    const write = (runId, time, path) => ({
+      ...tool(runId, time, path), tool: 'write', label: `write ${path}`, touches: [{ path, mode: 'write', kind: 'file' }],
+    })
+    apply(state, start('r1', 1))
+    apply(state, write('r1', 2, 'first.js'))
+    apply(state, start('r2', 3))
+    apply(state, write('r1', 4, 'second.js'))
+    apply(state, write('r2', 5, 'third.js'))
+    apply(state, runEnd('r2', true, 6))
+    const colors = () => ['first.js', 'second.js', 'third.js'].map((path) => state.files.get(path).yellow)
+    expect(colors()).toEqual([false, false, true])
+
+    apply(state, runEnd('r1', true, 7))
+    expect(colors()).toEqual([true, true, true])
+    expect(state.agents.get('opencode')).toMatchObject({ runId: 'r2', status: 'done', endedAt: 6 })
+  })
+
+  it('ends the matching call when concurrent runs reuse a tool id', () => {
+    const state = createState(tree, agents)
+    const agent = state.agents.get('opencode')
+    const id = 'call'
+    apply(state, start('r1', 1))
+    apply(state, { ...tool('r1', 2, 'first.js'), id })
+    apply(state, start('r2', 3))
+    apply(state, { ...tool('r2', 4, 'second.js'), id })
+    apply(state, { type: 'tool.end', agent: agent.key, runId: 'r1', id, ok: false, error: 'old error', time: 5 })
+
+    expect(agent).toMatchObject({ label: 'read second.js', focus: ['second.js'], error: null })
+    expect(agent.openCalls.has(id)).toBe(true)
+    expect(state.files.get('first.js').failed).toBe(true)
+    expect(state.files.get('second.js').failed).toBe(false)
+  })
+
   it('ignores the end of an older run and still ends the children of that run', () => {
     const state = createState(tree, agents)
     apply(state, start('r1', 1))

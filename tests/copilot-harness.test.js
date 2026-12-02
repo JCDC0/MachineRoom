@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { copilotHarness } from '../src/harnesses/copilot.js'
 import { createCopilotParser } from '../src/model/parsers/copilot.js'
+import { buildActivities } from '../src/model/pipeline.js'
 
 const ctx = {
   rootName: 'agent-sandbox',
@@ -56,6 +57,33 @@ describe('copilot harness command builder', () => {
 })
 
 describe('copilot parser with JSON fixture lines', () => {
+  it.each(['failed', 'cancelled', 'timed_out', 'succeeded'])('uses outer lifecycle and flushes open tools for a %s run', (status) => {
+    const agent = { id: 'a', key: 'copilot', parser: 'copilot' }
+    const frame = (time, type, data) => ({
+      type: `heartbeat.run.${type}`,
+      createdAt: new Date(time).toISOString(),
+      payload: { agentId: agent.id, runId: 'r1', ...data },
+    })
+    const frames = [
+      frame(1000, 'status', { status: 'running' }),
+      frame(2000, 'log', { stream: 'stdout', chunk: lines(
+        { type: 'session.start' },
+        { type: 'tool_call', id: 'edit', name: 'edit', arguments: { path: 'src/math.js' } },
+        { type: 'session.completed' },
+        'Session completed',
+      ) }),
+      frame(3000, 'status', { status }),
+    ]
+    const out = buildActivities(frames, { agents: [agent], tree: ctx })
+    const ok = status === 'succeeded'
+    expect(out).toEqual([
+      expect.objectContaining({ type: 'run.start', time: 1000 }),
+      expect.objectContaining({ type: 'tool.start', id: 'edit', time: 2000 }),
+      expect.objectContaining({ type: 'tool.end', id: 'edit', time: 3000, ok }),
+      expect.objectContaining({ type: 'run.end', time: 3000, ok }),
+    ])
+  })
+
   it('parses tool execution start and complete events and reports run start and end', () => {
     const parser = createCopilotParser(ctx)
     const stream = lines(

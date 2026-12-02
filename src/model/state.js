@@ -47,12 +47,22 @@ function makeAgent(key, name, parent = null, depth = 0, runId = null, source = n
     calls: new Map(),
     openCalls: new Map(),
     runWrites: new Set(),
+    workByRun: new Map(),
     focus: [],
     outsidePaths: [],
     outsideCount: 0,
     parent,
     depth,
   }
+}
+
+function runWorkFor(agent, runId) {
+  let work = agent.workByRun.get(runId)
+  if (!work) {
+    work = { calls: new Map(), openCalls: new Map(), runWrites: new Set() }
+    agent.workByRun.set(runId, work)
+  }
+  return work
 }
 
 function rememberOutsidePath(agent, activity) {
@@ -166,7 +176,7 @@ function ensureFile(state, path) {
   return file
 }
 
-function applyTouch(state, agent, touch) {
+function applyTouch(state, agent, runWrites, touch) {
   if (touch.kind === 'dir') {
     const dir = state.dirs.get(touch.path)
     if (!dir) return
@@ -174,7 +184,7 @@ function applyTouch(state, agent, touch) {
       const entry = state.dirs.get(path)
       if (entry) entry.opened = true
     })
-    agent.target = touch.path
+    if (agent) agent.target = touch.path
     return
   }
   const file = ensureFile(state, touch.path)
@@ -182,7 +192,7 @@ function applyTouch(state, agent, touch) {
     const entry = state.dirs.get(path)
     if (entry) entry.opened = true
   })
-  agent.target = dirname(touch.path)
+  if (agent) agent.target = dirname(touch.path)
   if (touch.mode === 'read') {
     file.reads += 1
   } else {
@@ -193,7 +203,7 @@ function applyTouch(state, agent, touch) {
       state.fileVersion = (state.fileVersion ?? 0) + 1
     }
     file.failed = false
-    agent.runWrites.add(touch.path)
+    runWrites.add(touch.path)
   }
 }
 
@@ -213,6 +223,7 @@ function finishChild(state, agent, activity) {
   agent.endedAt = activity.time
   agent.calls.clear()
   agent.openCalls.clear()
+  agent.workByRun.clear()
   agent.focus = []
   if (!activity.ok) agent.error = activity.error ?? 'failed'
   const parent = state.agents.get(agent.parent)
@@ -257,6 +268,12 @@ function focusFromOpenCalls(agent) {
   return out
 }
 
+function selectRun(agent, runId) {
+  agent.runId = runId
+  Object.assign(agent, runWorkFor(agent, runId))
+  agent.focus = focusFromOpenCalls(agent)
+}
+
 export function apply(state, activity) {
   if (Number.isFinite(activity.time) && activity.time > (state.latest ?? 0)) state.latest = activity.time
   pruneChildren(state)
@@ -264,6 +281,8 @@ export function apply(state, activity) {
   if (descriptor) addAgents(state, [descriptor])
   const agent = state.agents.get(activity.agent)
   if (!agent) return
+  if (agent.status === 'idle' && agent.runId === null) agent.workByRun.clear()
+  const runId = activity.runId === undefined ? agent.runId : activity.runId
   switch (activity.type) {
     case 'agent.spawn': {
       if (!activity.child) break
@@ -286,25 +305,22 @@ export function apply(state, activity) {
       if (typeof activity.model === 'string' && activity.model) agent.reportedModel = activity.model
       break
     case 'run.queued':
+      selectRun(agent, runId)
       agent.status = 'queued'
       agent.label = ''
       if (activity.session) rememberSession(agent, activity.session)
       say(agent, 'queued', 'dim')
       break
     case 'run.start':
+      selectRun(agent, runId)
       agent.status = 'working'
       agent.label = ''
-      agent.runId = activity.runId
       agent.runs += 1
       agent.startedAt = activity.time
       agent.endedAt = 0
       agent.startedBy = activity.startedBy ?? null
       if (activity.session) rememberSession(agent, activity.session)
       agent.error = null
-      agent.runWrites.clear()
-      agent.calls.clear()
-      agent.openCalls.clear()
-      agent.focus = []
       say(agent, `run ${String(activity.runId).slice(0, 4)} started`, 'dim')
       break
     case 'run.starter':
@@ -312,57 +328,77 @@ export function apply(state, activity) {
       break
     case 'tool.start': {
       const touches = Array.isArray(activity.touches) ? activity.touches : []
-      if (activity.keepFinished !== true) agent.status = 'working'
-      agent.label = activity.label
-      agent.calls.delete(activity.id)
-      agent.calls.set(activity.id, touches)
-      if (agent.calls.size > CALL_LIMIT) agent.calls.delete(agent.calls.keys().next().value)
-      agent.openCalls.delete(activity.id)
-      agent.openCalls.set(activity.id, {
+      if (agent.runId === null) agent.runId = runId
+      const selected = runId === agent.runId
+      const work = runWorkFor(agent, runId)
+      work.calls.delete(activity.id)
+      work.calls.set(activity.id, touches)
+      if (work.calls.size > CALL_LIMIT) work.calls.delete(work.calls.keys().next().value)
+      work.openCalls.delete(activity.id)
+      work.openCalls.set(activity.id, {
         tool: typeof activity.tool === 'string' ? activity.tool : '',
         label: typeof activity.label === 'string' ? activity.label : '',
         touches,
       })
-      if (agent.openCalls.size > CALL_LIMIT) agent.openCalls.delete(agent.openCalls.keys().next().value)
+      if (work.openCalls.size > CALL_LIMIT) work.openCalls.delete(work.openCalls.keys().next().value)
+      if (selected) {
+        Object.assign(agent, work)
+        if (activity.keepFinished !== true) agent.status = 'working'
+        agent.label = activity.label
+        agent.focus = focusFromOpenCalls(agent)
+      }
       say(agent, activity.label)
-      touches.forEach((touch) => applyTouch(state, agent, touch))
+      touches.forEach((touch) => applyTouch(state, selected ? agent : null, work.runWrites, touch))
       rememberOutsidePath(agent, activity)
       if (touches.length > 0) {
         remember(state, touches.map((touch) => touch.path), activity.time)
       }
-      agent.focus = focusFromOpenCalls(agent)
       break
     }
     case 'tool.end': {
-      const ended = agent.openCalls.get(activity.id)
-      agent.openCalls.delete(activity.id)
-      const newest = latestOpenCall(agent)
+      const selected = runId === agent.runId
+      const work = agent.workByRun.get(runId)
+      const ended = work?.openCalls.get(activity.id)
+      work?.openCalls.delete(activity.id)
+      const newest = selected ? latestOpenCall(agent) : null
       if (!activity.ok) {
-        const label = activity.label ?? ended?.label ?? agent.label
-        if (activity.label && !newest) agent.label = activity.label
-        if (activity.error) agent.error = activity.error
+        const label = activity.label ?? ended?.label ?? (selected ? agent.label : '')
+        if (selected && activity.label && !newest) agent.label = activity.label
+        if (selected && activity.error) agent.error = activity.error
         say(agent, label ? `failed ${label}` : 'failed', 'error')
-        for (const touch of agent.calls.get(activity.id) ?? []) {
+        for (const touch of work?.calls.get(activity.id) ?? []) {
           const file = touch.kind === 'file' ? state.files.get(touch.path) : null
           if (file) file.failed = true
         }
       }
-      if (newest) agent.label = newest.label
-      agent.focus = focusFromOpenCalls(agent)
+      if (selected) {
+        if (newest) agent.label = newest.label
+        agent.focus = focusFromOpenCalls(agent)
+      }
       break
     }
     case 'error':
+      agent.workByRun.get(runId)?.openCalls.clear()
+      say(agent, activity.text, 'error')
+      if (agent.runId !== null && runId !== agent.runId) break
       agent.status = 'error'
       agent.error = activity.text
       agent.openCalls.clear()
       agent.focus = []
-      say(agent, activity.text, 'error')
       break
-    case 'run.end':
+    case 'run.end': {
       for (const child of state.agents.values()) {
-        if (child.status === 'working' && descendsFromRun(state, child, agent.key, activity.runId ?? null)) finishChild(state, child, activity)
+        if (child.status === 'working' && descendsFromRun(state, child, agent.key, runId)) finishChild(state, child, activity)
       }
-      if (agent.runId !== null && activity.runId !== agent.runId) break
+      const work = agent.workByRun.get(runId)
+      if (activity.ok) {
+        for (const path of work?.runWrites ?? []) {
+          const file = state.files.get(path)
+          if (file) file.yellow = true
+        }
+      }
+      agent.workByRun.delete(runId)
+      if (agent.runId !== null && runId !== agent.runId) break
       agent.endedAt = activity.time
       agent.calls.clear()
       agent.openCalls.clear()
@@ -370,10 +406,6 @@ export function apply(state, activity) {
       if (activity.ok) {
         agent.status = 'done'
         agent.label = 'done'
-        for (const path of agent.runWrites) {
-          const file = state.files.get(path)
-          if (file) file.yellow = true
-        }
         say(agent, 'DONE', 'done')
       } else {
         agent.status = 'error'
@@ -382,6 +414,7 @@ export function apply(state, activity) {
       }
       agent.runWrites.clear()
       break
+    }
     default:
       break
   }
