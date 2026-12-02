@@ -1,5 +1,6 @@
+import { act, createElement } from 'react'
 import { describe, expect, it } from 'vitest'
-import { appendEntries, contextWithPaths, MAX_ENTRIES } from '../src/ui/Assistant.jsx'
+import Assistant, { appendEntries, contextWithPaths, MAX_ENTRIES } from '../src/ui/Assistant.jsx'
 import {
   addToHistory,
   BLOCKED_MASK,
@@ -15,6 +16,7 @@ import {
   MAX_HISTORY,
   stepHistory,
 } from '../src/ui/assistantHistory.js'
+import { withDom } from './helpers/uiDom.js'
 
 describe('history ring', () => {
   it('appends items up to the history limit', () => {
@@ -210,5 +212,38 @@ describe('assistant context paths', () => {
     expect(contextWithPaths(context)).toEqual({ agents: context.agents, paths })
     expect(calls).toBe(1)
     expect(contextWithPaths({ agents: [], paths })).toEqual({ agents: [], paths })
+  })
+})
+
+describe('assistant and open dialogs', () => {
+  async function withModal(run) {
+    await withDom(async (rig) => {
+      const modal = rig.dom.document.createElement('div')
+      modal.setAttribute('role', 'dialog')
+      modal.setAttribute('aria-modal', 'true')
+      const button = rig.dom.document.createElement('button')
+      modal.appendChild(button)
+      rig.dom.document.body.appendChild(modal)
+      button.focus()
+      await run({ ...rig, button })
+    })
+  }
+
+  it('leaves the slash key alone while a modal dialog is open', async () => {
+    await withModal(async ({ container, root, window, button }) => {
+      await act(async () => root.render(createElement(Assistant, {})))
+      await act(async () => window.dispatchEvent({ type: 'keydown', key: '/' }))
+      expect(container.querySelector('[aria-label="Assistant terminal"]')).toBeNull()
+      expect(button.ownerDocument.activeElement).toBe(button)
+    })
+  })
+
+  it('does not take focus from a modal dialog when it opens', async () => {
+    await withModal(async ({ container, root, button }) => {
+      await act(async () => root.render(createElement(Assistant, { open: true })))
+      expect(container.querySelector('[aria-label="Assistant terminal"]')).not.toBeNull()
+      await act(async () => { await new Promise((done) => setTimeout(done, 60)) })
+      expect(button.ownerDocument.activeElement).toBe(button)
+    })
   })
 })

@@ -165,6 +165,34 @@ describe('the transport agent list', () => {
     })
   })
 
+  it('consumes Escape from inside the list and returns focus to the toggle', async () => {
+    await withDom(async ({ container, root, dom }) => {
+      const subs = [IDLE_MAIN, sub('sub-one', 'A long sub name', 'working')]
+      await act(async () => root.render(createElement(OrchestratorsContext.Provider, { value: subs }, createElement(Transport, { snapshot: { ...LIVE, status: 'live' }, speeds: [1], orchestrator: IDLE_MAIN }))))
+      const toggle = container.querySelector('.transport-agents-toggle')
+      await act(async () => toggle.click())
+      const row = container.querySelector('.transport-agent')
+      row.focus()
+      const escape = { type: 'keydown', key: 'Escape' }
+      await act(async () => dom.document.dispatchEvent(escape))
+      expect(container.querySelector('.transport-agents-list')).toBeNull()
+      expect(escape.defaultPrevented).toBe(true)
+      expect(dom.document.activeElement).toBe(toggle)
+    })
+  })
+
+  it('leaves Escape alone when focus is outside the list', async () => {
+    await withDom(async ({ container, root, dom }) => {
+      const subs = [IDLE_MAIN, sub('sub-one', 'A long sub name', 'working')]
+      await act(async () => root.render(createElement(OrchestratorsContext.Provider, { value: subs }, createElement(Transport, { snapshot: { ...LIVE, status: 'live' }, speeds: [1], orchestrator: IDLE_MAIN }))))
+      await act(async () => container.querySelector('.transport-agents-toggle').click())
+      const escape = { type: 'keydown', key: 'Escape' }
+      await act(async () => dom.document.dispatchEvent(escape))
+      expect(container.querySelector('.transport-agents-list')).toBeNull()
+      expect(escape.defaultPrevented).toBe(false)
+    })
+  })
+
   it('counts a working session reader and lists it before orchestrators and lanes', async () => {
     await withDom(async ({ container, root }) => {
       const label = 'read src/ui/Transport.jsx with extra detail past forty characters'

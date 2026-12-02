@@ -6,10 +6,21 @@ import { chatFileFor, createOrchestrator } from '../server/orchestrator.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
 const rigs = []
+async function childClosed(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('The fake child did not close in 5 seconds.')), 5000)
+    child.once('close', () => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+}
+
 afterEach(async () => {
   for (const rig of rigs.splice(0)) {
     rig.orchestrator.close()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await Promise.all(rig.children.map(childClosed))
     rmSync(rig.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
@@ -19,21 +30,27 @@ function makeRig(harness, id = 'sub') {
   const runs = join(base, 'runs')
   mkdirSync(runs)
   const calls = []
+  const children = []
+  let markSpawned
+  const spawned = new Promise((resolve) => { markSpawned = resolve })
   const options = {
     id, harness, model: 'test-model', projectRoot: base, runsFolder: runs,
     spawn: (file, args, opts) => {
       calls.push(args)
-      return spawn(process.execPath, ['-e', ''], opts)
+      const child = spawn(process.execPath, ['-e', ''], opts)
+      children.push(child)
+      markSpawned()
+      return child
     },
   }
-  const rig = { base, calls, options, orchestrator: createOrchestrator(options) }
+  const rig = { base, calls, children, spawned, options, orchestrator: createOrchestrator(options) }
   rigs.push(rig)
   return rig
 }
 
 async function turn(rig) {
   expect(rig.orchestrator.send({ text: 'Work', confirmed: true }).status).toBe(202)
-  for (let i = 0; i < 200 && !rig.calls.length; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  await rig.spawned
   expect(rig.calls).toHaveLength(1)
   return rig.calls[0]
 }

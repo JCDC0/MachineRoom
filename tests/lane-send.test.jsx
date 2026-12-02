@@ -13,7 +13,7 @@ import { gitPath } from '../server/programPath.js'
 import { clearRunsCache } from '../server/runs.js'
 import LaneConversation from '../src/ui/LaneConversation.jsx'
 import { runClock } from '../src/ui/laneConversation.js'
-import { getJson, waitFor } from './helpers/bridge.js'
+import { getJson, readJsonLines, waitFor as waitForRaw } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 import { slowMs } from './helpers/timeout.js'
 import { click, settle, type, withDom } from './helpers/uiDom.js'
@@ -30,11 +30,54 @@ const cleanups = []
 
 afterEach(async () => {
   clearRunsCache()
+  const errors = []
   while (cleanups.length > 0) {
     const fn = cleanups.pop()
-    await fn()
+    try {
+      await fn()
+    } catch (failure) {
+      errors.push(failure)
+    }
   }
+  diagnose = async () => ''
+  if (errors.length > 0) throw new AggregateError(errors, `${errors.length} cleanup step(s) failed: ${errors.map((failure) => failure.message).join('; ')}`)
 })
+
+let diagnose = async () => ''
+
+async function waitFor(check, options) {
+  try {
+    return await waitForRaw(check, options)
+  } catch (failure) {
+    failure.message += `\n${await diagnose()}`
+    throw failure
+  }
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function guardRun(url, callsFile, releaseFile) {
+  const state = async () => {
+    const runs = await getJson(`${url}/api/control/runs`).catch((failure) => ({ body: { error: failure.message } }))
+    return `runs: ${JSON.stringify(runs.body)}\ncalls: ${JSON.stringify(readJsonLines(callsFile))}`
+  }
+  diagnose = state
+  cleanups.push(async () => {
+    writeFileSync(releaseFile, 'go\n')
+    const pids = readJsonLines(callsFile).map((line) => line.pid).filter(Boolean)
+    await waitForRaw(
+      async () => (await getJson(`${url}/api/control/runs`)).body.running.length === 0 && pids.every((pid) => !pidAlive(pid)),
+      { timeoutMs: 5000, what: `the fake runner to exit\n${await state()}` }
+    )
+  })
+}
 
 function tempDir(prefix) {
   const dir = makeTempDir(prefix)
@@ -65,14 +108,6 @@ function makeRepo(folder, script = '') {
   if (script !== '') writeFileSync(join(folder, 'run'), script)
   gitIn(folder, ['add', '-A'])
   gitIn(folder, ['commit', '-q', '-m', 'Start the repository'])
-}
-
-function readLines(file) {
-  if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8')
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line))
 }
 
 function pagePost(url, path, body) {
@@ -200,6 +235,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       laneReplies: 'next-turn',
       script: fakeCliScript({ callsFile, releaseFile, holdUntilSeenText: 'Check the header.' }),
     })
+    guardRun(rig.url, callsFile, releaseFile)
 
     const before = await pagePost(rig.url, '/api/orchestrator/messages', {
       to: 'lane:opencode',
@@ -215,7 +251,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       confirmed: true,
     })
     expect(started.status).toBe(202)
-    await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 1), {
+    await waitFor(() => readJsonLines(callsFile).find((line) => line.callNumber === 1), {
       timeoutMs: CLI_WAIT_MS,
       what: 'first CLI invocation',
     })
@@ -231,7 +267,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     expect(queuedOrFetched.status).toBe(200)
     expect(queuedOrFetched.body.id).toBe(sent.body.id)
 
-    const seen = await waitFor(() => readLines(callsFile).find((line) => Array.isArray(line.seenInInbox)), {
+    const seen = await waitFor(() => readJsonLines(callsFile).find((line) => Array.isArray(line.seenInInbox)), {
       timeoutMs: CLI_WAIT_MS,
       what: 'lane to read owner message',
     })
@@ -262,6 +298,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       laneReplies: 'interrupt',
       script: fakeCliScript({ callsFile, releaseFile, holdUntilSeenText: 'Stay on this turn.' }),
     })
+    guardRun(rig.url, callsFile, releaseFile)
 
     const started = await pagePost(rig.url, '/api/control/runs', {
       lane: 'opencode',
@@ -270,7 +307,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       confirmed: true,
     })
     expect(started.status).toBe(202)
-    await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 1), {
+    await waitFor(() => readJsonLines(callsFile).find((line) => line.callNumber === 1), {
       timeoutMs: CLI_WAIT_MS,
       what: 'first CLI invocation',
     })
@@ -282,7 +319,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     })
     expect(sent.status).toBe(202)
 
-    await waitFor(() => readLines(callsFile).find((line) => Array.isArray(line.seenInInbox)), {
+    await waitFor(() => readJsonLines(callsFile).find((line) => Array.isArray(line.seenInInbox)), {
       timeoutMs: CLI_WAIT_MS,
       what: 'lane to fetch queued message',
     })
@@ -291,7 +328,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       { timeoutMs: CLI_WAIT_MS, what: 'single run to end' }
     )
 
-    const invocations = readLines(callsFile).filter((line) => line.callNumber && !line.seenInInbox)
+    const invocations = readJsonLines(callsFile).filter((line) => line.callNumber && !line.seenInInbox)
     expect(invocations).toHaveLength(1)
     const status = await pageGet(rig.url, `/api/orchestrator/messages/status?id=${sent.body.id}`)
     expect(status.body.status).toBe('fetched')
@@ -305,13 +342,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       laneReplies: 'next-turn',
       script: fakeCliScript({ callsFile, releaseFile, stopAtCall: 2 }),
     })
-    cleanups.push(async () => {
-      writeFileSync(releaseFile, 'go\n')
-      await waitFor(
-        async () => (await getJson(`${rig.url}/api/control/runs`)).body.running.length === 0,
-        { timeoutMs: 5000, what: 'the CLI test runs to close' }
-      )
-    })
+    guardRun(rig.url, callsFile, releaseFile)
 
     const started = await pagePost(rig.url, '/api/control/runs', {
       lane: 'opencode',
@@ -320,7 +351,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       confirmed: true,
     })
     expect(started.status).toBe(202)
-    await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 1), {
+    await waitFor(() => readJsonLines(callsFile).find((line) => line.callNumber === 1), {
       timeoutMs: CLI_WAIT_MS,
       what: 'first CLI invocation',
     })
@@ -332,7 +363,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     })
     expect(sent.status).toBe(202)
 
-    const second = await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 2), {
+    const second = await waitFor(() => readJsonLines(callsFile).find((line) => line.callNumber === 2), {
       timeoutMs: CLI_WAIT_MS,
       what: 'continuation CLI invocation',
     })
@@ -392,6 +423,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     })
     cleanups.push(() => bridge.stop())
     const { url } = await bridge.start()
+    guardRun(url, callsFile, releaseFile)
 
     const started = await pagePost(url, '/api/control/runs', {
       lane: 'native',
@@ -399,7 +431,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       confirmed: true,
     })
     expect(started.status).toBe(202)
-    const call = await waitFor(() => readLines(callsFile)[0], { timeoutMs: CLI_WAIT_MS, what: 'native runner' })
+    const call = await waitFor(() => readJsonLines(callsFile)[0], { timeoutMs: CLI_WAIT_MS, what: 'native runner' })
 
     const sent = await pagePost(url, '/api/orchestrator/messages', {
       to: 'lane:native',
@@ -409,7 +441,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     expect(sent.status).toBe(202)
     await new Promise((done) => setTimeout(done, 150))
 
-    expect(readLines(callsFile)).toHaveLength(1)
+    expect(readJsonLines(callsFile)).toHaveLength(1)
     const statusBefore = await pageGet(url, `/api/orchestrator/messages/status?id=${sent.body.id}`)
     expect(statusBefore.body.status).toBe('queued')
 
@@ -442,6 +474,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
         },
       },
     })
+    guardRun(rig.url, callsFile, releaseFile)
 
     const startOne = await pagePost(rig.url, '/api/control/runs', {
       lane: 'opencode',
@@ -451,7 +484,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     })
     expect(startOne.status).toBe(202)
     const callOne = await waitFor(
-      () => readLines(callsFile).find((line) => String(line.prompt ?? '').includes('Target one.')),
+      () => readJsonLines(callsFile).find((line) => String(line.prompt ?? '').includes('Target one.')),
       { timeoutMs: CLI_WAIT_MS, what: 'opencode invocation' }
     )
 
@@ -463,7 +496,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     })
     expect(startTwo.status).toBe(202)
     const callTwo = await waitFor(
-      () => readLines(callsFile).find((line) => String(line.prompt ?? '').includes('Target two.')),
+      () => readJsonLines(callsFile).find((line) => String(line.prompt ?? '').includes('Target two.')),
       { timeoutMs: CLI_WAIT_MS, what: 'opencode2 invocation' }
     )
 
@@ -501,7 +534,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       { timeoutMs: CLI_WAIT_MS, what: 'both runs to end' }
     )
 
-    expect(readLines(callsFile).filter((line) => line.callNumber)).toHaveLength(2)
+    expect(readJsonLines(callsFile).filter((line) => line.callNumber)).toHaveLength(2)
     const laneStatus = await getJson(`${rig.url}/api/orchestrator/messages/status?id=${laneSent.body.id}`, {
       headers: { 'X-MachineRoom-Lane': callTwo.ticket },
     })
@@ -777,6 +810,40 @@ describe('LaneConversation message box and status updates', () => {
       expect(container.querySelector('.mr-orch-error').textContent).toContain(
         'The lane opencode has no run that can read a message now.'
       )
+    })
+  })
+  it('keeps a second draft typed while the first send is still pending', async () => {
+    let answer
+    const client = {
+      runs: async () => ({ running: [{ lane: 'opencode', startedAt: STARTED, running: true }], recent: [] }),
+      runConversation: async ({ startedAt }) => ({
+        lane: 'opencode',
+        startedAt,
+        harness: 'opencode',
+        running: true,
+        entries: [{ role: 'agent', text: 'Working.', at: startedAt }],
+      }),
+      sendLaneMessage: () => new Promise((resolveSend) => { answer = resolveSend }),
+      laneMessageStatus: async (id) => ({ id, status: 'queued', at: STARTED }),
+      subscribe: () => () => {},
+    }
+
+    await withDom(async ({ container, root }) => {
+      await act(async () => {
+        root.render(
+          createElement(LaneConversation, { client, lane: 'opencode', laneName: 'OpenCode', project: 'MachineRoom', lanes: LANES, initialStartedAt: STARTED })
+        )
+      })
+      await settle(15)
+
+      const input = container.querySelector('textarea')
+      await type(root, input, 'First.')
+      await act(async () => container.querySelector('.mr-composer-box').dispatchEvent({ type: 'submit', bubbles: true, cancelable: true }))
+      await type(root, input, 'Second.')
+      await act(async () => answer({ id: 'msg-first' }))
+      await settle(15)
+
+      expect(input.value).toBe('Second.')
     })
   })
 })
