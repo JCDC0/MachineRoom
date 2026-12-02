@@ -35,10 +35,13 @@ function kindOf(name) {
   return KINDS.find(([pattern]) => pattern.test(name))?.[1] ?? 'other'
 }
 
+const FINISHED_CHILD_LIMIT = 200
+
 export function createClaudeParser(ctx) {
   const calls = new Map()
   const children = new Map()
   const heard = new Set()
+  const finishedChildren = []
   const childCounts = new Map()
   const out = []
   const parentKey = ctx.agentKey ?? 'agent'
@@ -157,6 +160,12 @@ export function createClaudeParser(ctx) {
       const child = children.get(id)
       if (child && (!ok || (!call.background && (call.name.toLowerCase() === 'task' || heard.has(child))))) {
         out.push({ time, type: 'agent.end', agent: child, ok })
+        finishedChildren.push(id)
+        if (finishedChildren.length > FINISHED_CHILD_LIMIT) {
+          const old = finishedChildren.shift()
+          heard.delete(children.get(old))
+          children.delete(old)
+        }
       }
     }
     calls.delete(id)

@@ -135,10 +135,14 @@ function say(agent, text, tone = 'normal') {
   agent.version += 1
 }
 
+export const SESSION_LIMIT = 200
+
 function rememberSession(agent, session) {
   if (typeof session !== 'string' || session === '') return
   if (!(agent.sessions instanceof Set)) agent.sessions = new Set()
+  agent.sessions.delete(session)
   agent.sessions.add(session)
+  if (agent.sessions.size > SESSION_LIMIT) agent.sessions.delete(agent.sessions.values().next().value)
 }
 
 export const RECENT_LIMIT = 8

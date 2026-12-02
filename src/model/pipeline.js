@@ -44,6 +44,7 @@ export function createPipeline({ agents, tree }) {
   const parsers = new Map()
   const lastRunTime = new Map()
   const openRuns = new Map()
+  const queuedRuns = new Map()
   const expiredOpenRuns = new Set()
   const seen = new Set()
   const ended = new Set()
@@ -71,9 +72,11 @@ export function createPipeline({ agents, tree }) {
       if (openOrigin && last >= feedTime - OPEN_RUN_EXPIRE_MS) continue
       const entry = parsers.get(runId)
       if (entry) entry.parser.flush(time, 'timed_out').forEach((activity) => emitFor(out, entry, activity))
-      if (openOrigin || entry?.hasWork) {
-        emitFor(out, entry ?? openOrigin, { time, type: 'run.end', ok: false, error: 'Run expired after inactivity.' })
+      const queuedOrigin = queuedRuns.get(runId)
+      if (openOrigin || entry?.hasWork || queuedOrigin) {
+        emitFor(out, entry ?? openOrigin ?? queuedOrigin, { time, type: 'run.end', ok: false, error: 'Run expired after inactivity.' })
       }
+      queuedRuns.delete(runId)
       lastRunTime.delete(runId)
       parsers.delete(runId)
       if (openOrigin) {
@@ -143,6 +146,7 @@ export function createPipeline({ agents, tree }) {
 
     if (frame.type === 'heartbeat.run.queued') {
       lastRunTime.set(runId, time)
+      queuedRuns.set(runId, origin)
       const startedBy = cleanStartedBy(payload.startedBy)
       const session = textOf(payload.session)
       emit({ time, type: 'run.queued', ...(startedBy ? { startedBy } : {}), ...(session ? { session } : {}) })
@@ -164,6 +168,7 @@ export function createPipeline({ agents, tree }) {
         return finalise(out)
       }
       lastRunTime.set(runId, time)
+      queuedRuns.delete(runId)
       expiredOpenRuns.delete(runId)
       if (running) {
         openRuns.set(runId, origin)
@@ -178,6 +183,7 @@ export function createPipeline({ agents, tree }) {
         }
         lastRunTime.delete(runId)
         openRuns.delete(runId)
+        queuedRuns.delete(runId)
         capAdd(ended, runId)
         const ok = payload.status === 'succeeded'
         emit({ time, type: 'run.end', ok, error: ok ? null : shorten(payload.error ?? payload.errorCode ?? payload.status, 120) })
@@ -235,6 +241,7 @@ export function createPipeline({ agents, tree }) {
     parsers.clear()
     lastRunTime.clear()
     openRuns.clear()
+    queuedRuns.clear()
     feedTime = 0
   }
 

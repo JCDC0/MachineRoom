@@ -288,3 +288,17 @@ describe('claude stream-json', () => {
     expect(calls.find((activity) => activity.id === 'toolu_task').touches).toEqual([])
   })
 })
+
+describe('claude finished child bookkeeping', () => {
+  it('stops attributing lines to a finished foreground child past the limit but keeps recent ones', () => {
+    const parser = createClaudeParser(ctx)
+    const total = 205
+    for (let i = 0; i < total; i += 1) {
+      parser.push(lines(assistant([use(`t${i}`, 'Task', { description: 'x' })]), assistant([use(`r${i}`, 'Read', { file_path: 'src/math.js' })], `t${i}`), result(`t${i}`)), i)
+    }
+    const old = starts(parser.push(lines(assistant([use('late-old', 'Read', { file_path: 'src/math.js' })], 't0')), 999))
+    const recent = starts(parser.push(lines(assistant([use('late-new', 'Read', { file_path: 'src/math.js' })], `t${total - 1}`)), 1000))
+    expect(old[0].agent).toBe('claude')
+    expect(recent[0].agent).toBe(`claude~${total}`)
+  })
+})

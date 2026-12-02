@@ -4,6 +4,7 @@ import { diffRoster, loadAgents, parserFor, toAgents } from '../src/live/source.
 import { makeTree } from '../src/model/paths.js'
 import { RUN_IDLE_MS, SEEN_LIMIT, buildActivities, createPipeline } from '../src/model/pipeline.js'
 import { createPlayer } from '../src/model/player.js'
+import { SESSION_LIMIT, apply, createState } from '../src/model/state.js'
 import { agentStateWord } from '../src/ui/inspector.js'
 import { loadRecording } from './helpers.js'
 
@@ -762,4 +763,40 @@ it('keeps an omitted model through roster normalization', () => {
   const player = createLivePlayer({ agents: [{ ...agent, model: 'stored' }], tree: recording.tree })
   player.addAgents([agent])
   expect(player.state.agents.get('coder').model).toBe('stored')
+})
+
+describe('model run and session bookkeeping limits', () => {
+  const agent = { id: 'a', key: 'claude', parser: 'claude' }
+  const tree = makeTree({ root: 'demo', files: [] })
+  const at = (ms) => new Date(ms).toISOString()
+
+  it('fails a queue-only run on expiry so the lane leaves queued and releases its work entry', () => {
+    const pipeline = createPipeline({ agents: [agent], tree })
+    const player = createLivePlayer({ agents: [agent], tree })
+    player.push(pipeline.push({ id: 'q', type: 'heartbeat.run.queued', createdAt: at(0), payload: { agentId: 'a', runId: 'ghost' } }))
+    expect(player.state.agents.get('claude').status).toBe('queued')
+    const expired = pipeline.push({ type: 'other', createdAt: at(RUN_IDLE_MS + 10) })
+    expect(expired).toEqual([expect.objectContaining({ type: 'run.end', runId: 'ghost', ok: false, error: 'Run expired after inactivity.' })])
+    player.push(expired)
+    const lane = player.state.agents.get('claude')
+    expect(lane.status).toBe('error')
+    expect(lane.workByRun.has('ghost')).toBe(false)
+  })
+
+  it('does not expire a queued run that started in time', () => {
+    const pipeline = createPipeline({ agents: [agent], tree })
+    pipeline.push({ id: 'q', type: 'heartbeat.run.queued', createdAt: at(0), payload: { agentId: 'a', runId: 'go' } })
+    pipeline.push({ id: 's', type: 'heartbeat.run.status', createdAt: at(1), payload: { agentId: 'a', runId: 'go', status: 'running' } })
+    pipeline.push({ id: 'e', type: 'heartbeat.run.status', createdAt: at(2), payload: { agentId: 'a', runId: 'go', status: 'succeeded' } })
+    expect(pipeline.push({ type: 'other', createdAt: at(RUN_IDLE_MS + 10) })).toEqual([])
+  })
+
+  it('bounds an agent session set and keeps the newest ids', () => {
+    const state = createState(tree, [agent])
+    for (let i = 0; i < SESSION_LIMIT + 50; i += 1) apply(state, { time: i, type: 'run.queued', agent: 'claude', runId: `r${i}`, session: `s${i}` })
+    const sessions = state.agents.get('claude').sessions
+    expect(sessions.size).toBe(SESSION_LIMIT)
+    expect(sessions.has('s0')).toBe(false)
+    expect(sessions.has(`s${SESSION_LIMIT + 49}`)).toBe(true)
+  })
 })
