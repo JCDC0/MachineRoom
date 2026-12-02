@@ -30,6 +30,7 @@ const DEFAULT_LAGGING_DROP_MS = 60 * 60 * 1000
 const META_GRACE_MS = 10 * 1000
 const LANE_START_WINDOW_MS = 60 * 1000
 const CHECKOUT_MISS_RETRY_MS = 60 * 1000
+const LOCK_CHECK_MS = 30 * 1000
 const READ_CHUNK = 64 * 1024
 const MAX_PARTIAL = 8 * 1024 * 1024
 const QUIET_KEPT = 50
@@ -277,10 +278,21 @@ export function createRecordsCache(file, folder = dirname(file)) {
     reads += 1
     if (size < 0 || stat.size <= size) {
       restart()
+      let full
       try {
-        apply(readFileSync(file, 'utf8'))
+        full = openSync(file, 'r')
       } catch {
         return records
+      }
+      try {
+        const buffer = Buffer.alloc(stat.size)
+        const got = readSync(full, buffer, 0, stat.size, 0)
+        apply(decoder.write(buffer.subarray(0, got)))
+        stat = { size: got, mtimeMs: stat.mtimeMs }
+      } catch {
+        return records
+      } finally {
+        closeSync(full)
       }
       size = stat.size
       mtimeMs = stat.mtimeMs
@@ -617,7 +629,7 @@ export function createLanesSource(options = {}) {
     if (!sameRepo.has(key)) {
       if (now() - (checkoutMisses.get(key) ?? -Infinity) < CHECKOUT_MISS_RETRY_MS) return null
       const checkout = checkoutOf(project)
-      if (checkout === false) checkoutMisses.set(key, now())
+      if (!checkout) checkoutMisses.set(key, now())
       if (!checkout) return null
       checkoutMisses.delete(key)
       sameRepo.set(key, pathKey(checkout) === pathKey(roomCheckout))
@@ -947,6 +959,9 @@ export function createLanesSource(options = {}) {
     for (const key of lagging.keys()) {
       if (!present.has(key)) lagging.delete(key)
     }
+    for (const key of waitingMeta.keys()) {
+      if (!present.has(key)) waitingMeta.delete(key)
+    }
   }
 
   function checkLagging() {
@@ -1212,11 +1227,11 @@ export function createLanesSource(options = {}) {
           continue
         }
         readNew(run)
-        if (now() - run.lastGrowth >= quietMs) {
+        if (now() - run.lastGrowth >= quietMs && now() - (run.lockCheckAt ?? -Infinity) >= LOCK_CHECK_MS) {
+          run.lockCheckAt = now()
           checkLock ??= createLaneLockCheck({ platform: lockPlatform, list: listRunningProcesses, stat: statLock })
-          if (!checkLock(folder, run.agent.key)) {
-            finish(run, 'failed', 'no record', { reopen: true })
-          }
+          if (checkLock(folder, run.agent.key)) run.lastGrowth = now()
+          else finish(run, 'failed', 'no record', { reopen: true })
         }
       }
       if ([...active.values()].some((run) => now() - run.contextCheckAt >= 2000)) {
@@ -1321,7 +1336,8 @@ export function createLanesSource(options = {}) {
   function openRuns() {
     return [...active.values()].map((run) => {
       const cli = run.agent.discovered ? run.agent : currentLanes()[run.agent.key]?.cli ?? {}
-      const file = cli.harness === 'codex' && run.threadId ? findCodexRollout({ threadId: run.threadId, env: process.env, startedAt: run.startedAt, now: now() }) : ''
+      if (cli.harness === 'codex' && run.threadId) run.rolloutFile ||= findCodexRollout({ threadId: run.threadId, env: process.env, startedAt: run.startedAt, now: now() })
+      const file = run.rolloutFile || ''
       const reading = file ? readCodexQuota(file) : null
       return {
         name: run.name,

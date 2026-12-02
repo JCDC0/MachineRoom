@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Throttle quiet-lane lock checks to every 30 seconds and refresh lastGrowth when alive, cache null git timeouts, prune unseen waitingMeta entries, cache Codex rollout paths, read exact stat.size bytes on full records reread, and use explicit ticks in partial-line test (task P795).
 - Hold Claude session runs open for 30 minutes while tool calls are open, compare win32 project slugs case-insensitively, cap OpenCode replay after forgotten eviction, bound outside AGY memory, and make claude-sessions tests deterministic (task P798).
 - Reset the room on live bridge reset, key Stage path caches on fileVersion, drop replay query selectors when switching to Live, and keep the 5 percent cross-tier label hold when both titles were shown (task P800).
 - Add review 83 of Batch 4 (P788 and P789) with orchestrator corrections (task P794).
