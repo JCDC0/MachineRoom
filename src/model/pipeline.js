@@ -196,7 +196,7 @@ export function createPipeline({ agents, tree }) {
       const chunkTime = Date.parse(payload.ts ?? frame.createdAt)
       if (expiredOpenRuns.delete(runId)) {
         openRuns.set(runId, origin)
-        emit({ time: Number.isFinite(chunkTime) ? chunkTime : time, type: 'run.start' })
+        emit({ time: Number.isFinite(chunkTime) ? chunkTime : time, type: 'run.resume' })
       }
       let entry = parsers.get(runId)
       if (!entry) {

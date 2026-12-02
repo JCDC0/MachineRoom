@@ -324,7 +324,11 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   const seenDescriptors = new WeakSet(agents)
   const hub = createHub(scene, roster)
   const whirs = new Set()
-  const deletedFiles = new Set()
+  const deletedFiles = new Map()
+  const deleteMarkers = {
+    add: (path) => deletedFiles.set(path, getState().files.get(path) ?? null),
+    delete: (path) => deletedFiles.delete(path),
+  }
   const chipSides = new Map()
   let knownFiles
   let soundFileVersion
@@ -1412,7 +1416,9 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   function pruneDeleteMarkers(state) {
     if (state.fileVersion === deleteMarkerVersion) return
     deleteMarkerVersion = state.fileVersion
-    for (const path of deletedFiles) if (!state.files.has(path)) deletedFiles.delete(path)
+    for (const [path, file] of deletedFiles) {
+      if (state.files.get(path) !== file) deletedFiles.delete(path)
+    }
   }
 
   function onActivity(activity) {
@@ -1489,11 +1495,11 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
           agentSet.aimAt(activity.agent, touch.path, null, performance.now())
         }
         const file = touch.kind === 'file' ? state.files.get(touch.path) : null
-        const soundKind = touchSoundKind(touch, removes, deletedFiles, () => (
+        const soundKind = touchSoundKind(touch, removes, deleteMarkers, () => (
           file && file.exists !== false &&
           (state.fileVersion === soundFileVersion || knownFiles.has(file) || file.writes > 1)
         ))
-        if (deletedFiles.size > DELETE_MARKER_LIMIT) deletedFiles.delete(deletedFiles.values().next().value)
+        if (deletedFiles.size > DELETE_MARKER_LIMIT) deletedFiles.delete(deletedFiles.keys().next().value)
         if (file && file.exists !== false && soundKind !== 'deleted') knownFiles.add(file)
         queueTouchStar(activity, soundKind ? { ...touch, soundKind } : touch, removes)
       }

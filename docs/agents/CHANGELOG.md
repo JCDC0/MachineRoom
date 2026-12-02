@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cap card touchLife folder holds at 48, tie room delete markers to file objects so file replacement retires stale markers, and emit run.resume on reopened expired runs so starter and active run selection stay intact (task P834).
 - Disable core.fsmonitor on review and orchestrator Git reads, use decodePathPart across harness-models/orchestrators/teams routes, map MCP stdin errors to MCP_STOPPED_PROBLEM, assert bridge stderr redaction, and document P822 and P829 hardening in CODE.md and LIVE.md (task P832).
 - Add tabIndex=-1 to ModelPicker popover so interior clicks keep focus inside the picker and push only trap:true dialogs onto dialogFocus openDialogs stack (task P833).
 - Track fake runner lifecycles and replace timing sleeps with explicit handshakes in lane-send and lane-replies-setting tests, and warn when temp-dir cleanup exhausts retries (task P831).
