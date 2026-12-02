@@ -414,6 +414,24 @@ describe('incremental pipeline', () => {
     expect(pipeline.remembered()).toMatchObject({ runs: 0, parsers: 0 })
   })
 
+  it('expires an open run only after four idle windows of quiet', () => {
+    const agent = { id: 'a', key: 'claude', parser: 'claude' }
+    const pipeline = createPipeline({ agents: [agent], tree: makeTree({ root: 'demo', files: [] }) })
+    const at = (ms) => new Date(ms).toISOString()
+    const chunk = `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'read', name: 'Read', input: { file_path: 'a.txt' } }] } })}
+`
+    pipeline.push({ id: 's', type: 'heartbeat.run.status', createdAt: at(0), payload: { agentId: 'a', runId: 'open', status: 'running' } })
+    pipeline.push({ id: 'l', type: 'heartbeat.run.log', createdAt: at(1), payload: { agentId: 'a', runId: 'open', stream: 'stdout', seq: 1, chunk } })
+
+    expect(pipeline.push({ type: 'other', createdAt: at(RUN_IDLE_MS + 10) })).toEqual([])
+    expect(pipeline.push({ type: 'other', createdAt: at(4 * RUN_IDLE_MS) })).toEqual([])
+    expect(pipeline.remembered()).toMatchObject({ runs: 1, parsers: 1 })
+
+    const expired = pipeline.push({ type: 'other', createdAt: at(4 * RUN_IDLE_MS + 2) })
+    expect(expired).toEqual([expect.objectContaining({ type: 'run.end', runId: 'open', ok: false, error: 'Run expired after inactivity.' })])
+    expect(pipeline.remembered()).toMatchObject({ runs: 0, parsers: 0 })
+  })
+
   it('closes visible calls when evicting a run inferred from logs', () => {
     const agent = { id: 'a', key: 'claude', parser: 'claude' }
     const tree = makeTree({ root: 'demo', files: [] })

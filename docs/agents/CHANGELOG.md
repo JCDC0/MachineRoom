@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Expire open pipeline runs after 4 * RUN_IDLE_MS of quiet, list plain-folder skipped directories in LIVE.md, and note the 2 second MCP kill window in LIMITS.md (task P808).
 - Refuse unstaged tracked edits in merge-lane --finish with their filenames while leaving untracked files untouched, and document staged-only finish behavior in COMMANDS.md (task P807).
 - Add review 84B of Wave 1 and Wave 2 engine, Stage, App and UI merges with orchestrator corrections (task P806).
 - Add review 84A of Wave 1 and Wave 2 backend, runner and core merges with orchestrator corrections (task P805).
