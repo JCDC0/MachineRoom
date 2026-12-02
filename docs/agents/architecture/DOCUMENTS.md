@@ -145,6 +145,7 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-12-FLAKES-DEADCODE.md`: history. The P793 flake and dead-code audit by GPT-6.1 Terra, diagnosing the claude-sessions mtime flake, lane-send cleanup hazards, timer sleeps and two unused functions.
 - `AUDIT-2026-12-BACKEND.md`: history. The P790 deep backend audit by Claude Opus 5.5 across 15 server files, with 1 High, 5 Medium and 7 Low findings and proposed briefs Q1 to Q5.
 - `AUDIT-2026-12-ENGINE-UI.md`: history. The P791 deep engine and UI audit by GPT-6.2 Sol across 3D room, Stage, UI, CSS and sound, with 8 Medium and 6 Low findings and 9 proposed briefs.
+- `AUDIT-2026-12-CORE-RUNNER.md`: history. The P792 deep core and runner audit by GPT-6.2 Sol across run-lane, merge-lane, mr-agent, CLI, pipeline and parsers, with 2 High, 16 Medium and 2 Low findings and 7 proposed briefs.
 - `AUDIT-2026-11-RUNNER.md`: history. The November 2026 hunt of the runner, worktrees, reviews and merges.
 - `AUDIT-2026-11-SUMMARY.md`: plan. The five November 2026 audits ranked and checked, with the features, the design changes that need the owner and the proposed briefs.
 - `AUDIT-2026-11-SWEEP-S1.md`: history. The P506 sweep of the bridge, with six findings fixed by P514 to P516.

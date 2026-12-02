@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add December 2026 deep audit of the lane runner, merge-lane, CLI, pipeline and parsers (task P792).
 - Add December 2026 deep audit of the 3D engine, Stage, UI, CSS and sound (task P791).
 - Add December 2026 deep backend audit across server routes, lanes, sessions and orchestrators (task P790).
 - Add December 2026 test flake and dead code audit covering mtime cache flakes, lane-send cleanup and unused helpers (task P793).
