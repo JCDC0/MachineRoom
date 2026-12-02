@@ -1006,6 +1006,17 @@ describe('merge hooks and git environment isolation', { timeout: 30000 }, () => 
     expect(git(repo, ['rev-parse', 'HEAD']).trim()).toBe(answers[0].body.commit)
   })
 
+  it('does not run a repository fsmonitor hook on a read-only Git call', async () => {
+    const { base, repo } = makeLaneRepo()
+    const marker = join(base, 'fsmonitor-ran')
+    const hook = join(base, 'fsmonitor-hook')
+    const slashed = (path) => path.split('\\').join('/')
+    writeFileSync(hook, `#!/bin/sh\necho ran > "${slashed(marker)}"\nexit 1\n`, { mode: 0o777 })
+    git(repo, ['config', 'core.fsmonitor', slashed(hook)])
+    await defaultGitRunner(repo, ['status', '--porcelain'])
+    expect(existsSync(marker)).toBe(false)
+  })
+
   it('does not run hooks from core.hooksPath set in config during merge', async () => {
     const { base, repo, worktree } = makeLaneRepo()
     const customHooks = join(base, 'custom-hooks')

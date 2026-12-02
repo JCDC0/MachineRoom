@@ -169,6 +169,19 @@ describe('teams routes and validation', () => {
     expect(copyNoOrigin.body.error).toBe(ORIGIN_TEAMS_PROBLEM)
   })
 
+  it('answers 400 for malformed encoding in team apply and delete routes', async () => {
+    const { url } = await startTestBridge()
+    for (const path of ['/api/teams/%ZZ/apply', '/api/teams/%ZZ/delete']) {
+      const answer = await getJson(`${url}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+        body: JSON.stringify({ confirmed: true }),
+      })
+      expect(answer.status).toBe(400)
+      expect(answer.body).toEqual({ error: 'The path has invalid encoding.' })
+    }
+  })
+
   it('refuses team writes without confirmed true with 400', async () => {
     const { url } = await startTestBridge()
 

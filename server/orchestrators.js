@@ -31,7 +31,7 @@ import { gitEnv, gitPath } from './programPath.js'
 import { readAllLanes } from './agents-config.js'
 import { activeEligibleLaneKeys, eligibleLanes, projectLanesFileFor, readHiddenLanes } from './active-lanes.js'
 import { createRecordsCache, runsFolder as sharedRunsFolder } from './lanes-source.js'
-import { familySeatsFor } from './family.js'
+import { decodePathPart, familySeatsFor } from './family.js'
 import {
   formatAgentsReply,
   formatGrantNotice,
@@ -115,7 +115,7 @@ export const SCOPE_UNREAD_PROBLEM = 'The scope could not be read.'
 
 function gitText(folder, args) {
   return String(
-    execFileSync(gitPath(), ['-C', folder, ...args], {
+    execFileSync(gitPath(), ['-C', folder, '-c', 'core.fsmonitor=false', ...args], {
       env: gitEnv(),
       encoding: 'utf8',
       timeout: 10000,
@@ -1743,7 +1743,8 @@ export function createOrchestrators({
         sendJson(req, res, 404, { error: NO_ORCHESTRATOR_PROBLEM })
         return true
       }
-      const approvalId = decodeURIComponent(approvalMatch[1])
+      const approvalId = decodePathPart(approvalMatch[1], req, res, sendJson)
+      if (approvalId === null) return true
       const out = instance.answerApproval({ approvalId, allow: body.allow })
       if (!out) {
         sendJson(req, res, 404, { error: NO_APPROVAL_PROBLEM })
@@ -1824,7 +1825,8 @@ export function createOrchestrators({
         sendJson(req, res, 403, { error: OWNER_SESSION_PROBLEM })
         return true
       }
-      const sid = decodeURIComponent(openMatch[1])
+      const sid = decodePathPart(openMatch[1], req, res, sendJson)
+      if (sid === null) return true
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const instance = find(body.id || url.searchParams.get('id'))
@@ -1843,7 +1845,8 @@ export function createOrchestrators({
         sendJson(req, res, 403, { error: OWNER_SESSION_PROBLEM })
         return true
       }
-      const sid = decodeURIComponent(deleteMatch[1])
+      const sid = decodePathPart(deleteMatch[1], req, res, sendJson)
+      if (sid === null) return true
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const instance = find(body.id || url.searchParams.get('id'))
@@ -1857,7 +1860,8 @@ export function createOrchestrators({
     }
     const sessionMatch = /^\/api\/orchestrator\/sessions\/([^/?#]+)$/.exec(path)
     if (sessionMatch) {
-      const sid = decodeURIComponent(sessionMatch[1])
+      const sid = decodePathPart(sessionMatch[1], req, res, sendJson)
+      if (sid === null) return true
       if (method === 'GET') {
         const instance = find(url.searchParams.get('id'))
         if (!instance) {

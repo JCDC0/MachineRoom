@@ -109,7 +109,7 @@ export function defaultGitRunner(worktree, args, { timeout = GIT_TIMEOUT_MS, ext
   const hooksDir = emptyHooksDir()
   const gitArgs = args[0] === '-c' && typeof args[1] === 'string' && args[1].startsWith('core.hooksPath=')
     ? args
-    : ['-c', `core.hooksPath=${hooksDir}`, ...args]
+    : ['-c', `core.hooksPath=${hooksDir}`, '-c', 'core.fsmonitor=false', ...args]
   return new Promise((resolveGit, rejectGit) => {
     execFile(
       gitPath(),
