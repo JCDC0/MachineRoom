@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add deep security and boundary audit of server/ and bin/ with orchestrator triage (task P817).
 - Add docs audit 8 covering GUIDE.md, ARCHITECTURE.md, HOUSE-RULES.md, OWNER.md and architecture docs (task P816).
 - Emit run.start before parsing returning stdout on an expired open run so the prior expiry error clears even on text-only logs (task P815).
 - Add review 86 of P812 and P813 with orchestrator corrections (task P814).
