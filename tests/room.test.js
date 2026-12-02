@@ -521,6 +521,44 @@ describe('room resource limits', () => {
     }
   })
 
+  it('plays a write after the live tree replaces a deleted file between frames', async () => {
+    const path = 'src/a.js'
+    const sound = { play: vi.fn(), voice() {}, stopVoice() {} }
+    const { room, setState } = await makeRoom([path], ['claude'], roomCss, sound)
+    const player = createLivePlayer({
+      tree: makeTree({ files: [path] }),
+      agents: [{ key: 'claude', name: 'claude' }],
+      onActivity: room.onActivity,
+    })
+    try {
+      motionMatches = true
+      setState(player.state)
+      room.reset(player.state)
+      const original = player.state.files.get(path)
+      player.push([fileWrite(path, 1, 'rm')])
+      roomFrame(performance.now() + 16)
+      expect(sound.play).toHaveBeenCalledWith('deleted', expect.anything())
+      sound.play.mockClear()
+
+      player.push([{ type: 'run.end', agent: 'claude', time: 2, ok: true }])
+      player.removeFiles([path])
+      player.addFiles([path])
+      expect(player.state.files.get(path)).not.toBe(original)
+      player.push([
+        { ...fileWrite(path, 3, 'read'), touches: [{ kind: 'file', path, mode: 'read' }] },
+        fileWrite(path, 4),
+      ])
+      expect(player.state.files.get(path)).toMatchObject({ exists: true, reads: 1, writes: 1 })
+
+      roomFrame(performance.now() + 32)
+      const touches = sound.play.mock.calls.map(([kind]) => kind).filter((kind) => ['read', 'write', 'created'].includes(kind))
+      expect(touches).toEqual(['read', 'write'])
+    } finally {
+      motionMatches = false
+      room.dispose()
+    }
+  })
+
   it('bounds delete markers even when the tree and animation frames lag', async () => {
     const paths = Array.from({ length: 513 }, (_, index) => `src/f${index}.js`)
     const sound = { play: vi.fn(), voice() {}, stopVoice() {} }
@@ -805,6 +843,40 @@ describe('the room takes the chosen top and the depth', () => {
       step(16)
       expect(src.className).toContain('is-collapsed')
     } finally {
+      room.dispose()
+    }
+  })
+
+  it('keeps only 48 folder holds when runs finish between frames', async () => {
+    const dirs = Array.from({ length: 64 }, (_, index) => `folder-${index}`)
+    const paths = dirs.map((dir) => `${dir}/a.js`)
+    const { room, state } = await makeRoom(paths)
+    const { cards } = fakeCards.current
+    const openFolders = () => dirs.filter((dir) => !cards.get(dir).element.className.includes('is-collapsed'))
+    const send = (activity) => {
+      apply(state, activity)
+      room.onActivity(activity)
+    }
+    try {
+      motionMatches = true
+      room.setOptions({ folderContents: false, openOnTouch: true })
+      roomFrame(performance.now() + 16)
+      expect(openFolders()).toEqual([])
+
+      for (const [index, path] of paths.entries()) {
+        const runId = `run-${index}`
+        send({ type: 'run.start', agent: 'claude', runId, time: index * 3 })
+        send({ ...fileWrite(path, index * 3 + 1), runId })
+        send({ type: 'run.end', agent: 'claude', runId, time: index * 3 + 2, ok: true })
+      }
+      expect(state.agents.get('claude')).toMatchObject({ status: 'done', runs: paths.length })
+      expect(state.files.size).toBe(paths.length)
+      for (const path of paths) expect(state.files.get(path)).toMatchObject({ exists: true, writes: 1, yellow: true })
+
+      roomFrame(performance.now() + 32)
+      expect(openFolders()).toEqual(dirs.slice(-48))
+    } finally {
+      motionMatches = false
       room.dispose()
     }
   })

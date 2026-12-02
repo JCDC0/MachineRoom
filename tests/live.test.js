@@ -489,6 +489,41 @@ describe('incremental pipeline', () => {
       expect(state.status).toBe('working')
     })
 
+    it('preserves the starter and start time when the selected run resumes after expiry', () => {
+      const pipeline = make()
+      const player = createLivePlayer({ agents: [agent], tree: makeTree({ root: 'demo', files: [] }) })
+      const startedBy = { harness: 'agy', session: 'session-demo' }
+      player.push(pipeline.push({
+        type: 'heartbeat.run.status',
+        createdAt: at(1),
+        payload: { agentId: 'a', runId: 'open', status: 'running', startedBy },
+      }))
+      const lane = player.state.agents.get('claude')
+      expect(lane).toMatchObject({ startedBy, startedAt: 1, runs: 1 })
+      player.push(pipeline.push({ type: 'other', createdAt: at(QUIET) }))
+      expect(lane).toMatchObject({ status: 'error', error: 'Run expired after inactivity.' })
+
+      player.push(pipeline.push(log('l1', 'open', QUIET + 10, 1, read('back'))))
+      expect(lane).toMatchObject({ runId: 'open', startedBy, startedAt: 1, endedAt: 0, runs: 1, status: 'working', error: null })
+    })
+
+    it('keeps a newer selected run when an older expired run sends stdout', () => {
+      const pipeline = make()
+      const player = createLivePlayer({ agents: [agent], tree: makeTree({ root: 'demo', files: [] }) })
+      player.push(running(pipeline, 'older'))
+      player.push(running(pipeline, 'newer', RUN_IDLE_MS))
+      player.push(pipeline.push(log('l1', 'newer', RUN_IDLE_MS + 1, 1, read('current'))))
+      const expired = pipeline.push({ type: 'other', createdAt: at(QUIET) })
+      expect(expired).toEqual([expect.objectContaining({ type: 'run.end', runId: 'older', ok: false })])
+      player.push(expired)
+
+      player.push(pipeline.push(log('l2', 'older', QUIET + 1, 1, read('returning'))))
+      const lane = player.state.agents.get('claude')
+      expect(lane).toMatchObject({ runId: 'newer', startedAt: RUN_IDLE_MS, runs: 2, status: 'working', error: null })
+      expect([...lane.openCalls.keys()]).toEqual(['current'])
+      expect(lane.workByRun.get('older').openCalls.has('returning')).toBe(true)
+    })
+
     it('flushes the parser on expiry so an open call ends as failed', () => {
       const copilot = { id: 'c', key: 'copilot', parser: 'copilot' }
       const pipeline = make([copilot])

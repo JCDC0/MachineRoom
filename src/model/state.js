@@ -327,6 +327,14 @@ export function apply(state, activity) {
       agent.error = null
       say(agent, `run ${String(activity.runId).slice(0, 4)} started`, 'dim')
       break
+    case 'run.resume':
+      if (runId !== agent.runId) break
+      selectRun(agent, runId)
+      agent.status = 'working'
+      agent.label = ''
+      agent.endedAt = 0
+      agent.error = null
+      break
     case 'run.starter':
       if (agent.runId === activity.runId) agent.startedBy ??= activity.startedBy
       break

@@ -34,6 +34,7 @@ const NAME_WIDE = new Set(['M', 'W'])
 const NAME_NARROW = new Set(['I', 'J'])
 const FLASH_MS = 1100
 const FAIL_MS = 2600
+const TOUCH_LIFE_LIMIT = 48
 const FADE_MS = 400
 const DIM_FADE_MS = 1000
 const DIM_OPACITY = 0.25
@@ -1326,6 +1327,7 @@ export function createCards(cssScene, options = {}) {
     const life = Math.max(CONTENT_ANIM_SEC, ms / 1000)
     const prev = touchLife.get(dir) ?? 0
     if (life > prev) touchLife.set(dir, life)
+    if (touchLife.size > TOUCH_LIFE_LIMIT) touchLife.delete(touchLife.keys().next().value)
   }
 
   function touchedCardPaths() {
