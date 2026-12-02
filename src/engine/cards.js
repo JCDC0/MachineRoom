@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js'
-import { planFolderView } from '../model/folderView.js'
+import { clearFolderIndex, planFolderView } from '../model/folderView.js'
 import { basename, dirname, visibleText } from '../model/paths.js'
 import { freshRecent } from '../model/state.js'
 import { SWAY_LIFT, SWAY_RATE, SWAY_SCALE, danceEnvelope, startDanceEnvelope } from './hub.js'
@@ -1826,6 +1826,10 @@ export function createCards(cssScene, options = {}) {
   function dispose() {
     for (const card of [...cards.values()]) removeCard(card)
     hider.dispose()
+    cachedMap = null
+    cachedFiles = []
+    cachedIterator = null
+    clearFolderIndex()
   }
 
   function pin(path) {

@@ -898,7 +898,14 @@ function setTrailPath(trail, points) {
     attr.data.needsUpdate = true
     return true
   }
-  trail.geometry.setPositions(flat)
+  if (attr) {
+    const geometry = new LineGeometry()
+    geometry.setPositions(flat)
+    trail.geometry.dispose()
+    trail.geometry = trail.core.geometry = trail.sheath.geometry = geometry
+  } else {
+    trail.geometry.setPositions(flat)
+  }
   return true
 }
 

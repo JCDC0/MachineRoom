@@ -57,7 +57,10 @@ function fitAxis(d, depth, back, axis, tangent, extent, orbitRadius) {
 
 export function fitView(spheres, { yaw = OVERVIEW.yaw, pitch = OVERVIEW.pitch, fov = FOV, aspect = 1.6, width = 0, height = 0, min = FIT_MIN, max = MAX_DIST, center = null } = {}) {
   if (spheres.length === 0) return { target: center ? { x: center.x, y: center.y, z: center.z } : { x: OVERVIEW.x, y: OVERVIEW.y, z: OVERVIEW.z }, dist: OVERVIEW.dist }
-  const lensAspect = Number(width) > 0 && Number(height) > 0 ? Number(width) / Number(height) : aspect
+  const w = Number(width)
+  const h = Number(height)
+  const measuredAspect = positiveDimension(w) && positiveDimension(h) ? w / h : 0
+  const lensAspect = positiveDimension(measuredAspect) ? measuredAspect : (positiveDimension(aspect) ? aspect : 1.6)
   const { back, right, up } = viewBasis(yaw, pitch)
   const low = { x: Infinity, y: Infinity, z: Infinity }
   const high = { x: -Infinity, y: -Infinity, z: -Infinity }
@@ -123,22 +126,27 @@ export function distanceForRatio(spheres, { yaw = OVERVIEW.yaw, pitch = OVERVIEW
   return Math.max(0, (want * near + far) / (want - 1))
 }
 
+export function positiveDimension(value) {
+  return Number.isFinite(value) && value > 0
+}
+
 export function projectPoint(camera, point, width, height) {
   if (!camera || !point) return null
   const w = Number(width)
   const h = Number(height)
-  if (!(w > 0) || !(h > 0)) return null
+  if (!positiveDimension(w) || !positiveDimension(h)) return null
   camera.updateMatrixWorld()
   const inverse = camera.matrixWorldInverse.elements
   const depth = inverse[2] * point.x + inverse[6] * point.y + inverse[10] * point.z + inverse[14]
   if (!(depth < 0)) return null
   projectedPoint.set(point.x, point.y, point.z).project(camera)
-  if (!Number.isFinite(projectedPoint.x) || !Number.isFinite(projectedPoint.y)) return null
-  return { x: (projectedPoint.x * 0.5 + 0.5) * w, y: (0.5 - projectedPoint.y * 0.5) * h }
+  const x = (projectedPoint.x * 0.5 + 0.5) * w
+  const y = (0.5 - projectedPoint.y * 0.5) * h
+  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null
 }
 
 function insideMiddle(frame) {
-  if (!frame || !frame.card || !(frame.width > 0) || !(frame.height > 0)) return false
+  if (!frame?.card || !positiveDimension(frame.width) || !positiveDimension(frame.height)) return false
   const card = frame.card
   if (![card.x, card.y, card.width, card.height].every(Number.isFinite)) return false
   const left = frame.width * MIDDLE_EDGE
@@ -199,14 +207,16 @@ export function createCameraRig(camera, surface) {
   let adjusted = false
   let spin = false
   const drift = { x: 0, y: 0, sx: 0, sy: 0 }
-  let rect = typeof surface.getBoundingClientRect === 'function' ? surface.getBoundingClientRect() : null
+  let rect = null
+  readRect()
 
   function free() {
     return !follow && heldDist === null
   }
 
   function readRect() {
-    if (typeof surface.getBoundingClientRect === 'function') rect = surface.getBoundingClientRect()
+    const next = surface.getBoundingClientRect?.()
+    if (next && positiveDimension(next.width) && positiveDimension(next.height)) rect = next
   }
 
   function invalidateRect() {
@@ -215,7 +225,7 @@ export function createCameraRig(camera, surface) {
 
   function hover(event) {
     if (!rect) readRect()
-    if (!rect || !rect.width || !rect.height) return
+    if (!rect) return
     drift.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
     drift.y = ((event.clientY - rect.top) / rect.height) * 2 - 1
   }

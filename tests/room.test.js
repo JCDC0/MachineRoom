@@ -1,12 +1,29 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
+import { projectPoint } from '../src/engine/camera.js'
 import { RING_LEVEL_MAX } from '../src/engine/hub.js'
+import { STAR_POOL } from '../src/engine/stars.js'
+import * as terminalModule from '../src/engine/terminals.js'
+import { createLivePlayer } from '../src/live/livePlayer.js'
 import { makeTree } from '../src/model/paths.js'
 import { apply, createState } from '../src/model/state.js'
 
 const fakeGit = vi.hoisted(() => ({ states: [], changed: true }))
 const fakeHub = vi.hoisted(() => ({ depths: [] }))
 const fakeCss = vi.hoisted(() => ({ renderers: [], renders: [] }))
+const fakeGl = vi.hoisted(() => ({ failBloom: false, renderers: [] }))
+const fakeCards = vi.hoisted(() => ({ current: null }))
+
+vi.mock('../src/engine/cards.js', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    createCards(...args) {
+      fakeCards.current = actual.createCards(...args)
+      return fakeCards.current
+    },
+  }
+})
 
 vi.mock('../src/engine/gitTree.js', async (importOriginal) => {
   const actual = await importOriginal()
@@ -181,15 +198,35 @@ function fakeCanvas() {
 vi.mock('three', async (importOriginal) => {
   const actual = await importOriginal()
   class FakeWebGLRenderer {
-    constructor() {
+    constructor({ antialias }) {
+      if (antialias === false && fakeGl.failBloom) throw new Error('No second WebGL context')
       this.domElement = fakeCanvas()
+      this.ratio = 1
+      this.sizes = []
+      this.renders = 0
+      this.disposed = false
+      this.contextLost = false
+      fakeGl.renderers.push(this)
     }
     setClearColor() {}
-    setPixelRatio() {}
-    setSize() {}
-    render() {}
-    dispose() {}
-    forceContextLoss() {}
+    setPixelRatio(ratio) {
+      this.ratio = ratio
+    }
+    setSize(width, height) {
+      this.sizes.push([width, height])
+      this.domElement.width = Math.floor(width * this.ratio)
+      this.domElement.height = Math.floor(height * this.ratio)
+    }
+    render(_scene, camera) {
+      this.renders += 1
+      this.camera = camera
+    }
+    dispose() {
+      this.disposed = true
+    }
+    forceContextLoss() {
+      this.contextLost = true
+    }
   }
   return { ...actual, WebGLRenderer: FakeWebGLRenderer }
 })
@@ -305,7 +342,7 @@ afterAll(() => {
   globalThis.cancelAnimationFrame = savedCancel
   globalThis.ResizeObserver = savedResize
 })
-async function makeRoom(files = ['src/a.js'], agents = ['claude'], css = roomCss) {
+async function makeRoom(files = ['src/a.js'], agents = ['claude'], css = roomCss, sound) {
   const { createRoom } = await import('../src/engine/room.js')
   const roster = agents.map((key) => ({ key, name: key }))
   const state = createState(makeTree({ root: 'demo', files }), roster)
@@ -317,6 +354,7 @@ async function makeRoom(files = ['src/a.js'], agents = ['claude'], css = roomCss
     rootName: 'demo',
     agents: roster,
     getState: () => current,
+    sound,
   })
   return {
     room,
@@ -368,6 +406,208 @@ describe('the room and its git tree', () => {
     } finally {
       room.dispose()
     }
+  })
+})
+
+function fileWrite(path, id, command = 'write') {
+  return {
+    type: 'tool.start',
+    agent: 'claude',
+    id: `call-${id}`,
+    time: id,
+    label: `${command} ${path}`,
+    touches: [{ kind: 'file', path, mode: 'write' }],
+  }
+}
+
+describe('room resource limits', () => {
+  it('keeps drawing after a failed Bloom mount, retries the toggle and disposes the room', async () => {
+    const { room } = await makeRoom()
+    const main = fakeGl.renderers.at(-1)
+    try {
+      fakeGl.failBloom = true
+      room.setBloom({ on: true })
+      expect(roomGl.children).toEqual([main.domElement])
+      roomFrame(performance.now() + 16)
+      expect(main.renders).toBe(1)
+
+      fakeGl.failBloom = false
+      room.setBloom({ on: true })
+      const bloom = fakeGl.renderers.at(-1)
+      expect(roomGl.children).toEqual([main.domElement, bloom.domElement])
+      room.setBloom({ on: false })
+      expect(bloom.disposed).toBe(true)
+      expect(bloom.contextLost).toBe(true)
+      expect(roomGl.children).toEqual([main.domElement])
+
+      fakeGl.failBloom = true
+      room.setBloom({ on: true })
+      roomFrame(performance.now() + 32)
+      expect(main.renders).toBe(2)
+    } finally {
+      fakeGl.failBloom = false
+      room.dispose()
+    }
+    expect(main.disposed).toBe(true)
+    expect(roomGl.children).toEqual([])
+    expect(roomFrame).toBeNull()
+    expect(resizeCallback).toBeNull()
+  })
+
+  it('drops excess touches and releases both kinds of hold before another frame', async () => {
+    const { room, state } = await makeRoom()
+    const { current: cards } = fakeCards
+    const holdCard = vi.spyOn(cards, 'holdCard')
+    const holdRow = vi.spyOn(cards, 'holdRow')
+    const revealCard = vi.spyOn(cards, 'revealCard')
+    const revealRow = vi.spyOn(cards, 'revealRow')
+    const flashFile = vi.spyOn(cards, 'flashFile')
+    try {
+      const paths = ['new/a.js', 'src/new.js', ...Array.from({ length: STAR_POOL }, (_, index) => `src/f${index}.js`)]
+      for (const [index, path] of paths.entries()) {
+        const activity = fileWrite(path, index + 1)
+        apply(state, activity)
+        room.onActivity(activity)
+        const end = { ...activity, type: 'tool.end', ok: true }
+        apply(state, end)
+        room.onActivity(end)
+      }
+      expect(holdCard).toHaveBeenCalledWith('new')
+      expect(holdRow).toHaveBeenCalledWith('src/new.js')
+      expect(revealCard).toHaveBeenCalledWith('new', 1)
+      expect(revealRow).toHaveBeenCalledWith('src/new.js', 1)
+      expect(state.files.get('new/a.js')).toMatchObject({ exists: true, writes: 1 })
+      expect(state.files.get('src/new.js')).toMatchObject({ exists: true, writes: 1 })
+
+      motionMatches = true
+      roomFrame(performance.now() + 16)
+      expect(flashFile.mock.calls.map(([, path]) => path)).toEqual(paths.slice(-STAR_POOL))
+    } finally {
+      motionMatches = false
+      room.dispose()
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('retires a delete sound marker when the live tree removes its path', async () => {
+    const sound = { play: vi.fn(), voice() {}, stopVoice() {} }
+    const { room, setState } = await makeRoom(['src/a.js'], ['claude'], roomCss, sound)
+    const player = createLivePlayer({
+      tree: makeTree({ files: ['src/a.js'] }),
+      agents: [{ key: 'claude', name: 'claude' }],
+      onActivity: room.onActivity,
+    })
+    try {
+      motionMatches = true
+      setState(player.state)
+      room.reset(player.state)
+      player.push([fileWrite('src/a.js', 1, 'rm')])
+      roomFrame(performance.now() + 16)
+      expect(sound.play).toHaveBeenCalledWith('deleted', expect.anything())
+      player.push([{ type: 'run.end', agent: 'claude', time: 2, ok: true }])
+      player.removeFiles(['src/a.js'])
+      expect(player.state.files.has('src/a.js')).toBe(false)
+      roomFrame(performance.now() + 32)
+
+      player.addFiles(['src/a.js'])
+      sound.play.mockClear()
+      player.push([fileWrite('src/a.js', 3)])
+      roomFrame(performance.now() + 48)
+      expect(sound.play).toHaveBeenCalledWith('write', expect.anything())
+      expect(sound.play).not.toHaveBeenCalledWith('created', expect.anything())
+    } finally {
+      motionMatches = false
+      room.dispose()
+    }
+  })
+
+  it('bounds delete markers even when the tree and animation frames lag', async () => {
+    const paths = Array.from({ length: 513 }, (_, index) => `src/f${index}.js`)
+    const sound = { play: vi.fn(), voice() {}, stopVoice() {} }
+    const { room } = await makeRoom(paths, ['claude'], roomCss, sound)
+    try {
+      motionMatches = true
+      room.onActivity({ ...fileWrite(paths[0], 1, 'rm'), touches: paths.map((path) => ({ kind: 'file', path, mode: 'write' })) })
+      roomFrame(performance.now() + 16)
+      sound.play.mockClear()
+
+      room.onActivity(fileWrite(paths[0], 2))
+      room.onActivity(fileWrite(paths.at(-1), 3))
+      roomFrame(performance.now() + 32)
+      const writes = sound.play.mock.calls.map(([kind]) => kind).filter((kind) => kind === 'write' || kind === 'created')
+      expect(writes).toEqual(['write', 'created'])
+    } finally {
+      motionMatches = false
+      room.dispose()
+    }
+  })
+
+  it('starts a replacement sub orchestrator with a fresh terminal side', async () => {
+    const { room } = await makeRoom()
+    const sub = { key: 'sub-demo', name: 'Demo', subOrchestrator: true }
+    const side = vi.spyOn(terminalModule, 'chipSideFromScreen').mockReturnValueOnce(-1)
+    try {
+      room.setRoster([sub])
+      roomFrame(performance.now() + 16)
+      expect(side.mock.lastCall?.[2]).toBe(1)
+      roomFrame(performance.now() + 32)
+      expect(side.mock.lastCall?.[2]).toBe(-1)
+
+      room.setRoster([])
+      room.setRoster([sub])
+      roomFrame(performance.now() + 48)
+      expect(side.mock.lastCall?.[2]).toBe(1)
+      expect(side).toHaveBeenCalledTimes(3)
+    } finally {
+      side.mockRestore()
+      room.dispose()
+    }
+  })
+
+  it('starts from a valid size and preserves physical pixels through tiny and invalid resizes', async () => {
+    roomSurface.clientWidth = Infinity
+    roomSurface.clientHeight = NaN
+    window.devicePixelRatio = 0.5
+    const { room } = await makeRoom()
+    const main = fakeGl.renderers.at(-1)
+    try {
+      expect(main.sizes).toEqual([[1200, 800]])
+      roomSurface.clientWidth = 1
+      roomSurface.clientHeight = 1
+      resizeCallback()
+      expect([main.domElement.width, main.domElement.height]).toEqual([1, 1])
+      roomFrame(performance.now() + 16)
+      expect(main.camera.aspect).toBe(1)
+
+      for (const [width, height] of [[0, 0], [-5, 500], [600, Infinity], [NaN, 200]]) {
+        roomSurface.clientWidth = width
+        roomSurface.clientHeight = height
+        resizeCallback()
+      }
+      expect(main.sizes).toEqual([[1200, 800], [1, 1]])
+      expect(fakeCss.renderers.at(-1).sizes.at(-1)).toEqual({ width: 1, height: 1 })
+      expect(main.camera.aspect).toBe(1)
+
+      roomSurface.clientWidth = 960
+      roomSurface.clientHeight = 540
+      resizeCallback()
+      expect([main.domElement.width, main.domElement.height]).toEqual([480, 270])
+      expect(main.camera.aspect).toBe(960 / 540)
+    } finally {
+      roomSurface.clientWidth = 1200
+      roomSurface.clientHeight = 800
+      window.devicePixelRatio = 1
+      room.dispose()
+    }
+  })
+
+  it('rejects invalid lens sizes in camera projection', () => {
+    const camera = new THREE.PerspectiveCamera(55, 1, 1, 1000)
+    const point = new THREE.Vector3(0, 0, -100)
+    expect(projectPoint(camera, point, 1, 1)).toEqual({ x: 0.5, y: 0.5 })
+    expect(projectPoint(camera, point, Infinity, 1)).toBeNull()
+    expect(projectPoint(camera, point, 1, Infinity)).toBeNull()
+    expect(projectPoint(camera, point, NaN, 1)).toBeNull()
   })
 })
 

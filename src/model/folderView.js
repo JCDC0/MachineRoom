@@ -157,6 +157,10 @@ function extendIndex(index, files) {
 
 let lastIndex = null
 
+export function clearFolderIndex() {
+  lastIndex = null
+}
+
 function indexFiles(files) {
   if (lastIndex && extendIndex(lastIndex, files)) return lastIndex
   const index = {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
+import { WebGLGeometries } from 'three/src/renderers/webgl/WebGLGeometries.js'
 import {
   BLOOM_RADIUS,
   BLOOM_SCALE,
@@ -116,6 +117,11 @@ describe('the bloom size', () => {
     expect(bloomPixels(1440, 900, 'soon')).toEqual({ width: 720, height: 450 })
     expect(bloomPixels(1440, 900, NaN)).toEqual({ width: 720, height: 450 })
   })
+
+  it('returns a finite pixel for invalid spans', () => {
+    expect(bloomPixels(Infinity, NaN, 2)).toEqual({ width: 1, height: 1 })
+    expect(bloomPixels(-1, 0, 1)).toEqual({ width: 1, height: 1 })
+  })
 })
 
 describe('the bloom layer', () => {
@@ -175,6 +181,100 @@ describe('the bloom layer', () => {
     expect(sizes[0]).toEqual([400, 300])
     expect(sizes).toHaveLength(12)
     layer.dispose()
+  })
+
+  it('keeps its last size through invalid measurements and recovers from tiny spans', () => {
+    const { record, layer } = makeLayer({ width: Infinity, height: NaN })
+    try {
+      expect(record.sizes).toEqual([[1, 1]])
+      layer.resize(0.1, 0.1)
+      expect(record.sizes.at(-1)).toEqual([1, 1])
+      layer.resize(800, 600)
+      layer.resize(0, 600)
+      layer.resize(800, Infinity)
+      layer.resize(NaN, 100)
+      expect(record.sizes).toEqual([[1, 1], [1, 1], [400, 300]])
+      layer.resize(600, 400)
+      expect(record.sizes.at(-1)).toEqual([300, 200])
+    } finally {
+      layer.dispose()
+    }
+  })
+
+  it('releases partial setup if mounting the canvas fails', () => {
+    const container = fakeContainer()
+    const append = container.appendChild
+    container.appendChild = (node) => {
+      append.call(container, node)
+      throw new Error('Canvas mount failed')
+    }
+    const disposeTarget = vi.spyOn(THREE.WebGLRenderTarget.prototype, 'dispose')
+    const disposeMaterial = vi.spyOn(THREE.Material.prototype, 'dispose')
+    const { layer, record } = makeLayer({ container })
+    expect(layer).toBeNull()
+    expect(container.children).toHaveLength(0)
+    expect(disposeTarget).toHaveBeenCalledTimes(12)
+    expect(disposeMaterial).toHaveBeenCalled()
+    expect(record.disposed).toBe(true)
+    expect(record.contextLost).toBe(true)
+  })
+
+  it('removes only Bloom registrations on every toggle, including detached resources', () => {
+    const scene = new THREE.Scene()
+    const geometry = new THREE.BufferGeometry()
+    const map = new THREE.Texture()
+    const material = new THREE.MeshBasicMaterial({ map })
+    const mesh = new THREE.Mesh(geometry, material)
+    const removeMain = vi.fn()
+    const main = WebGLGeometries({}, { remove: removeMain }, { memory: { geometries: 0 } }, { releaseStatesOfGeometry() {} })
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3))
+    main.get(mesh, geometry)
+    const appListener = vi.fn()
+    material.addEventListener('dispose', appListener)
+    const add = THREE.EventDispatcher.prototype.addEventListener
+
+    for (let toggle = 0; toggle < 3; toggle += 1) {
+      scene.add(mesh)
+      const removeBloom = vi.fn()
+      const geometries = WebGLGeometries({}, { remove: removeBloom }, { memory: { geometries: 0 } }, { releaseStatesOfGeometry() {} })
+      const bloomListener = vi.fn()
+      let geometryListener
+      const { layer, container } = makeLayer({
+        scene,
+        createRenderer: () => ({
+          ...fakeRenderer({ sizes: [], styles: [], clears: 0 }),
+          render(object) {
+            if (object !== scene) return
+            geometries.get(mesh, geometry)
+            geometryListener = geometry._listeners.dispose.at(-1)
+            material.addEventListener('dispose', bloomListener)
+            map.addEventListener('dispose', bloomListener)
+          },
+        }),
+      })
+      layer.render()
+      expect(geometry.hasEventListener('dispose', geometryListener)).toBe(true)
+      expect(material.hasEventListener('dispose', bloomListener)).toBe(true)
+      expect(map.hasEventListener('dispose', bloomListener)).toBe(true)
+      expect(THREE.EventDispatcher.prototype.addEventListener).toBe(add)
+      scene.remove(mesh)
+      layer.dispose()
+      expect(container.children).toHaveLength(0)
+      expect(geometry.hasEventListener('dispose', geometryListener)).toBe(false)
+      expect(material.hasEventListener('dispose', bloomListener)).toBe(false)
+      expect(map.hasEventListener('dispose', bloomListener)).toBe(false)
+      expect(removeBloom).not.toHaveBeenCalled()
+      expect(removeMain).not.toHaveBeenCalled()
+    }
+
+    expect(geometry._listeners.dispose).toHaveLength(1)
+    expect(material._listeners.dispose).toEqual([appListener])
+    expect(map._listeners.dispose).toHaveLength(0)
+    geometry.dispose()
+    material.dispose()
+    map.dispose()
+    expect(removeMain).toHaveBeenCalledTimes(1)
+    expect(appListener).toHaveBeenCalledTimes(1)
   })
 
   it('disposes every render target when it is turned off', () => {
