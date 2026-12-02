@@ -1,6 +1,6 @@
 import { act, createElement, useState } from 'react'
 import { describe, expect, it } from 'vitest'
-import { resetRunState, sameSnapshot, snapshotSink } from '../src/Stage.jsx'
+import { resetLive, resetRunState, sameSnapshot, snapshotSink } from '../src/Stage.jsx'
 import { withDom } from './helpers/uiDom.js'
 
 function agent(over = {}) {
@@ -146,5 +146,19 @@ describe('resetRunState', () => {
     expect(agent.openCalls.size).toBe(0)
     expect(agent.calls.size).toBe(0)
     expect(agent.focus).toEqual([])
+  })
+})
+
+describe('resetLive', () => {
+  it('resets the room after the parser and run state and before the next frames', () => {
+    const order = []
+    const agent = { status: 'working', calls: new Map([['c1', []]]), openCalls: new Map([['c1', { tool: 'browser', label: 'open', touches: [] }]]) }
+    const state = { agents: new Map([['a', agent]]) }
+    const pipeline = { reset: () => order.push('pipeline') }
+    const player = { state, addFiles: () => order.push('player') }
+    const room = { reset: (seen) => order.push(seen === state && agent.openCalls.size === 0 ? 'room' : 'stale room') }
+    resetLive(pipeline, player, room)
+    expect(order).toEqual(['pipeline', 'room', 'player'])
+    expect(() => resetLive(pipeline, player, null)).not.toThrow()
   })
 })

@@ -18,7 +18,7 @@ function clashes(agent, others, pad) {
 
 function under(agent, below, wanted, rank, pad) {
   for (const other of below) {
-    const ahead = wanted.has(other.key) || rank(other) < rank(agent) || (rank(other) === rank(agent) && other.key < agent.key)
+    const ahead = wanted.has(other.key) || other.distance < rank(agent) || (other.distance === rank(agent) && other.key < agent.key)
     if (other.key === agent.key || !ahead) continue
     for (const a of agent.rects) {
       for (const b of other.rects) {

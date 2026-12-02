@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chooseRoute, connectionFrom, foreignLinkNotice, linkAddressAllowed, recordingName, tourEnabled } from '../src/startup.js'
 import { DEFAULT_FIXTURE, replayFiles } from '../src/model/replay.js'
+import { modeQuery } from '../src/App.jsx'
 
 const saved = { source: 'bridge', bridge: 'http://127.0.0.1:5174', speed: 2 }
 const at = (query) => new URLSearchParams(query)
@@ -146,5 +147,14 @@ describe('addresses in a link', () => {
   it('still goes live for a bridge on this computer', () => {
     expect(chooseRoute(at('bridge=http://127.0.0.1:9'), saved, false, page)).toMatchObject({ mode: 'live', connection: { bridge: 'http://127.0.0.1:9' } })
     expect(chooseRoute(at(''), saved, true, page).notice).toBeUndefined()
+  })
+})
+
+describe('modeQuery', () => {
+  it('drops the replay selectors on the way to Live and keeps the bridge', () => {
+    const query = modeQuery('?recording=run-1&tour&scale=2000&replay&bridge=http%3A%2F%2F127.0.0.1%3A5174', 'live')
+    expect(query).toBe('bridge=http%3A%2F%2F127.0.0.1%3A5174')
+    expect(chooseRoute(at(query), saved, true).mode).toBe('live')
+    expect(modeQuery('?recording=run-1', 'replay')).toBe('recording=run-1&replay')
   })
 })

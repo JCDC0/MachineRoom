@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reset the room on live bridge reset, key Stage path caches on fileVersion, drop replay query selectors when switching to Live, and keep the 5 percent cross-tier label hold when both titles were shown (task P800).
 - Add review 83 of Batch 4 (P788 and P789) with orchestrator corrections (task P794).
 - Add December 2026 deep audit of the lane runner, merge-lane, CLI, pipeline and parsers (task P792).
 - Add December 2026 deep audit of the 3D engine, Stage, UI, CSS and sound (task P791).

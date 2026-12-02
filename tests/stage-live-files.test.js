@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { afterIdle, touchedFiles } from '../src/Stage.jsx'
+import { afterIdle, pathsKey, touchedFiles } from '../src/Stage.jsx'
+import { createLivePlayer } from '../src/live/livePlayer.js'
+import { makeTree } from '../src/model/paths.js'
 
 describe('the paths a live frame hands to the pipeline', () => {
   it('keeps only the file touches, each once', () => {
@@ -61,5 +63,15 @@ describe('warming the pipeline after the first frame', () => {
 
   it('does nothing without a window', () => {
     expect(afterIdle(() => {}, null)).toBeTypeOf('function')
+  })
+})
+
+describe('the key of the path caches', () => {
+  it('changes when a rename keeps the file and folder counts', () => {
+    const player = createLivePlayer({ tree: makeTree({ root: 'demo', files: ['src/a.js', 'src/b.js'] }), agents: [] })
+    const before = pathsKey(player.state)
+    player.replaceFiles(['src/a.js', 'src/c.js'])
+    expect(player.state.files.size).toBe(2)
+    expect(pathsKey(player.state)).not.toBe(before)
   })
 })
