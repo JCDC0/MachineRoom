@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Emit run.start before parsing returning stdout on an expired open run so the prior expiry error clears even on text-only logs (task P815).
 - Add review 86 of P812 and P813 with orchestrator corrections (task P814).
 - Advance performance.now past the hover throttle in tests/room.test.js and cover bottom virtual-row bounds in tests/cards-virtual.test.js (task P813).
 - Prevent arriving stdout logs from self-expiring quiet open runs, allow expired open runs to resume on returning logs while keeping real ends dropped, flush parsers and emit failed run.end for start-only open runs on expiry, and cap ended and expired run sets at 1000 (task P812).

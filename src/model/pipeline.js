@@ -187,7 +187,11 @@ export function createPipeline({ agents, tree }) {
         if (!once(`${runId}:log:${payload.seq}`)) return finalise(out)
       }
       if (ended.has(runId)) return finalise(out)
-      if (expiredOpenRuns.delete(runId)) openRuns.set(runId, origin)
+      const chunkTime = Date.parse(payload.ts ?? frame.createdAt)
+      if (expiredOpenRuns.delete(runId)) {
+        openRuns.set(runId, origin)
+        emit({ time: Number.isFinite(chunkTime) ? chunkTime : time, type: 'run.start' })
+      }
       let entry = parsers.get(runId)
       if (!entry) {
         const worktree = textOf(agent.worktree)
@@ -200,7 +204,6 @@ export function createPipeline({ agents, tree }) {
         }
         parsers.set(runId, entry)
       }
-      const chunkTime = Date.parse(payload.ts ?? frame.createdAt)
       lastRunTime.set(runId, Number.isFinite(chunkTime) ? chunkTime : (lastRunTime.get(runId) ?? feedTime))
       for (const activity of entry.parser.push(payload.chunk, chunkTime)) {
         if (activity.type === 'tool.start' || activity.type === 'agent.spawn') entry.hasWork = true
