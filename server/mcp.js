@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { maskKeys } from '../src/briefs/audit.js'
 import { maskProfilePaths } from '../src/model/paths.js'
+import { writeFileAtomic } from './family.js'
 import { killTree } from './processTree.js'
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05'
@@ -41,7 +42,21 @@ const MCP_NO_ANSWER_PROBLEM = 'The MCP server did not answer the request.'
 export const MCP_RPC_PROBLEM = 'The MCP server answered with an error:'
 export const MCP_TOOLS_PROBLEM = 'The MCP server tools list was not a list.'
 
-const MAX_DETAIL = 200
+const MCP_RUNTIME_ENV = new Set([
+  'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'APPDATA',
+  'LOCALAPPDATA', 'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'LANG', 'LC_ALL', 'USER', 'USERNAME', 'SHELL', 'TERM',
+])
+export const MCP_REPLY_LIMIT = 8 * 1024 * 1024
+export const MCP_TOO_LARGE_PROBLEM = 'The MCP server answer was too large.'
+export const MCP_RPC_DETAIL = 'It gave an error.'
+
+export function mcpChildEnv(extra, base = process.env) {
+  const env = {}
+  for (const [name, value] of Object.entries(base)) {
+    if (MCP_RUNTIME_ENV.has(name.toUpperCase())) env[name] = value
+  }
+  return { ...env, ...extra }
+}
 
 function pageRequest(req) {
   const headers = req.headers ?? {}
@@ -115,11 +130,25 @@ function maskText(text) {
   return maskProfilePaths(maskKeys(text).text)
 }
 
-function maskPublic(value) {
-  if (typeof value === 'string') return maskText(value)
-  if (Array.isArray(value)) return value.map(maskPublic)
-  if (isPlainObject(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, maskPublic(item)]))
+function maskSecrets(text, secrets) {
+  let masked = maskText(text)
+  for (const secret of secrets) masked = masked.split(secret).join('[key]')
+  return masked
+}
+
+function maskPublic(value, secrets = []) {
+  if (typeof value === 'string') return maskSecrets(value, secrets)
+  if (Array.isArray(value)) return value.map((item) => maskPublic(item, secrets))
+  if (isPlainObject(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [maskSecrets(key, secrets), maskPublic(item, secrets)]))
+  }
   return value
+}
+
+function secretValues(server) {
+  const env = isPlainObject(server?.env) ? server.env : {}
+  return [...new Set(Object.values(env).filter((value) => typeof value === 'string' && value.trim() !== ''))]
+    .sort((a, b) => b.length - a.length)
 }
 
 export function publicMcpServer(server) {
@@ -163,17 +192,7 @@ export function writeMcpServers(runsDir, servers, { rename = renameSync } = {}) 
     ? servers.filter((entry) => mcpServerProblem(entry) === null).map((entry) => cleanMcpServer(entry))
     : []
   const content = `${JSON.stringify({ servers: list }, null, 2)}\n`
-  const temporary = `${file}.tmp`
-  writeFileSync(temporary, content, 'utf8')
-  try {
-    rename(temporary, file)
-  } catch {
-    writeFileSync(file, content, 'utf8')
-  } finally {
-    try {
-      unlinkSync(temporary)
-    } catch {}
-  }
+  writeFileAtomic(file, content, { rename })
 }
 
 export function upsertMcpServer(runsDir, entry) {
@@ -237,12 +256,6 @@ function isAbort(error) {
   return error?.name === 'TimeoutError' || error?.name === 'AbortError'
 }
 
-function rpcDetail(error) {
-  const message = typeof error?.message === 'string' ? error.message.replace(/\s+/g, ' ').trim() : ''
-  if (message === '') return 'It gave no reason.'
-  return message.length > MAX_DETAIL ? `${message.slice(0, MAX_DETAIL)}...` : message
-}
-
 function answerFrom(messages, id) {
   const all = []
   for (const message of Array.isArray(messages) ? messages : [messages]) {
@@ -251,7 +264,7 @@ function answerFrom(messages, id) {
   }
   const answer = all.find((item) => isPlainObject(item) && item.id === id)
   if (!answer) throw new McpError(MCP_NO_ANSWER_PROBLEM)
-  if (answer.error) throw new McpError(`${MCP_RPC_PROBLEM} ${rpcDetail(answer.error)}`)
+  if (answer.error) throw new McpError(`${MCP_RPC_PROBLEM} ${MCP_RPC_DETAIL}`)
   return answer.result ?? null
 }
 
@@ -309,7 +322,7 @@ function isProgress(message, tokens) {
   )
 }
 
-function stdioSession(server, { timeoutMs, ceilingMs, spawnImpl = spawn, cwd = process.cwd(), signal, children }, work) {
+function stdioSession(server, { timeoutMs, ceilingMs, spawnImpl = spawn, cwd = process.cwd(), signal, children, replyLimit = MCP_REPLY_LIMIT }, work) {
   return new Promise((resolveSession) => {
     let child = null
     let settled = false
@@ -381,7 +394,7 @@ function stdioSession(server, { timeoutMs, ceilingMs, spawnImpl = spawn, cwd = p
           reject: rejectRequest,
           receive(message) {
             if (message.error) {
-              rejectRequest(new McpError(`${MCP_RPC_PROBLEM} ${rpcDetail(message.error)}`))
+              rejectRequest(new McpError(`${MCP_RPC_PROBLEM} ${MCP_RPC_DETAIL}`))
               return
             }
             resolveRequest(message.result ?? null)
@@ -398,7 +411,7 @@ function stdioSession(server, { timeoutMs, ceilingMs, spawnImpl = spawn, cwd = p
       child = spawnImpl(server.command, server.args, {
         cwd,
         detached: process.platform !== 'win32',
-        env: { ...process.env, ...server.env },
+        env: mcpChildEnv(server.env),
         stdio: ['pipe', 'pipe', 'pipe'],
         shell: false,
         windowsHide: true,
@@ -419,6 +432,12 @@ function stdioSession(server, { timeoutMs, ceilingMs, spawnImpl = spawn, cwd = p
       return
     }
 
+    const tooLarge = () => {
+      buffer = ''
+      terminateChild(child)
+      fail(MCP_TOO_LARGE_PROBLEM)
+    }
+
     child.stdout.on('data', (chunk) => {
       if (settled) return
       buffer += String(chunk)
@@ -426,10 +445,12 @@ function stdioSession(server, { timeoutMs, ceilingMs, spawnImpl = spawn, cwd = p
       while (cut !== -1) {
         const line = buffer.slice(0, cut)
         buffer = buffer.slice(cut + 1)
+        if (line.length > replyLimit) return tooLarge()
         readLine(line)
         if (settled) return
         cut = buffer.indexOf('\n')
       }
+      if (buffer.length > replyLimit) tooLarge()
     })
     child.stderr?.on('data', () => {})
     child.on?.('exit', () => {
@@ -457,7 +478,7 @@ function stdioSession(server, { timeoutMs, ceilingMs, spawnImpl = spawn, cwd = p
   })
 }
 
-async function httpSession(server, { timeoutMs, ceilingMs, fetchImpl = fetch, signal: stopSignal }, work) {
+async function httpSession(server, { timeoutMs, ceilingMs, fetchImpl = fetch, signal: stopSignal, replyLimit = MCP_REPLY_LIMIT }, work) {
   let deadline = Date.now() + timeoutMs
   const ceilingAt = ceilingMs ? Date.now() + ceilingMs : Infinity
   const tokens = new Set()
@@ -524,10 +545,11 @@ async function httpSession(server, { timeoutMs, ceilingMs, fetchImpl = fetch, si
     const type = String(response.headers?.get?.('content-type') ?? '').toLowerCase()
     let text
     try {
-      if (tokens.size > 0 && type.includes('text/event-stream') && response.body?.getReader) {
-        text = await readStream(response.body.getReader(), arm)
+      if (response.body?.getReader) {
+        text = await readStream(response.body.getReader(), arm, tokens.size > 0 && type.includes('text/event-stream'))
       } else {
         text = await response.text()
+        if (text.length > replyLimit) throw new McpError(MCP_TOO_LARGE_PROBLEM)
       }
     } catch (error) {
       throw isAbort(error) ? expired() : error instanceof McpError ? error : new McpError(MCP_HTTP_PROBLEM)
@@ -543,14 +565,21 @@ async function httpSession(server, { timeoutMs, ceilingMs, fetchImpl = fetch, si
     return parsed
   }
 
-  const readStream = async (reader, arm) => {
+  const readStream = async (reader, arm, watch) => {
     const decoder = new TextDecoder()
     let text = ''
     let seen = 0
+    let bytes = 0
     for (;;) {
       const { done, value } = await reader.read()
       if (done) return text
+      bytes += value?.length ?? 0
+      if (bytes > replyLimit) {
+        await reader.cancel().catch(() => {})
+        throw new McpError(MCP_TOO_LARGE_PROBLEM)
+      }
       text += typeof value === 'string' ? value : decoder.decode(value, { stream: true })
+      if (!watch) continue
       let cut = seen
       for (const gap of text.slice(seen).matchAll(/\r?\n\r?\n/g)) cut = seen + gap.index + gap[0].length
       if (cut === seen) continue
@@ -618,7 +647,7 @@ export async function listMcpServerTools(serverConfig, options = {}) {
   const timeoutMs = timeoutValue(options.timeoutMs, MCP_LIST_TIMEOUT_MS)
   return runSession(serverConfig, { ...options, timeoutMs }, async (session) => {
     const result = await session.request('tools/list', {})
-    return { ok: true, tools: readToolList(result) }
+    return { ok: true, tools: maskPublic(readToolList(result), secretValues(serverConfig)) }
   })
 }
 
@@ -632,7 +661,7 @@ export async function callMcpServerTool(serverConfig, toolName, toolArgs = {}, o
   const progressToken = `mr-${randomUUID()}`
   return runSession(serverConfig, { ...options, timeoutMs, ceilingMs }, async (session) => {
     const result = await session.request('tools/call', { name, arguments: args, _meta: { progressToken } })
-    return { ok: true, result: result ?? null }
+    return { ok: true, result: maskPublic(result ?? null, secretValues(serverConfig)) }
   })
 }
 

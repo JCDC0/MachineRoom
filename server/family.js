@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { SESSION_HARNESSES } from '../src/harnesses/index.js'
@@ -103,20 +103,23 @@ export function readLabels(file, { strict = false } = {}) {
   return {}
 }
 
-export function saveLabels(file, labels, { rename = renameSync } = {}) {
-  mkdirSync(dirname(file), { recursive: true })
-  const content = `${JSON.stringify(labels, null, 2)}\n`
-  const temporary = `${file}.tmp`
-  writeFileSync(temporary, content, 'utf8')
+export function writeFileAtomic(file, content, { rename = renameSync, mode } = {}) {
+  const temporary = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+  writeFileSync(temporary, content, { encoding: 'utf8', flag: 'wx', ...(mode === undefined ? {} : { mode }) })
   try {
     rename(temporary, file)
-  } catch {
-    writeFileSync(file, content, 'utf8')
-  } finally {
+  } catch (error) {
     try {
       unlinkSync(temporary)
     } catch {}
+    throw error
   }
+}
+
+export function saveLabels(file, labels, { rename = renameSync } = {}) {
+  mkdirSync(dirname(file), { recursive: true })
+  const content = `${JSON.stringify(labels, null, 2)}\n`
+  writeFileAtomic(file, content, { rename })
 }
 
 const SESSION_TOPS = Object.fromEntries(SESSION_HARNESSES.map((harness) => [harness.sessionKey, {
@@ -183,17 +186,7 @@ export function saveKeys(runsFolder, keys, { rename = renameSync } = {}) {
   const file = keysFileFor(runsFolder)
   mkdirSync(dirname(file), { recursive: true })
   const content = `${JSON.stringify(keys, null, 2)}\n`
-  const temporary = `${file}.tmp`
-  writeFileSync(temporary, content, { mode: 0o600, encoding: 'utf8' })
-  try {
-    rename(temporary, file)
-  } catch {
-    writeFileSync(file, content, { mode: 0o600, encoding: 'utf8' })
-  } finally {
-    try {
-      unlinkSync(temporary)
-    } catch {}
-  }
+  writeFileAtomic(file, content, { rename, mode: 0o600 })
 }
 
 export function readKey(runsFolder, name) {
@@ -236,17 +229,7 @@ export function saveProposals(runsFolder, proposals, { rename = renameSync } = {
   const file = proposalsFileFor(runsFolder)
   mkdirSync(dirname(file), { recursive: true })
   const content = `${JSON.stringify(proposals, null, 2)}\n`
-  const temporary = `${file}.tmp`
-  writeFileSync(temporary, content, 'utf8')
-  try {
-    rename(temporary, file)
-  } catch {
-    writeFileSync(file, content, 'utf8')
-  } finally {
-    try {
-      unlinkSync(temporary)
-    } catch {}
-  }
+  writeFileAtomic(file, content, { rename })
 }
 
 export function buildFamilyNodes({

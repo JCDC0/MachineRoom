@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createMcpApi, publicMcpServer, readMcpServers, upsertMcpServer } from '../server/mcp.js'
+import { createMcpApi, MCP_RPC_DETAIL, MCP_RPC_PROBLEM, publicMcpServer, readMcpServers, upsertMcpServer } from '../server/mcp.js'
 import { createRunsApi } from '../server/runs.js'
 import { createReviewsApi } from '../server/reviews.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
@@ -69,7 +69,7 @@ it('masks MCP displays and responses while retaining private settings on edits',
   safe(answer.tools[0].description)
   fail = true
   await api.handle(request, {}, new URL('http://localhost/api/mcp/call'))
-  safe(answer.problem)
+  expect(answer.problem).toBe(`${MCP_RPC_PROBLEM} ${MCP_RPC_DETAIL}`)
 })
 
 it('masks public run records and attention without changing the disk record', async () => {

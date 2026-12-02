@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isHolderAlive } from '../scripts/lane-lock.mjs'
 import { lanesFolder } from './lanes-source.js'
 import { laneLockPids } from '../src/briefs/run.js'
 import { projectHash } from './orchestrator.js'
+import { writeFileAtomic } from './family.js'
 import { listProcesses } from './processTree.js'
 
 export const MAX_RECENT = 20
@@ -164,18 +166,7 @@ export function readProjectsFile(file) {
 function saveProjectsFile(projectsFile, recent) {
   try {
     mkdirSync(dirname(projectsFile), { recursive: true })
-    const temporary = `${projectsFile}.tmp`
-    const content = `${JSON.stringify({ recent }, null, 2)}\n`
-    writeFileSync(temporary, content, 'utf8')
-    try {
-      renameSync(temporary, projectsFile)
-    } catch {
-      writeFileSync(projectsFile, content, 'utf8')
-    } finally {
-      try {
-        unlinkSync(temporary)
-      } catch {}
-    }
+    writeFileAtomic(projectsFile, `${JSON.stringify({ recent }, null, 2)}\n`)
   } catch {}
 }
 
@@ -267,7 +258,15 @@ export function siblingFolders(projectRoot) {
   return folders.slice(0, MAX_FOLDERS)
 }
 
-export function recentProjects(projectsFile, runsFolder, currentRoot, now = Date.now) {
+async function isDirectory(path) {
+  try {
+    return (await stat(path)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+export async function recentProjects(projectsFile, runsFolder, currentRoot, now = Date.now) {
   const { recent } = readProjectsFile(projectsFile)
   const currentTime = typeof now === 'function' ? now() : (now ?? Date.now())
   const fileKey = projectsFile ? resolve(projectsFile).toLowerCase() : ''
@@ -278,19 +277,11 @@ export function recentProjects(projectsFile, runsFolder, currentRoot, now = Date
   const existing = []
   let missingFound = false
 
-  for (const item of recent) {
-    let isDir = false
-    try {
-      isDir = statSync(item.path).isDirectory()
-    } catch {
-      isDir = false
-    }
-    if (isDir) {
-      existing.push(item)
-    } else {
-      missingFound = true
-    }
-  }
+  const dirs = await Promise.all(recent.map((item) => isDirectory(item.path)))
+  recent.forEach((item, index) => {
+    if (dirs[index]) existing.push(item)
+    else missingFound = true
+  })
 
   if (shouldPrune) {
     lastPruneByFile.set(fileKey, currentTime)
@@ -325,7 +316,7 @@ export function createProjectsApi({
   now = Date.now,
   platform = process.platform,
   list = listProcesses,
-  stat = statSync,
+  stat: laneStat = statSync,
 } = {}) {
   const projectsFile = join(runsFolder, 'projects.json')
   let switching = false
@@ -343,7 +334,7 @@ export function createProjectsApi({
         return true
       }
       const current = currentProject(projectRoot)
-      const recent = recentProjects(projectsFile, runsFolder, projectRoot, now)
+      const recent = await recentProjects(projectsFile, runsFolder, projectRoot, now)
       const folders = siblingFolders(projectRoot)
       sendJson(req, res, 200, { current, recent, folders })
       return true
@@ -374,18 +365,15 @@ export function createProjectsApi({
         return true
       }
 
-      if (!existsSync(body.path)) {
+      let kind = null
+      try {
+        kind = await stat(body.path)
+      } catch {}
+      if (!kind) {
         sendJson(req, res, 400, { error: NOT_FOUND_PROBLEM })
         return true
       }
-
-      let isDir = false
-      try {
-        isDir = statSync(body.path).isDirectory()
-      } catch {
-        isDir = false
-      }
-      if (!isDir) {
+      if (!kind.isDirectory()) {
         sendJson(req, res, 400, { error: NOT_FOLDER_PROBLEM })
         return true
       }
@@ -402,7 +390,7 @@ export function createProjectsApi({
       const laneRunning =
         Boolean(runsApi?.isRunning?.()) ||
         Boolean(laneSource?.openRuns?.().length) ||
-        laneLockRunning(runsFolder, { platform, list, stat })
+        laneLockRunning(runsFolder, { platform, list, stat: laneStat })
       if (laneRunning) {
         sendJson(req, res, 409, { error: LANES_RUNNING_PROBLEM })
         return true
@@ -484,7 +472,7 @@ export function createProjectsApi({
       saveProjectsFile(projectsFile, updated)
 
       const current = currentProject(projectRoot)
-      const nextRecent = recentProjects(projectsFile, runsFolder, projectRoot, now)
+      const nextRecent = await recentProjects(projectsFile, runsFolder, projectRoot, now)
       const folders = siblingFolders(projectRoot)
       sendJson(req, res, 200, { current, recent: nextRecent, folders })
       return true

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { link, lstat, readdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createBridge } from '../server/index.js'
 import {
@@ -1140,4 +1140,12 @@ describe('server/storage', () => {
     expect(readFileSync(directSource, 'utf8')).toBe('keep-direct-source')
     expect(existsSync(directDest)).toBe(false)
   })
+
+  it('quotes a project path with shell characters in the cleanup command', () => {
+    const path = join(tmpdir(), "a b;calc & it's")
+    const command = worktreesCleanCommand(path)
+    expect(command).toBe(`npm run worktrees -- --project '${resolve(path).replace(/'/g, "''")}' --clean`)
+    expect(command).not.toContain('"')
+  })
+
 })

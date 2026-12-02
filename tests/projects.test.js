@@ -272,7 +272,7 @@ describe('projects api', () => {
     expect(storedAfter.recent[0].path).toBe(resolve(env.outsideRepo))
   })
 
-  it('leaves out folders shouldSkipProject skips when reading recent projects', () => {
+  it('leaves out folders shouldSkipProject skips when reading recent projects', async () => {
     const env = createEnvironment()
     const file = join(env.runs, 'projects.json')
     const worktreeFolder = join(env.base, '.worktrees', 'agy2')
@@ -290,7 +290,7 @@ describe('projects api', () => {
       })
     )
 
-    const list = recentProjects(file, env.runs, env.root)
+    const list = await recentProjects(file, env.runs, env.root)
     expect(list.map((item) => item.path)).toEqual([resolve(validFolder)])
   })
 
@@ -313,7 +313,7 @@ describe('projects api', () => {
     expect(stored.recent).toHaveLength(0)
   })
 
-  it('drops missing folders from projects.json when recentProjects is read at most once a minute', () => {
+  it('drops missing folders from projects.json when recentProjects is read at most once a minute', async () => {
     const env = createEnvironment()
     const file = join(env.runs, 'projects.json')
 
@@ -334,7 +334,7 @@ describe('projects api', () => {
       resolve(realA),
     ])
 
-    const list1 = recentProjects(file, env.runs, null, () => 1000)
+    const list1 = await recentProjects(file, env.runs, null, () => 1000)
     expect(list1.map((r) => r.path)).toEqual([resolve(realB), resolve(realA)])
 
     stored = readProjectsFile(file)
@@ -350,13 +350,13 @@ describe('projects api', () => {
       })
     )
 
-    const list2 = recentProjects(file, env.runs, null, () => 30000)
+    const list2 = await recentProjects(file, env.runs, null, () => 30000)
     expect(list2.map((r) => r.path)).toEqual([resolve(realB)])
 
     stored = readProjectsFile(file)
     expect(stored.recent.map((r) => r.path)).toContain(resolve(missing))
 
-    const list3 = recentProjects(file, env.runs, null, () => PRUNE_INTERVAL_MS + 2000)
+    const list3 = await recentProjects(file, env.runs, null, () => PRUNE_INTERVAL_MS + 2000)
     expect(list3.map((r) => r.path)).toEqual([resolve(realB)])
 
     stored = readProjectsFile(file)
@@ -992,4 +992,11 @@ describe('projects api', () => {
       expect(realStored.recent.some((entry) => entry.path === resolve(env.root))).toBe(false)
     }
   })
+
+  it('reads the recent list without blocking on synchronous checks', () => {
+    const env = createEnvironment()
+    const file = join(env.runs, 'projects.json')
+    expect(recentProjects(file, env.runs, null)).toBeInstanceOf(Promise)
+  })
+
 })

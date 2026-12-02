@@ -88,7 +88,7 @@ function cleanArchiveFiles(value) {
 export function worktreesCleanCommand(projectRoot) {
   const project = resolvedOption(projectRoot)
   if (!project) return 'npm run worktrees -- --clean'
-  const flag = /[\s"'`]/.test(project) ? JSON.stringify(project) : project
+  const flag = /^[\w:./\\-]+$/.test(project) ? project : `'${project.replace(/'/g, "''")}'`
   return `npm run worktrees -- --project ${flag} --clean`
 }
 
