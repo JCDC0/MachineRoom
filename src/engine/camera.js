@@ -221,7 +221,7 @@ export function createCameraRig(camera, surface) {
   }
 
   function down(event) {
-    if ((event.button ?? 0) !== 0 || event.isPrimary === false || drag.active) return
+    if ((event.button ?? 0) !== 0 || event.isPrimary === false || (drag.active && event.pointerId !== drag.pointerId)) return
     if (event.target.closest('.hud, .mr-term, .mr-callout, .mr-card, .mr-board, .mr-inspector')) return
     drag.pointerId = event.pointerId
     drag.active = true

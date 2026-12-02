@@ -338,9 +338,15 @@ describe('the room and its git tree', () => {
       move(roomSurface)
       expect(spy).toHaveBeenCalled()
       spy.mockClear()
+      roomSurface.contains = () => true
       move({ closest: (selector) => selector.includes('.mr-card') ? {} : null })
       expect(spy).not.toHaveBeenCalled()
+      move({ closest: (selector) => selector.includes('.lens-failures') ? {} : null })
+      expect(spy).not.toHaveBeenCalled()
+      move({ closest: () => null })
+      expect(spy).toHaveBeenCalled()
     } finally {
+      delete roomSurface.contains
       spy.mockRestore()
       room.dispose()
     }

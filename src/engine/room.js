@@ -486,7 +486,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
       hoveredKey = busy > CALLOUT_CROWD_LIMIT ? calloutKey : null
       return
     }
-    if (!(target === surface || target === gl || target === css || target === renderer.domElement || surface.contains?.(target)) || target?.closest?.('.hud, .mr-term, .mr-card, .mr-board, .mr-inspector, .lens-rail, button, a, input, select, textarea')) {
+    if (!(target === surface || target === gl || target === css || target === renderer.domElement || surface.contains?.(target)) || target?.closest?.('.hud, .mr-term, .mr-card, .mr-board, .mr-inspector, .lens-rail, .lens-failures, button, a, input, select, textarea')) {
       hoveredKey = null
       pointedKey = null
       hoverAt = 0
