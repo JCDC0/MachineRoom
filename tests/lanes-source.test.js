@@ -1518,8 +1518,11 @@ describe('the lane source carries the session that started a run', () => {
 
   it('follows successive literal directory changes for worktree launches', () => {
     const cwd = resolve('project-a')
-    expect(laneCommandsFromShell('cd ../project-b && Set-Location ./nested && npm run run-lane -- codex --project . --queue queue.txt --worktree', cwd))
-      .toEqual([{ lane: 'codex', briefs: [], project: resolve(cwd, '../project-b/nested/.worktrees/codex') }])
+    expect(laneCommandsFromShell('cd ../project-b && Set-Location ./nested\nnpm run run-lane -- codex --project . --queue queue.txt --worktree', cwd))
+      .toEqual([
+        { lane: 'codex', briefs: [], project: resolve(cwd, '../project-b/nested/.worktrees/codex') },
+        { lane: 'codex', briefs: [], project: resolve(cwd, '../project-b/.worktrees/codex') },
+      ])
   })
 
   it.each(['', '$target', '%target%', '(Get-Location)', '"$target"', '~/project', '-', '"-"', 'work*'])('skips a launch after a directory change with %j', (folder) => {
@@ -1537,8 +1540,11 @@ describe('the lane source carries the session that started a run', () => {
     ])
     expect(laneCommandsFromShell('cd missing || npm run run-lane -- codex P7', cwd)).toEqual([])
     expect(laneCommandsFromShell('cd dir && npm run run-lane -- codex P7', cwd)).toEqual([launch])
-    expect(laneCommandsFromShell('cd dir\r\nnpm run run-lane -- codex P7', cwd)).toEqual([])
-    expect(laneCommandsFromShell('cd missing\nnpm run run-lane -- codex P7', cwd)).toEqual([])
+    expect(laneCommandsFromShell('cd dir\r\nnpm run run-lane -- codex P7', cwd)).toEqual([launch, { ...launch, project: cwd }])
+    expect(laneCommandsFromShell('cd missing\nnpm run run-lane -- codex P7', cwd)).toEqual([
+      { ...launch, project: resolve(cwd, 'missing') },
+      { ...launch, project: cwd },
+    ])
     expect(laneCommandsFromShell('cd dir; npm run run-lane -- codex P7', cwd)).toEqual([launch, { ...launch, project: cwd }])
     expect(laneCommandsFromShell('cd .; npm run run-lane -- codex P7', cwd)).toEqual([{ ...launch, project: cwd }])
   })
@@ -1825,6 +1831,42 @@ describe('the lane source carries the session that started a run', () => {
     expect(source.starterFor('opencode')).toEqual(startedBy)
     time += ROOM_LANE_LINGER_MS + 1
     expect(source.starterFor('opencode')).toBeNull()
+  })
+
+  describe.each(['claimed by a live run', 'queued before any run'])('a two folder launch %s', (order) => {
+    it('credits the matching run and gives its sibling folder no starter', async () => {
+      const runs = tempDir()
+      const folderA = tempDir()
+      git(folderA, ['init'])
+      const folderB = join(folderA, 'sub')
+      mkdirSync(folderB)
+      const startedBy = { harness: 'agy', session: 'session-a' }
+      let time = Date.now()
+      const { source } = startSource({ runs, projectRoot: folderA, lanes: { opencode: realLanes.opencode }, now: () => time })
+      const remember = () => {
+        for (const project of [folderA, folderB]) {
+          source.rememberLaneCommand({ ...startedBy, call: 'agy:c1:0.0:opencode:', lane: 'opencode', project, at: time - 1000 })
+        }
+      }
+      const start = (name, project) => {
+        writeFileSync(join(runs, `${name}.meta.json`), JSON.stringify({ project }))
+        writeFileSync(join(runs, `${name}.log`), `${toolLine('src/a.js')}\n`)
+      }
+      const nameA = 'opencode-a-20261126-120000'
+      const nameB = 'opencode-b-20261126-120001'
+      if (order === 'queued before any run') remember()
+      start(nameA, folderA)
+      await waitFor(() => source.openRuns().find((run) => run.name === nameA), { what: 'the first run' })
+      if (order === 'claimed by a live run') remember()
+      expect(source.openRuns().find((run) => run.name === nameA).startedBy).toEqual(startedBy)
+      writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({ log: join(runs, `${nameA}.log`), exitCode: 0 })}
+`)
+      await waitFor(() => source.openRuns().length === 0, { what: 'the first run to end' })
+      time += 1000
+      start(nameB, folderB)
+      const second = await waitFor(() => source.openRuns().find((run) => run.name === nameB), { what: 'the second run' })
+      expect(second.startedBy).toBeUndefined()
+    })
   })
 
   it('keeps a current shell starter for the live run when a fresh ended log is already on disk', async () => {
