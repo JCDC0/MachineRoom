@@ -4,7 +4,7 @@ The bridge builds the prompt for each task from this file, `lanes.json` and the 
 
 ## About
 
-MachineRoom is a React and three.js viewer that shows coding agents working on a project as a 3D room. It follows the room's own lane runs, task queues and the owner's Claude Code and OpenCode sessions through a small Node bridge. Paperclip was removed on 2026-10-24. Several agents work on it in parallel, each in its own git worktree and branch. The orchestrator is Antigravity (Gemini 4 Neon High) since 2026-11-30, and it reviews and merges every branch; Claude Code is a coder lane.
+MachineRoom is a React and three.js viewer that shows coding agents working on a project as a 3D room. It follows the room's own lane runs, task queues and the owner's Claude Code, OpenCode, Antigravity and Hermes sessions through a small Node bridge. Paperclip was removed on 2026-10-24. Several agents work on it in parallel, each in its own git worktree and branch. The orchestrator is Antigravity (Gemini 4 Neon High) since 2026-11-30, and it reviews and merges every branch; `claude` (Claude Code Opus 5.5) is the sub orchestrator and senior coder and may edit `src/Stage.jsx` and `src/App.jsx`. `claude2` and `claude3` (Sonnet 5.5) and the `codex`, `codex2` and `codex3` GPT lanes are coder and review lanes.
 
 ## Rules
 

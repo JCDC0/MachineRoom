@@ -14,7 +14,7 @@ This guide covers how to start, use, configure and control MachineRoom on your p
 - [Start one lane by hand](#start-one-lane-by-hand)
 - [Run a lane from a terminal](#run-a-lane-from-a-terminal)
 - [Replay a recorded run](#replay-a-recorded-run)
-- [The control drawer](#the-control-drawer)
+- [The Work drawer](#the-work-drawer)
 - [Where the logs and records are](#where-the-logs-and-records-are)
 - [Keyboard](#keyboard)
 - [Keys and privacy](#keys-and-privacy)
@@ -45,7 +45,7 @@ machineroom
 - `machineroom <folder>` starts the room on another folder.
 - `--no-open` leaves the browser closed and still prints the address in the terminal.
 - `--port <n>` picks another port, 5174 by default.
-- `--no-sessions` leaves your own Claude Code and OpenCode sessions out.
+- `--no-sessions` leaves your own Claude Code, OpenCode, Antigravity and Hermes sessions out.
 - `--help` prints the usage text.
 
 `npm link` binds the global `machineroom` command to the current clone folder. Moving or deleting that folder breaks `machineroom` until you run `npm unlink -g machine-room` (or `npm.cmd unlink -g machine-room` on Windows PowerShell) and link again. After you pull a new MachineRoom version, run `npm run build` in the MachineRoom folder again.
@@ -58,7 +58,7 @@ npm run build
 npm run serve -- up --root <your project folder>
 ```
 
-`up` checks the project folder, git, the built viewer, the runs folder and the lane programs. It prints one line for each check, then `All checks passed.`, the process id, the port, the room address (`machine-room: open http://...`) and a Dispatch tip. `npm run serve -- up` keeps the browser closed unless you pass `--open`. Open the printed address in your browser.
+`up` checks the project folder, git, the built viewer, the runs folder and the lane programs. It prints one line for each check, then `All checks passed.`, the process id, the port, the room address (`machine-room: open http://...`) and `Press C in the room for Work, then Start.` The block starts `MachineRoom is running.` `npm run serve -- up` keeps the browser closed unless you pass `--open`. Open the printed address in your browser.
 
 Flags for `serve` and `up`:
 
@@ -67,8 +67,8 @@ Flags for `serve` and `up`:
 - `--dist <folder>` sets the built viewer folder (default `dist` beside `bin`).
 - `--open` opens the browser automatically.
 - `--no-open` leaves the browser closed and still prints `machine-room: open http://...` in the terminal.
-- `--lanes` shows runs started by the lane runner and by Dispatch (`MACHINEROOM_LANES=1`).
-- `--sessions` shows your own Claude Code and OpenCode sessions on that folder (`MACHINEROOM_SESSIONS=1`).
+- `--lanes` shows runs started by the lane runner and by Start (`MACHINEROOM_LANES=1`).
+- `--sessions` shows your own Claude Code, OpenCode, Antigravity and Hermes sessions on that folder (`MACHINEROOM_SESSIONS=1`).
 - `--no-sessions` leaves sessions out.
 - `--help` shows all commands and options (`npm run serve -- --help` or `npm run serve -- up --help`).
 
@@ -86,13 +86,9 @@ Press Ctrl+C in the terminal to stop the room.
 
 ## What you see
 
-The room is made for a desktop window at 900 pixels and wider. The page does not scroll. It has a menu row at the top, the lens in the upper frame, the transport bar in the middle, and three columns in the lower half.
+The room is made for a desktop window at 900 pixels and wider. The menu row, lens and transport fill the first screen. The page scrolls to three columns in the lower half.
 
-Two rails sit on the lens:
-
-- Height on the left edge sets the lens height from 30 to 85 percent of the window, 56 percent by default.
-- Zoom on the right edge moves the camera distance between 500 and 8000 units.
-- Both rails show at faint opacity at rest and brighten when hovered, dragged, turned with the wheel, or focused with keys.
+One Zoom rail sits on the right edge of the lens. It moves the camera distance from 500 units to the larger of 8000 units or the overview distance. It is faint at rest and brightens when hovered, dragged, turned with the wheel, or focused with keys.
 
 The 3D room shows these objects:
 
@@ -122,7 +118,7 @@ The sidebar sits in the left column at 900 pixels and wider. Below 900 pixels, c
 
 Three tabs sit at the top: Chat, Projects and Agents.
 
-- Chat: holds the rounded `+ New conversation` button to start a fresh orchestrator session. It lists conversations for the open project, grouped by Pinned, Starred and Recent. Each row offers Pin, Star, Rename and Delete. Clicking a conversation opens a read-only preview with a Continue button to resume it.
+- Chat: holds the rounded `+ New conversation` button to start a fresh orchestrator session. It lists conversations for the open project, grouped by Pinned, Recent and Archived. Each row menu offers Pin or Unpin, Rename, Branch, Export, Mark as unread, Archive or Unarchive, and Delete. The current conversation cannot be archived or deleted. Clicking a conversation opens a read-only preview with a Continue button to resume it.
 - Projects: holds current and recent projects. In a live room, the top shows the Repository section with the current branch or detached SHA, uncommitted change counts, and a scrollable branch list. The current branch shows in yellow. Each branch shows commits ahead and behind. Switch changes the branch when the checkout is clean. New branch creates a branch from a chosen ref without switching. `Show the tree` opens Source control in the inspector and holds the camera on the git tree. Clicking another project opens the room on that folder.
 - Agents: holds `Build a team` and the family tree. `Build a team` sets up 1 to 4 orchestrators with 1 to 3 coders each from active and idle lanes. The family tree lists the orchestrator at the root with children indented. Each row shows label, harness, model, effort, a state dot, and a state word or task. Orchestrators have a Chat button. Lanes have an active switch and a remove button. Checkboxes let you select lanes to create a sub orchestrator over them. Clicking a row opens its editor to change label, harness, model, effort or autocompact rules. A Requests group lists proposals from orchestrators with Approve and Decline.
 
@@ -130,10 +126,8 @@ Three tabs sit at the top: Chat, Projects and Agents.
 
 The transport bar sits between the lens and the lower columns at 900 pixels and wider.
 
-- Middle status: shows `ORCHESTRATOR` with its state word: `working`, `waiting for you` or `paused`.
+- Agents: one button shows `Agents · N working` or `Agents · none working`, with `· N waiting` when applicable. Its list shows working sessions, the orchestrator while working or waiting, working or waiting sub orchestrators, and lane pills without a fixed cap. Click an orchestrator or sub to open its chat, or a lane to inspect it.
 - Context ring: a 22 pixel ring left of the clock shows the orchestrator context token percent. It is white below autocompact, yellow at or past it, and red above 95 percent. Clicking it focuses the chat input.
-- Sub orchestrator chips: compact chips after the state word show each sub orchestrator with its name and state dot. Up to four show before `+N`. Clicking a chip opens that sub orchestrator chat tab and focuses the chat input.
-- Lane pills: compact pills after the sub chips show lanes that are queued, working or failed in their last run. Each pill shows the lane label, task or brief id, a state dot, runtime minutes, and `N/M` for queue steps. Working lanes come first, failed lanes newest first, up to six before `+N`. Clicking a pill inspects that lane.
 - Spend pill: sits just left of the context ring, showing `$X.XX today · $Y.YY mo` from the cost board. Clicking it scrolls the cost board into view in the right column.
 - Center and Idle: a centred row under the agents chip in every transport form (live with and without lanes, and replay) holds `Center` and `Idle`. `Center` returns the camera to the overview. `Idle` works at 900 pixels and wider: it closes open panels and lists, scrolls to the top, locks page scroll, and keeps the room idle until `Idle` is pressed again, the bridge drops, or the window narrows below 900 pixels; while forced, every other menu, rail, lower-half and transport control is hidden from clicks and Tab except the pressed `Idle` button, and lens clicks, room and HUD keys, `/` for the assistant, and room picks, focus, inspect, git tree and Center are blocked.
 
@@ -152,9 +146,13 @@ The inspector opens when you click an agent, a folder card, a file row, the INTE
 
 ## Settings
 
-Click Settings in the top menu to open the panel. At 900 pixels and wider it is a dropdown under the menu. Below 900 pixels it opens in the dock.
+Click Settings in the top menu to open the panel. At 900 pixels and wider it is a dropdown under the menu. Below 900 pixels it opens in the dock. Use the `Section` picker to choose a settings section.
 
+- Harnesses: list harnesses, set their programs, choose which appear in forms, and test connections.
+- Storage: shows usage for run logs, recordings, saved conversations and lane worktrees, with archive and clean worktree controls.
 - Folder depth: slider from 1 to 3, default 2. Sets how deep folders are automatically drawn as cards.
+- Folder spacing: slider from 600 to 2000 in steps of 100, default 1200.
+- Show folder contents: on by default. `Open when an agent touches it` is also on by default and is disabled while folder contents show.
 - Content files: slider from 4 to 20, default 6. Sets how many file rows appear on each folder card before scrolling.
 - Screen effects: five effects with switches and strength sliders.
   - Chromatic aberration: radial colour fringe across the lens. Starts off.
@@ -178,7 +176,7 @@ Click Settings in the top menu to open the panel. At 900 pixels and wider it is 
 
 ## Ask the orchestrator for work
 
-With `--lanes` on, click ORCHESTRATOR or press `/`. Write what you want built, press Send, then Start on the confirm card. Stop asks for confirmation before it stops a turn.
+With `--lanes` on, click Chat beside Work in the menu, or press `/`. Write what you want built, press Send, then Start on the confirm card. Stop asks for confirmation before it stops a turn.
 
 The orchestrator reads your project guide (`AGENTS.md`, `CLAUDE.md` or `docs/agents`) before it plans. It asks short questions, at most three at a time, and waits for your answers. Then it:
 
@@ -195,32 +193,32 @@ When a session passes 80 percent of its context window, the orchestrator writes 
 
 ### Sub orchestrators
 
-With the chat open, Attach adds a sub orchestrator. You can also use Add sub orchestrator in the sidebar Agents tab. Give it a name, an id, a harness and model, the lanes it owns, one scope glob per line, and Restricted, which is on by default. A restricted sub is expected to change only the files in its scope. The bridge warns its parent when a lane branch goes outside it.
+In the sidebar Agents header menu, choose `Add sub orchestrator...`. Give it a name, an id, a harness and model, the lanes it owns, one scope glob per line, and Restricted, which is on by default. A restricted sub is expected to change only the files in its scope. The bridge warns its parent when a lane branch goes outside it.
 
-Each sub orchestrator gets its own ring sector and its own tab in the chat. Detach or Remove stops it behind a confirm card and returns its lanes to the main orchestrator. Lanes in no sub stay with the main orchestrator.
+Each sub orchestrator gets its own ring sector and its own tab in the chat. Remove stops it behind a confirm card and returns its lanes to the main orchestrator. Lanes in no sub stay with the main orchestrator.
 
 ## Start one lane by hand
 
-A lane is one agent on one harness. A new room starts with the orchestrator and no custom lane. While the session source is on (the default for `up`), the room also lists `Claude Code session` and `OpenCode session`. Make a lane in the sidebar Agents tab: press `+` (`Add a lane`) in the `Agents` header, or `Add a lane under this...` in an orchestrator row's menu, and fill in the label, harness, model, mode (if offered) and effort. Each lane runs in its own harness on the owner's account.
+A lane is one agent on one harness. A new room starts with the orchestrator and no custom lane. While the session source is on (the default for `up`), the room also lists `Claude Code session`, `OpenCode session`, `Antigravity session` and `Hermes session`. Make a lane in the sidebar Agents tab: press `+` (`Add a lane`) in the `Agents` header, or `Add a lane under this...` in an orchestrator row's menu, and fill in the label, harness, model, mode (if offered) and effort. Each lane runs in its own harness on the owner's account.
 
-Press C or click CONTROL, then open Dispatch. The `Run on this project` section appears when the room runs with `--lanes`.
+Press C or click Work, then open Start. The `Run on this project` section appears when the room runs with `--lanes`.
 
-- Pick a lane, such as OpenCode, Claude Code or a Direct API lane. An AGY lane shows here only when you added it yourself in the sidebar's Agents tab.
-- Write one task in the box.
+- Pick `Auto` or a lane, such as OpenCode, Claude Code or a Direct API lane. An AGY lane shows here only when you added it yourself in the sidebar's Agents tab.
+- Write one task in the box. Set `Model for this run`, `Mode for this run`, `Check command` and `Start new runs in Plan` as needed.
 - Press Run, then Confirm. The confirm card notes that the run spends money.
-- Own worktree is on by default: the lane works in `<project folder>/.worktrees/<lane>` inside your project, on its own queue branch. Several lanes can work at once and your project folder is never touched. Each task is committed there when your project tests pass.
-- With Own worktree off, one task runs in your project folder itself. The runner makes no branch, writes no recording, and does not run your tests.
+- Separate worktree is on by default: the lane works in `<project folder>/.worktrees/<lane>` inside your project, on its own queue branch. Several lanes can work at once and your project folder is never touched. Each task is committed there when your project tests pass.
+- With Separate worktree off, one task runs in your project folder itself. The runner makes no branch, writes no recording, and does not run your tests.
 - For several tasks, put a line with only `---` between them. The button reads `Run N tasks in order`. A queue needs a clean git folder: commit or stash first.
 - To give several tasks to different lanes, turn on `One lane per task`. The button reads `Run N tasks on N lanes`. The confirm card lists each task with the idle lane it goes to, and each run starts in its own worktree. The button refuses when there are fewer idle lanes than tasks.
-- A queue makes the branch `machineroom/queue-<lane>-<stamp>`. It runs your project tests after each task, using `npm test` when `package.json` has a test script. It commits each task that passes and stops at the first failed task or test. It never touches your current branch and never pushes. It leaves the folder on the queue branch. `git switch -` goes back. With Own worktree on, the worktree stays on the queue branch and your project folder stays where it was.
+- A queue makes the branch `machineroom/queue-<lane>-<stamp>`. It runs your project tests after each task, using `npm test` when `package.json` has a test script. It commits each task that passes and stops at the first failed task or test. It never touches your current branch and never pushes. It leaves the folder on the queue branch. `git switch -` goes back. With Separate worktree on, the worktree stays on the queue branch and your project folder stays where it was.
 
-The Runs list in Dispatch shows running and recent runs with their last lines.
+The Runs list in Start shows running and recent runs with their last lines.
 
 Open a lane's conversation from the chat button on its row in Agents or Open conversation in its Inspector. It loads the lane's newest run with a picker for its last 20 runs, updates while the run is live, and shows Stop while it runs.
 
 ## Run a lane from a terminal
 
-To start a lane on a folder without Dispatch, name the folder with `--project` and give it a task or a UTF-8 file that holds it:
+To start a lane on a folder without Start, name the folder with `--project` and give it a task or a UTF-8 file that holds it:
 
 ```
 npm run run-lane -- opencode --project <folder> --task "Fix the failing test."
@@ -241,7 +239,7 @@ npm run run-lane -- opencode --project <folder> --queue queue.txt --test "npm te
 
 A queue needs a clean git folder, so keep the queue file outside it or commit it first. Before the first task the runner makes the branch `machineroom/queue-<lane>-<stamp>` from the folder HEAD. Each task runs as its own run, then the test command runs. A task that ends well and passes tests is committed on that branch with its first line as the subject. A task with no change is noted and the queue goes on. The first failed task or failed test stops the queue and leaves that task changes uncommitted for you to inspect. `--test` defaults to `npm test` when `package.json` has a test script, and to none otherwise. `--minutes` limits each task. The queue never pushes and never touches the main branch. It leaves the folder on the queue branch and prints the branch and one line per task. Without `--worktree`, `git switch -` goes back. With `--worktree`, the worktree stays on the queue branch and your project folder stays where it was.
 
-With `--sessions`, the room follows your own Claude Code and OpenCode sessions on that folder too. Start it with `npm run serve -- up --sessions --root <folder>`. It reads the session files Claude Code keeps in `.claude/projects` under your profile for that folder. It keeps only lines whose `cwd` is inside the folder. It shows each prompt as a run and each tool call on the room cards, and follows subagents through their own files. A run that `run-lane` starts on the same folder is skipped to prevent duplicate runs. OpenCode sessions come from OpenCode database (`.local/share/opencode/opencode.db` under your profile), opened read-only. The bridge reads only its two session tables, never account or key tables. Only tool calls and their results reach the room, never prompts or replies.
+With `--sessions`, the room follows your own Claude Code, OpenCode, Antigravity and Hermes sessions on that folder too. Start it with `npm run serve -- up --sessions --root <folder>`. It reads the session files Claude Code keeps in `.claude/projects` under your profile for that folder. It keeps only lines whose `cwd` is inside the folder. It shows each prompt as a run and each tool call on the room cards, and follows subagents through their own files. A run that `run-lane` starts on the same folder is skipped to prevent duplicate runs. OpenCode sessions come from OpenCode database (`.local/share/opencode/opencode.db` under your profile), opened read-only. The bridge reads only its two session tables, never account or key tables. Only tool calls and their results reach the room, never prompts or replies.
 
 `MACHINEROOM_LANES_DIR` points a room at another lane list, which is how MachineRoom's own development runs its lanes. In PowerShell, set `$env:MACHINEROOM_LANES_DIR = "docs/agents"`, or `MACHINEROOM_LANES_DIR=docs/agents` in bash.
 
@@ -259,19 +257,19 @@ Run `npm run run-lane -- --list` to print the last 10 runs. A run that moved car
 
 ![A seeded room](images/scale.png)
 
-## The control drawer
+## The Work drawer
 
-Press C or click CONTROL at the top right to open the drawer. It has five tabs: Dispatch, Tasks, Meters, Team and Reviews.
+Press C or click Work at the top right to open the drawer. It has five tabs: Start, Tasks, Cost, Team and Merge.
 
-- Dispatch: pick an open brief to see its prompt, or run tasks on your project when `--lanes` is on. The Runs list shows running and recent lane runs with their status and output.
+- Start: pick an open brief to see its prompt, or run tasks on your project when `--lanes` is on. The Runs list shows running and recent lane runs with their status and output.
 - Tasks: open and finished tasks from lane runs. A task with an active run shows `running AGENT` or `queued AGENT`. Click a task to read its thread. Writes are refused.
-- Meters: this month spend per lane from run records, with token counts and a read-only month total. Budgets are not set here.
+- Cost: this month spend per lane from run records, with token counts and a read-only month total. Budgets are not set here.
 - Team: the room's lanes, read only. To turn lanes on or off, use the sidebar Agents tab.
-- Reviews: shows each lane branch, commits ahead, changed files and last run. Click a row to see its diff. Merge opens a confirm card with a one-line message and merges the inspected head into the current branch.
+- Merge: shows each lane branch, commits ahead, changed files and last run. Click a row to see its diff. Merge opens a confirm card with a one-line message and merges the inspected head into the current branch.
 
 ## Where the logs and records are
 
-Every lane run writes its log to `<runs>`, which is `%LOCALAPPDATA%\MachineRoom\runs` on Windows, or `$XDG_STATE_HOME/machineroom/runs` (or `~/.local/state/machineroom/runs`) elsewhere. `MACHINEROOM_RUNS` names another runs folder (in PowerShell `$env:MACHINEROOM_RUNS = "$env:TEMP\machineroom-runs"`, or `MACHINEROOM_RUNS=/path/to/runs` in bash), and the first start copies the old `%TEMP%\machineroom-runs` folder there once.
+Every lane run writes its log to `<runs>`, which is `%LOCALAPPDATA%\MachineRoom\runs` on Windows, or `$XDG_STATE_HOME/machineroom/runs` (or `~/.local/state/machineroom/runs`) elsewhere. `MACHINEROOM_RUNS` names another runs folder (in PowerShell `$env:MACHINEROOM_RUNS = "$env:TEMP\machineroom-runs"`, or `MACHINEROOM_RUNS=/path/to/runs` in bash), When `MACHINEROOM_RUNS` is unset, the first start copies the old `%TEMP%\machineroom-runs` folder to the default runs folder once.
 
 - `<lane>-<briefs>-<stamp>.log` for a run on briefs.
 - `<lane>-project-<stamp>.log` for one task on a project without `--worktree`.
@@ -295,19 +293,19 @@ The runner prints `log:` and `record:` at the end of each run. MachineRoom keeps
 - `[` and `]` decrease or increase replay speed
 - `/` open the orchestrator chat, or the assistant terminal when the room has no orchestrator
 - `L` toggle the event log
-- `C` toggle the control drawer
+- `C` toggle the Work drawer
 - `?` toggle keyboard help
 
 ## Keys and privacy
 
 MachineRoom prints no key and puts none in the repository or `lanes.json`. A Direct API key goes in Settings, Direct API: choose a provider, paste the key, then press `Save key`. Keys are saved in `<runs>/keys.json` outside the repository, with mode 0o600. The bridge needs no key to run: the assistant route runs OpenCode, which uses the login on this computer, and only the optional decision route reads `OPENROUTER_API_KEY` from the environment. The assistant refuses text that looks like a key. The bridge masks key-shaped text in the log chunks, messages and errors it sends, including a key split across two or more chunks. A held chunk delays frames by at most 1 second.
 
-A lane started with `npm run run-lane` sees only a short allow-list of the shell names: `PATH`, `Path`, `PATHEXT`, `SystemRoot`, `WINDIR`, `COMSPEC`, `TEMP`, `TMP`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMFILES`, `PROGRAMFILES(X86)`, `PROGRAMDATA`, `NUMBER_OF_PROCESSORS`, `OS`, `PROCESSOR_ARCHITECTURE`, `LANG`, `LC_ALL`, `TERM`, `HOME` and `SHELL`, its own `PWD`, and `MACHINEROOM_RUNS` and `MACHINEROOM_LANES_FILE` when the runner sets them. No key reaches a lane except the one its harness needs. The Direct API harness gets `MACHINEROOM_API_KEY` or `OPENROUTER_API_KEY`, or the key of its saved endpoint, and `MACHINEROOM_API_URL` for its base address. Hermes gets `OPENROUTER_API_KEY`; OpenCode and Claude Code use the login on this computer. The runner also writes the run log through the same `[key]` mask, so a key an agent prints is masked on disk.
+A lane started with `npm run run-lane` sees only a short allow-list of the shell names: `PATH`, `Path`, `PATHEXT`, `SystemRoot`, `WINDIR`, `COMSPEC`, `TEMP`, `TMP`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMFILES`, `PROGRAMFILES(X86)`, `PROGRAMDATA`, `NUMBER_OF_PROCESSORS`, `OS`, `PROCESSOR_ARCHITECTURE`, `LANG`, `LC_ALL`, `TERM`, `HOME`, `SHELL` and `CODEX_HOME`, its own `PWD`, and `MACHINEROOM_RUNS` and `MACHINEROOM_LANES_FILE` when the runner sets them. The runner sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` when it is unset or `1`; another supplied value is preserved. The Direct API harness can also receive `MR_AGENT_MAX_COST_USD` and `MR_AGENT_MINUTES`. No key reaches a lane except the one its harness needs. The Direct API harness gets `MACHINEROOM_API_KEY` or `OPENROUTER_API_KEY`, or the key of its saved endpoint, and `MACHINEROOM_API_URL` for its base address. Hermes gets `OPENROUTER_API_KEY`; OpenCode and Claude Code use the login on this computer. The runner also writes the run log through the same `[key]` mask, so a key an agent prints is masked on disk.
 
 ## What it never does
 
 - It never pushes to a remote repository.
-- The Reviews panel merges a lane only after its confirm card. The bridge also refuses a merge without an explicit confirm and the lane exact head.
+- The Merge panel merges a lane only after its confirm card. The bridge also refuses a merge without an explicit confirm and the lane exact head.
 - The room starts a lane run from a button only after a confirm card that says it spends money. The orchestrator starts the runs you asked it for after you confirm your first message.
 - A run on a project refuses the MachineRoom checkout, the lane worktrees in the room's lane list, the user profile folder itself, the OS temp folder and the runs folder.
 
@@ -317,7 +315,7 @@ A lane started with `npm run run-lane` sees only a short allow-list of the shell
 
 The doctor prints `FAIL The OpenCode lane program was not found: <path>.` or the same for another lane. The room still opens, but that lane cannot start.
 
-Install the program, sign in, and check that it starts in the same shell (`opencode --version`, `claude --version`). A lane you make starts the program its harness names by default (OpenCode, AGY and Codex at their usual install folders, the others by name on `PATH`). If it is installed somewhere else, put its full path in `cli.bin` for that lane in the room's `lanes.json` (`config/lanes.json`, or the folder `MACHINEROOM_LANES_DIR` names), then run the doctor again.
+Install the program, sign in, and check that it starts in the same shell (`opencode --version`, `claude --version`). A lane you make starts the program its harness names by default (OpenCode, AGY and Hermes at their usual install folders, Codex, Claude Code, Copilot and the rest by name on `PATH`). If it is installed somewhere else, put its full path in `cli.bin` for that lane in the room's `lanes.json` (`config/lanes.json`, or the folder `MACHINEROOM_LANES_DIR` names), then run the doctor again.
 
 ### The doctor prints FAIL lines
 
@@ -333,7 +331,7 @@ A line that names an environment variable that is not set means the lane `cli.bi
 
 ### A dirty project is refused
 
-The run is refused with `The project folder <folder> has uncommitted changes. Commit or discard them, or pass --allow-dirty.` Commit or stash your work, then start the run again. In Dispatch, a single task can start with `Allow uncommitted changes` turned on. A queue always needs a clean folder, so that switch stays off for several tasks.
+The run is refused with `The project folder <folder> has uncommitted changes. Commit or discard them, or pass --allow-dirty.` Commit or stash your work, then start the run again. In Start, `Allow uncommitted changes` appears only while Separate worktree is off. Turning on Separate worktree or One lane per task clears it. A queue always needs a clean folder.
 
 ### A port is taken
 
@@ -369,4 +367,4 @@ When `--lanes` is on, the room lists one agent for each active lane in the room'
 | Codex | Supported: a lane you make | `exec --json` item lines |
 | GitHub Copilot | Supported: no lane yet | `-p --output-format json` lines, or plain tool lines |
 
-A new room's `config/lanes.json` holds only the orchestrator, and the lanes you make in Settings are kept in `<runs>/agents.json`. A lane marked `"retired": true` in a lane list does not start. A Direct API lane names a saved endpoint in its `cli.endpoint` and runs on the `machineroom` harness. Add its key and endpoint in Settings, Direct API, then pick its model in the family tree. Any Agent Client Protocol agent can be added as a lane with its own `cli.bin` and args; it runs through `scripts/acp-run.mjs`.
+A new room's `config/lanes.json` holds only the orchestrator, and the lanes you make in the sidebar Agents tab are kept in `<runs>/agents.json`. A lane marked `"retired": true` in a lane list does not start. A Direct API lane names a saved endpoint in its `cli.endpoint` and runs on the `machineroom` harness. Add its key and endpoint in Settings, Direct API, then pick its model in the family tree. Any Agent Client Protocol agent can be added as a lane with its own `cli.bin` and args; it runs through `scripts/acp-run.mjs`.

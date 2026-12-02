@@ -30,7 +30,7 @@ Read this before you answer the owner or brief work for them. It is short on pur
 
 ## What saves time and tokens
 
-- Read `ORCHESTRATOR.md` sections `Where things stand`, `The loop` and `Working method`, and nothing else until a task needs it. Search large files (`TASKS.md`, `CHANGELOG.md`, the audits) for an id or a name; never read them whole.
+- Read `ORCHESTRATOR.md` sections `Where things stand`, `Rules`, `Session start` and `The loop`, and nothing else until a task needs it. Search large files (`TASKS.md`, `CHANGELOG.md`, the audits) for an id or a name; never read them whole.
 - Use the scripts, not hand-made git: `npm run merge-lane -- LANE` runs the merge and the checks, and `--finish` writes the changelog line, the outcome and the commit.
 - On a merge run only the tests of the changed files. The full suite runs once before a push.
 - Give reviews, audits, brief decomposition and `Stage.jsx` / `App.jsx` work to the sub orchestrator (`claude`, Opus 5.5 High, `--mode auto`), coding briefs to `claude2` / `claude3` (Sonnet 5.5 High, `--mode auto`), and read each finding back against the code.
