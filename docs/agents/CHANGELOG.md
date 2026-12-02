@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add tabIndex=-1 to ModelPicker popover so interior clicks keep focus inside the picker and push only trap:true dialogs onto dialogFocus openDialogs stack (task P833).
 - Track fake runner lifecycles and replace timing sleeps with explicit handshakes in lane-send and lane-replies-setting tests, and warn when temp-dir cleanup exhausts retries (task P831).
 - Restrict stdio MCP child env to minimal runtime vars plus server.env, redact configured MCP secrets and fix public RPC error text, cap MCP and endpoint reply bytes, use exclusive atomic temp files for state writes, safely quote storage cleanup paths, and make project path checks async (task P829).
 - Add review 87A of Wave 3 fixes with orchestrator corrections (task P827).

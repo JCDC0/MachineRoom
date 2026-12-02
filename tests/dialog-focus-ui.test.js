@@ -163,6 +163,30 @@ describe('dialog focus', () => {
     })
   })
 
+  it('keeps a modal trapping Tab while a non-trapping dialog is open inside it', async () => {
+    function Inline({ children }) {
+      const ref = useRef(null)
+      useDialogFocus(true, { containerRef: ref, trap: false })
+      return createElement('div', { ref }, children)
+    }
+    await withDom(async ({ container, root, dom, window }) => {
+      const render = async (inline) => {
+        await act(async () => {
+          root.render(createElement(TestDialog, { open: true },
+            createElement('button', null, 'First'),
+            inline && createElement(Inline, null, createElement('button', null, 'Last'))
+          ))
+        })
+      }
+      await render(false)
+      await render(true)
+      const [first, last] = container.querySelectorAll('button')
+      last.focus()
+      expect((await press(window, 'Tab')).defaultPrevented).toBe(true)
+      expect(dom.document.activeElement).toBe(first)
+    })
+  })
+
   it('moves into the folder picker, holds Tab and gives focus back', async () => {
     const client = {
       projects: async () => ({ current: { path: 'C:\\work\\demo', git: false }, folders: [] }),

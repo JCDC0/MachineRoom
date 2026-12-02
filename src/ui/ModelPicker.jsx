@@ -446,7 +446,7 @@ export default function ModelPicker({
         {!inline && <ModelRefresh onRefresh={onRefresh} loading={loading} disabled={disabled || !canRefresh} />}
       </div>
       {open ? (
-        <div className={`mr-picker-pop${inline ? ' is-upward' : ''}`} role="dialog" aria-label={ariaLabel}>
+        <div className={`mr-picker-pop${inline ? ' is-upward' : ''}`} role="dialog" tabIndex={-1} aria-label={ariaLabel}>
           <div className="mr-picker-head">
             <input
               ref={searchRef}
