@@ -598,7 +598,11 @@ export default function LaneConversation({
         }, START_SELECT_TIMEOUT_MS)
       }
       if (!mountedRef.current && !sharedSentMessages) return
-      if (mountedRef.current) setDraft('')
+      if (mountedRef.current) {
+        const sentSelection = selected
+        const stillHere = !sendToRunning || (selectionRef.current.lane === lane && selectionRef.current.startedAt === sentSelection)
+        if (stillHere) setDraft((currentDraft) => (currentDraft.trim() === trimmedDraft ? '' : currentDraft))
+      }
       const id = typeof answer?.id === 'string' ? answer.id : ''
       if (id) {
         const entry = { id, lane, startedAt: selected, text: trimmedDraft, status: 'queued', missing: false }

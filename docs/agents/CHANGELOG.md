@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve newer lane drafts on send completion, guard Assistant slash and delayed focus against open modals, consume Escape in the Agents list with focus restore, and harden lane-send and orchestrator test cleanup (task P803).
 - Read only appended bytes for live lane log summaries, guard keys and labels files against BOM and parse overwrites, drop ended ticket inbox maps, walk plain folders async, defer MCP process tree kills, honor --no-sessions over env, and remove unused readTop and folderName helpers (task P801).
 - Stage only the written changelog in merge-lane --finish, skip vitest related on empty staged diffs, scope calls and writes per runId in state, keep open run parsers during sweep, learn created paths during replay, and flush Copilot with outer run status (task P797).
 - Raycast agent hover over the empty lens surface, unify card scroll geometry with off-window fallback and zero-opacity hit-test disable, pause star audio at speed zero, stop room audio on dispose, harden camera pointer drag, and dispose gitTree geometries before clearing (task P799).

@@ -247,7 +247,15 @@ export default function Transport({
   useEffect(() => {
     if (!listOpen) return undefined
     const closeOutside = (event) => { if (!listRef.current?.contains(event.target)) setListOpen(false) }
-    const closeEscape = (event) => { if (event.key === 'Escape') setListOpen(false) }
+    const closeEscape = (event) => {
+      if (event.key !== 'Escape') return
+      const inside = listRef.current?.contains(document.activeElement)
+      setListOpen(false)
+      if (!inside) return
+      event.preventDefault()
+      event.stopPropagation()
+      listRef.current?.querySelector('.transport-agents-toggle')?.focus()
+    }
     const measure = () => {
       const button = listRef.current?.querySelector('.transport-agents-toggle')?.getBoundingClientRect()
       if (!button) return

@@ -103,7 +103,7 @@ export default function Assistant({
     function onKeyDown(event) {
       if (event.key === '/' && !isOpen) {
         if (idleForced) return
-        if (event.target?.closest?.('input, textarea, select')) return
+        if (event.target?.closest?.('input, textarea, select, [role="dialog"]') || document.querySelector('[role="dialog"]')) return
         if (event.ctrlKey || event.metaKey || event.altKey) return
         event.preventDefault()
         if (controlledOpen === undefined) {
@@ -131,6 +131,8 @@ export default function Assistant({
   useEffect(() => {
     if (isOpen) {
       const timer = setTimeout(() => {
+        const modal = document.querySelector('[role="dialog"][aria-modal="true"]')
+        if (modal && !modal.contains(inputRef.current)) return
         inputRef.current?.focus()
       }, 20)
       if (terminalRef.current) {
