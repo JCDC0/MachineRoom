@@ -245,7 +245,8 @@ export function createStars(scene, { onFlight, onStop } = {}) {
     star.follow = typeof follow === 'function' ? follow : null
     star.followWaypoint = typeof followWaypoint === 'function' ? followWaypoint : null
     star.active = true
-    onFlight?.(star.start, star.points[0], star.duration / speedRate(speed))
+    star.sounding = speed !== 0
+    if (star.sounding) onFlight?.(star.start, star.points[0], star.duration / speedRate(speed))
     return true
   }
 
@@ -302,7 +303,13 @@ export function createStars(scene, { onFlight, onStop } = {}) {
         continue
       }
       starPoint(star.points, share, star.point, star.lengths)
-      onFlight?.(star.start, star.point, (star.duration - star.age) / speedRate(speed))
+      if (speed === 0) {
+        if (star.sounding) onStop?.(star.start)
+        star.sounding = false
+      } else {
+        star.sounding = true
+        onFlight?.(star.start, star.point, (star.duration - star.age) / speedRate(speed))
+      }
       const base = count * 3
       positions[base] = star.point.x
       positions[base + 1] = star.point.y

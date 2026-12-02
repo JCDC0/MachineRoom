@@ -58,6 +58,7 @@ function openRig({ still = false } = {}) {
   const drag = (dx, dy) => {
     surfaceListeners.pointerdown({ clientX: 500, clientY: 400, target: { closest: () => null } })
     for (const handler of listeners.pointermove ?? []) handler({ clientX: 500 + dx, clientY: 400 + dy })
+    for (const handler of listeners.pointerup ?? []) handler({ clientX: 500 + dx, clientY: 400 + dy })
   }
   const press = (selectorMatch, dx = 0, dy = 0) => {
     const target = {
@@ -86,8 +87,35 @@ function openRig({ still = false } = {}) {
   const close = () => {
     globalThis.window = saved
   }
-  return { rig, drag, press, wheel, rest, move, scroll, close, camera, rectReads: () => rectReads }
+  return { rig, drag, press, wheel, rest, move, scroll, close, camera, listeners, surfaceListeners, rectReads: () => rectReads }
 }
+
+it('only picks on a primary pointer release and cancels interrupted drags', () => {
+  const { rig, listeners, surfaceListeners, close } = openRig()
+  const pick = vi.fn()
+  const target = { closest: () => null }
+  const send = (type, event) => (listeners[type] ?? []).forEach((fn) => fn({ type, ...event }))
+  try {
+    rig.setClickHandler(pick)
+    surfaceListeners.pointerdown({ button: 2, pointerId: 1, target })
+    send('pointerup', { pointerId: 1 })
+    expect(pick).not.toHaveBeenCalled()
+    surfaceListeners.pointerdown({ button: 0, pointerId: 1, target, clientX: 0, clientY: 0 })
+    send('pointerup', { pointerId: 2 })
+    expect(pick).not.toHaveBeenCalled()
+    send('pointercancel', { pointerId: 1 })
+    send('pointerup', { pointerId: 1 })
+    expect(pick).not.toHaveBeenCalled()
+    surfaceListeners.pointerdown({ button: 0, pointerId: 1, target, clientX: 0, clientY: 0 })
+    send('blur', {})
+    send('pointerup', { pointerId: 1 })
+    expect(pick).not.toHaveBeenCalled()
+    surfaceListeners.pointerdown({ button: 0, pointerId: 1, target, clientX: 0, clientY: 0 })
+    send('pointerup', { pointerId: 1 })
+    expect(pick).toHaveBeenCalledTimes(1)
+    rig.dispose()
+  } finally { close() }
+})
 
 describe('camera rig yaw and pitch', () => {
   it('starts at the overview yaw and pitch', () => {

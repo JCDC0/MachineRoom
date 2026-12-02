@@ -122,6 +122,23 @@ function rowNames(card) {
 }
 
 describe('a card with 60 items or fewer', () => {
+  it.each([12, 80])('tracks scrolled visible rows for %i items', (count) => {
+    const { cards, card } = setup(count)
+    const path = card.view.items[2].path
+    card.items.scrollTop = 2 * ROW_H
+    card.items.fire('scroll')
+    const first = cards.slotPosition('src', path, new THREE.Vector3())
+    card.items.scrollTop += ROW_H / 2
+    card.items.fire('scroll')
+    const next = cards.slotPosition('src', path, new THREE.Vector3())
+    expect(next.y).toBeGreaterThan(first.y)
+    expect(cards.rowOutline('src', path)).not.toBeNull()
+    card.items.scrollTop += ROW_H
+    card.items.fire('scroll')
+    expect(cards.slotPosition('src', path, new THREE.Vector3()).equals(cards.center('src'))).toBe(true)
+    expect(cards.rowOutline('src', path)).toBeNull()
+    cards.dispose()
+  })
   it('keeps one row per item and no spacer', () => {
     const { cards, card } = setup(60)
     expect(card.virtual).toBe(false)
@@ -142,6 +159,9 @@ describe('a card with more than 2,000 items', () => {
     const more = card.items.children.find((node) => node.className === 'mr-card-more')
     expect(more).toBeTruthy()
     expect(more.textContent).toBe('+ 500 more')
+    card.items.scrollTop = (2000 - 4) * ROW_H + 22
+    card.items.fire('scroll')
+    expect(card.items.scrollTop).toBe((2000 - 4) * ROW_H + 22)
     cards.dispose()
   })
 })

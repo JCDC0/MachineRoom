@@ -141,6 +141,25 @@ describe('room sound cues', () => {
     return sound.play.mock.calls.map(([kind]) => kind)
   }
 
+  it('stops a paused star and resumes its voice, then stops room audio on disposal', () => {
+    tick()
+    touch()
+    tick()
+    const id = sound.voice.mock.calls[0][0]
+    room.setSpeed(0)
+    sound.voice.mockClear()
+    tick(5)
+    expect(sound.stopVoice).toHaveBeenCalledWith(id)
+    expect(sound.voice).not.toHaveBeenCalled()
+    room.setSpeed(1)
+    tick()
+    expect(sound.voice).toHaveBeenCalledWith(id, 'star', expect.anything(), 1)
+    sound.stopRoom.mockClear()
+    room.dispose()
+    room = null
+    expect(sound.stopRoom).toHaveBeenCalledOnce()
+  })
+
   it('plays one woosh in each direction and stays quiet on first draw and reset', () => {
     room.setOptions({ folderContents: false, openOnTouch: false })
     tick(30)

@@ -159,6 +159,24 @@ function makeCards(alwaysDepth = 2) {
 }
 
 describe('a card depth mesh', () => {
+  it('keeps a held card positioned without blocking the scene or pointer', () => {
+    const state = makeState()
+    const { cards } = makeCards()
+    cards.holdCard('src')
+    cards.sync(state)
+    cards.update(state, 0.016, camera())
+    cards.revealCard('src', 0)
+    const card = cards.cards.get('src')
+    const position = card.object.position.clone()
+    expect(card.occluder.visible).toBe(false)
+    expect(card.element.style.pointerEvents).toBe('none')
+    expect(position.length()).toBeGreaterThan(0)
+    cards.revealCard('src')
+    expect(card.occluder.visible).toBe(true)
+    expect(card.element.style.pointerEvents).toBe('')
+    expect(card.object.position.equals(position)).toBe(true)
+    cards.dispose()
+  })
   it('starts at the card position when the card is made at its home', () => {
     const state = makeState()
     const { cards } = makeCards()

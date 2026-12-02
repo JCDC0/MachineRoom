@@ -446,6 +446,8 @@ export function createGitTree(scene) {
 
   function empty() {
     clearLabels()
+    lineGeometry.dispose()
+    pointGeometry.dispose()
     lineGeometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(0), 3))
     pointGeometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(0), 3))
     pointGeometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(0), 3))

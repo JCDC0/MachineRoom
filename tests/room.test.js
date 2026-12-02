@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three'
 import { RING_LEVEL_MAX } from '../src/engine/hub.js'
 import { makeTree } from '../src/model/paths.js'
 import { apply, createState } from '../src/model/state.js'
@@ -327,6 +328,23 @@ async function makeRoom(files = ['src/a.js'], agents = ['claude'], css = roomCss
 }
 
 describe('the room and its git tree', () => {
+  it('raycasts the bare lens and ignores an interactive overlay', async () => {
+    const { room } = await makeRoom()
+    const spy = vi.spyOn(THREE.Raycaster.prototype, 'intersectObjects').mockReturnValue([])
+    const move = (target) => {
+      for (const fn of windowListeners.get('pointermove') ?? []) fn({ target, clientX: 100, clientY: 100 })
+    }
+    try {
+      move(roomSurface)
+      expect(spy).toHaveBeenCalled()
+      spy.mockClear()
+      move({ closest: (selector) => selector.includes('.mr-card') ? {} : null })
+      expect(spy).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+      room.dispose()
+    }
+  })
   it('hands the git state to the git tree and returns its answer', async () => {
     const { room } = await makeRoom()
     try {
@@ -596,7 +614,7 @@ describe('the room takes the chosen top and the depth', () => {
       tick()
       const callout = createdNodes.findLast((node) => node.dataset?.agent === 'a0' && node.className.includes('mr-callout'))
       const task = callout.children[1]
-      expect(listening()).toEqual([1, 1])
+      expect(listening()).toEqual([2, 1])
 
       for (const fn of windowListeners.get('pointermove') ?? []) fn({ target: callout.children[0] })
       tick()
