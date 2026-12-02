@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add review 87A of Wave 3 fixes with orchestrator corrections (task P827).
 - Expire queue-only runs cleanly to release workByRun, cap agent sessions at 200, cap partial-line tails at 1 MiB, and prune/bound Hermes and Claude completed child bookkeeping (task P830).
 - Add review 87B of P815, P823 and P822 adjustments with orchestrator corrections (task P828).
 - Disable core.fsmonitor on bridge Git reads, verify recordings realpath containment on archive, handle MCP stdin errors and refuse redirects with explicit cwd and stop cleanup, serialize project switches, bound stop socket drain, return 400 on malformed percent encoding, guard CLI flags and update --sessions help copy (task P822).
