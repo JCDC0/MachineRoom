@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add review 82 of Batch 3 (P784 to P786) and orchestrator merge fixes with orchestrator corrections (task P787).
 - Preserve startedBy when run-lane saves sessionId and handle newline and PowerShell semicolon separators after cd in shell launch matching (task P785).
 - Notify the family tree when the delegating session top changes or expires, filter delegation frames, and fix trimHistory descriptor carry (task P784).
 - Fade farther agent titles that touch nearer kept lower label pairs, clear the pointed agent on pointer leave and blur, and lock the fixed hub radius at 450 in tests (task P786).
