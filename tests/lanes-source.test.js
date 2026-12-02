@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBridge } from '../server/index.js'
 import { activeLanesFileFor, ROOM_LANE_LINGER_MS, writeActiveLanes } from '../server/active-lanes.js'
 import { createLanesSource, createRecordsCache, laneAgents, laneCommandsFromShell, mainCheckoutOf, readAllLanes, readLanes, runsFolder, subOrchestratorAgent } from '../server/lanes-source.js'
+import { findCodexRollout } from '../server/codex-rollout.js'
 import { gitPath } from '../server/programPath.js'
 import { buildActivities, createPipeline } from '../src/model/pipeline.js'
 import { makeTree } from '../src/model/paths.js'
@@ -14,7 +15,12 @@ import { readFrames, startLaneBridge, waitFor } from './helpers/bridge.js'
 import { testGitEnv } from './helpers/gitEnv.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
-const realLanes = JSON.parse(readFileSync(new URL('../docs/agents/lanes.json', import.meta.url), 'utf8'))
+vi.mock('../server/codex-rollout.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  findCodexRollout: vi.fn(() => 'rollout-missing.jsonl'),
+}))
+
+const realLanes =JSON.parse(readFileSync(new URL('../docs/agents/lanes.json', import.meta.url), 'utf8'))
 
 const cleanups = []
 
@@ -446,14 +452,14 @@ describe('the live lane source', () => {
     const base = tempDir()
     const runs = join(base, 'runs')
     const lanes = lanesFor({ opencode: join(base, 'MachineRoom-opencode3') })
-    const { frames } = startSource({ runs, lanes })
+    const { frames, source } = startSource({ runs, lanes })
     const logPath = join(runs, 'opencode-S6a-20261024-121000.log')
     const first = toolLine(`${join(base, 'MachineRoom-opencode3')}\\src\\a.js`, { id: 'call-1' })
     const second = toolLine(`${join(base, 'MachineRoom-opencode3')}\\src\\b.js`, { id: 'call-2' })
 
     writeFileSync(logPath, `${first}\n${second}`)
     await waitFor(() => logFrames(frames).length === 1, { what: 'the first complete line' })
-    await new Promise((resolveWait) => setTimeout(resolveWait, 150))
+    for (let step = 0; step < 5; step += 1) source.tick()
     expect(logFrames(frames)).toHaveLength(1)
 
     appendFileSync(logPath, '\n')
@@ -689,7 +695,8 @@ describe('the V5 audit fixes in the lane source', () => {
     const runs = join(base, 'runs')
     const worktree = join(base, 'MachineRoom-opencode3')
     const lanes = lanesFor({ opencode: worktree })
-    const { frames } = startSource({ runs, lanes, quietMs: 120 })
+    let shift = 0
+    const { frames } = startSource({ runs, lanes, quietMs: 120, now: () => Date.now() + shift })
     writeFileSync(join(runs, 'opencode.lock'), String(process.pid))
     writeFileSync(join(runs, 'opencode-S6a-20261024-131000.log'), `${toolLine(`${worktree}\\src\\a.js`)}\n`)
 
@@ -697,6 +704,7 @@ describe('the V5 audit fixes in the lane source', () => {
     expect(endFrame(frames)).toBeUndefined()
 
     rmSync(join(runs, 'opencode.lock'), { force: true })
+    shift = 31000
     const ended = await waitFor(() => endFrame(frames), { what: 'the quiet end after the lock' })
     expect(ended.payload).toMatchObject({ status: 'failed', error: 'no record' })
   })
@@ -799,6 +807,11 @@ describe('the V5 audit fixes in the lane source', () => {
     utimesSync(file, before.atime, new Date(before.mtimeMs + 2000))
     const rewritten = cache.read()
     expect([...rewritten.values()].map((record) => record.exitCode).sort((left, right) => left - right)).toEqual([1, 3])
+
+    appendFileSync(file, `${JSON.stringify({ log: join(runs, 'c.log'), exitCode: 4 })}\n`)
+    const appended = cache.read()
+    expect(appended.size).toBe(3)
+    expect([...appended.values()].map((record) => record.exitCode).sort((left, right) => left - right)).toEqual([1, 3, 4])
   })
 
   it('drops a held partial line past 8 MB and reads on from the next newline (X14)', async () => {
@@ -891,9 +904,11 @@ describe('the V5 audit fixes in the lane source', () => {
     writeFileSync(join(runs, `${log}.log`), `${toolLine(`${worktree}/src/a.js`)}\n`)
     const frames = []
     let attempts = 0
+    let shift = 0
     const source = createLanesSource({
       folder: runs, projectRoot: main, repoRoot: main,
       lanes: lanesFor({ opencode: worktree }), scanMs: 50,
+      now: () => Date.now() + shift,
       mainCheckoutOf: (folder) => folder === worktree && ++attempts === 1 ? null : main,
       watchFolder: () => ({ on() {}, close() {} }),
       onFrame: (frame) => frames.push(frame),
@@ -901,6 +916,7 @@ describe('the V5 audit fixes in the lane source', () => {
     cleanups.push(() => source.stop())
     source.start()
     expect(logFrames(frames)).toHaveLength(0)
+    shift = 61000
     await waitFor(() => logFrames(frames).length === 1, { what: 'the retried project run' })
     expect(attempts).toBe(2)
     expect(logFrames(frames)).toHaveLength(1)
@@ -912,7 +928,7 @@ describe('the V5 audit fixes in the lane source', () => {
 
   it.each([
     { miss: 'a deleted worktree', answer: false, backsOff: true },
-    { miss: 'a timed-out check', answer: null, backsOff: false },
+    { miss: 'a timed-out check', answer: null, backsOff: true },
   ])('checks $miss again only as often as it should', async ({ answer, backsOff }) => {
     const base = tempDir()
     const runs = join(base, 'runs')
@@ -942,6 +958,52 @@ describe('the V5 audit fixes in the lane source', () => {
     } else {
       expect(calls).toBeGreaterThan(2)
     }
+  })
+
+  it('forgets a waiting log that left the folder in a full scan (P795)', async () => {
+    const base = tempDir()
+    const runs = join(base, 'runs')
+    const main = join(base, 'project')
+    const worktree = join(base, 'worktree')
+    mkdirSync(runs, { recursive: true })
+    const log = 'opencode-gone-20261024-140001'
+    writeFileSync(join(runs, `${log}.meta.json`), JSON.stringify({ project: worktree }))
+    writeFileSync(join(runs, `${log}.log`), `${toolLine(`${worktree}/src/a.js`)}\n`)
+    let shift = 0
+    let calls = 0
+    let stamp = 1
+    let gone = false
+    const source = createLanesSource({
+      folder: runs, projectRoot: main, repoRoot: main,
+      lanes: lanesFor({ opencode: worktree }), scanMs: 10, pollMs: 10,
+      now: () => Date.now() + shift,
+      mainCheckoutOf: (folder) => folder === worktree ? (calls += 1, null) : main,
+      statFolder: () => ({ mtimeMs: stamp }),
+      listFolder: (dir) => gone ? [] : readdirSync(dir, { withFileTypes: true }),
+      watchFolder: () => ({ on() {}, close() {} }),
+    })
+    cleanups.push(() => source.stop())
+    source.start()
+    await waitFor(() => calls >= 1, { what: 'the first check' })
+    gone = true
+    stamp += 1
+    await sleep(100)
+    shift = 61000
+    await sleep(100)
+    expect(calls).toBe(1)
+  })
+
+  it('looks up a codex rollout once per run (P795)', async () => {
+    const base = tempDir()
+    const runs = join(base, 'runs')
+    const lanes = lanesFor({ codex: join(base, 'MachineRoom-codex') })
+    const { source } = startSource({ runs, lanes })
+    writeFileSync(join(runs, 'codex-P1-20261024-150000.log'), `${JSON.stringify({ type: 'thread.started', thread_id: 'abc-123' })}\n`)
+    await waitFor(() => (source.openRuns(), findCodexRollout.mock.calls.length >= 1), { what: 'the rollout lookup' })
+    const before = findCodexRollout.mock.calls.length
+    source.openRuns()
+    source.openRuns()
+    expect(findCodexRollout.mock.calls.length).toBe(before)
   })
 
   it('registers the lane parsers and agents when a lane is activated (X16)', async () => {
@@ -2240,14 +2302,34 @@ describe('lane lock stale checks in the lane source', () => {
     expect(rig.source.openRuns()).toHaveLength(1)
 
     writeFileSync(rig.lockPath, JSON.stringify({ pid: DEAD_PID, child: childPid }))
-    rig.advance(50)
+    rig.advance(31000)
     expect(endFrame(rig.frames)).toBeUndefined()
     expect(rig.source.openRuns()).toHaveLength(1)
 
     rmSync(rig.lockPath, { force: true })
-    rig.advance(50)
+    rig.advance(31000)
     expect(endFrame(rig.frames)?.payload).toMatchObject({ status: 'failed', error: 'no record' })
     expect(rig.source.openRuns()).toEqual([])
+  })
+
+  it('checks a quiet run lock at most every 30 seconds and counts a live lock as growth (P795)', () => {
+    let listCalls = 0
+    const rig = startLockedSource({
+      lock: { pid: process.pid },
+      stat: () => ({ mtimeMs: 10000 }),
+      list: () => {
+        listCalls += 1
+        return [{ pid: process.pid, created: 9000 }]
+      },
+    })
+
+    rig.advance(150)
+    expect(listCalls).toBe(1)
+    rig.advance(150)
+    expect(listCalls).toBe(1)
+    rig.advance(31000)
+    expect(listCalls).toBe(2)
+    expect(endFrame(rig.frames)).toBeUndefined()
   })
 })
 
