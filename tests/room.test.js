@@ -328,10 +328,13 @@ async function makeRoom(files = ['src/a.js'], agents = ['claude'], css = roomCss
 }
 
 describe('the room and its git tree', () => {
-  it('raycasts the bare lens and ignores an interactive overlay', async () => {
+  it('raycasts the bare lens and ignores card and failure overlays', async () => {
     const { room } = await makeRoom()
     const spy = vi.spyOn(THREE.Raycaster.prototype, 'intersectObjects').mockReturnValue([])
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
     const move = (target) => {
+      now += 101
       for (const fn of windowListeners.get('pointermove') ?? []) fn({ target, clientX: 100, clientY: 100 })
     }
     try {
@@ -347,6 +350,7 @@ describe('the room and its git tree', () => {
       expect(spy).toHaveBeenCalled()
     } finally {
       delete roomSurface.contains
+      clock.mockRestore()
       spy.mockRestore()
       room.dispose()
     }
