@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add deep test suite health audit with orchestrator triage (task P820).
 - Add deep UI accessibility, focus and dead-CSS audit with orchestrator triage (task P819).
 - Add deep engine and model resource-leak audit with orchestrator triage (task P818).
 - Add deep security and boundary audit of server/ and bin/ with orchestrator triage (task P817).
