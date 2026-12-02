@@ -1,5 +1,14 @@
 # Plan
 
+## Next, as of 2026-12-02 Dual Review 84
+
+Wave 1 (`P795` to `P800`), `P801`, and Wave 2 (`P802` to `P804`) all merged cleanly at `85496325`. Dual cross-model Review 84 runs (`P805` on `claude` Opus covering backend/core/runner, `P806` on `codex3` Sol covering engine/Stage/App/UI) alongside a 1536 by 864 browser verification.
+
+Next, in order:
+
+1. Land Review 84 (`P805`, `P806`) and fix any user-meetable findings before push.
+2. Run full push gate (`node scripts/test.mjs`, `npm run build`, `npm run pack-check`, `npm run history-audit -- --from origin/main`), push `main` to `origin`, and verify CI (`gh run list`).
+
 ## Next, as of 2026-12-02 evening
 
 Owner confirmed continuing with both Claude (3 lanes: `claude` Opus, `claude2`/`claude3` Sonnet) and GPT (3 lanes: `codex`/`codex3` GPT-6.2 Sol, `codex2` GPT-6.1 Terra), with explicit permission required before any large file downloads. Launched 6-lane parallel wave (`P794` Review 83 on `claude`, `P795` to `P799` fixing all 3 Highs plus core/backend/engine Mediums and flakes).
