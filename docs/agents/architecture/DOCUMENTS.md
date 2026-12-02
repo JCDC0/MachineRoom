@@ -142,6 +142,7 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-11-REVIEW-80.md`: history. The P776 review by GPT-6.2 Sol of `b66142a4..af8bd1eb`, with 18 findings and the orchestrator's corrections (4 and 18 superseded by P775b).
 - `AUDIT-2026-12-REVIEW-81.md`: history. The P783 review by Claude Opus 5.5 of `af8bd1eb..b836cfc5`, with 0 High, 2 Medium and 7 Low findings, orchestrator corrections and briefs P784 to P786.
 - `AUDIT-2026-12-REVIEW-82.md`: history. The P787 review by Claude Opus 5.5 of `d711cb20..ccd7b5a5` (Batch 3 and orchestrator merge fixes), with 0 High, 0 Medium and 4 Low findings, orchestrator corrections and briefs P788 and P789.
+- `AUDIT-2026-12-FLAKES-DEADCODE.md`: history. The P793 flake and dead-code audit by GPT-6.1 Terra, diagnosing the claude-sessions mtime flake, lane-send cleanup hazards, timer sleeps and two unused functions.
 - `AUDIT-2026-11-RUNNER.md`: history. The November 2026 hunt of the runner, worktrees, reviews and merges.
 - `AUDIT-2026-11-SUMMARY.md`: plan. The five November 2026 audits ranked and checked, with the features, the design changes that need the owner and the proposed briefs.
 - `AUDIT-2026-11-SWEEP-S1.md`: history. The P506 sweep of the bridge, with six findings fixed by P514 to P516.
