@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add review 84B of Wave 1 and Wave 2 engine, Stage, App and UI merges with orchestrator corrections (task P806).
 - Add review 84A of Wave 1 and Wave 2 backend, runner and core merges with orchestrator corrections (task P805).
 - Fix AGY failed subagent cleanup, Codex empty file_change deferral, OpenCode non-terminal skip, Hermes explicit-path touch and log fallback, Claude shared folderTouch, and row-scoped Hermes launch call keys (task P802).
 - Evict oldest complete turns when mr-agent exceeds its context budget while warning on required overages, and claim matching shell launch calls even when a run already names startedBy (task P804).
