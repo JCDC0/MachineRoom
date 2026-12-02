@@ -1,5 +1,5 @@
-import { basename, relativeTo } from '../paths.js'
-import { commandTouch, createLineReader, fileTouch, labelFor, looksFailed, mcpLabelOf, mcpPathOf, parseJson, shorten, toolEnd, toolStart } from './common.js'
+import { basename } from '../paths.js'
+import { commandTouch, createLineReader, fileTouch, folderTouch, labelFor, looksFailed, mcpLabelOf, mcpPathOf, parseJson, shorten, toolEnd, toolStart } from './common.js'
 
 const KINDS = [
   [/^read/i, 'read'],
@@ -72,12 +72,6 @@ export function createClaudeParser(ctx) {
     return child
   }
 
-  function folderTouch(raw) {
-    const relative = raw === undefined || raw === null || raw === '' ? '' : relativeTo(ctx.rootName, raw)
-    if (relative === null) return null
-    return { path: relative, mode: 'list', kind: 'dir' }
-  }
-
   function spawn(call, time, description) {
     const type = typeof call.input.subagent_type === 'string' ? call.input.subagent_type.trim() : ''
     const name = type || description || 'subagent'
@@ -115,7 +109,7 @@ export function createClaudeParser(ctx) {
     } else if (STREAM_FOLDERS.has(lower)) {
       call.kind = 'search'
       const raw = typeof input.path === 'string' ? input.path : ''
-      const touch = folderTouch(raw)
+      const touch = folderTouch(ctx, raw)
       if (touch) touches = [touch]
       label = `${lower} ${touch ? touch.path || '.' : basename(raw) || '.'}`
     } else if (lower === 'bash') {

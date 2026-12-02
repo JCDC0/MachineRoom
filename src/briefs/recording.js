@@ -122,7 +122,8 @@ export function framesFromRun({ harness, log, session, record } = {}) {
   const start = msFrom(record.startedAt)
   if (start === null) throw new Error('The run record has no start time.')
   const ids = idsFor(record.lane, record.startedAt)
-  const entries = harness === 'hermes' ? hermesEntries(session) : logEntries(harness, log)
+  let entries = harness === 'hermes' ? hermesEntries(session) : logEntries(harness, log)
+  if (harness === 'hermes' && entries.length === 0) entries = logEntries(harness, log)
   const ok = record.exitCode === 0 && record.killed !== true
   const minutes = Number.isFinite(Number(record.minutes)) && Number(record.minutes) > 0 ? Number(record.minutes) : 0
   const timed = entries.filter((entry) => entry.at !== null)

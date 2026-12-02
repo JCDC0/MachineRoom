@@ -140,6 +140,15 @@ describe('claude parser', () => {
     expect(out[0].label).toBe('read secret.txt')
   })
 
+  it('does not light a local folder for a Grep in another project with the same folder name', () => {
+    const parser = createClaudeParser({ ...ctx, rootPath: 'C:/work/agent-sandbox' })
+    const out = parser.push(
+      lines({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'g1', name: 'Grep', input: { pattern: 'x', path: 'D:/elsewhere/agent-sandbox/src' } }] } }),
+      4300
+    )
+    expect(out.find((a) => a.type === 'tool.start').touches).toEqual([])
+  })
+
   it('keeps a repeated root name inside the project when the root path is known', () => {
     const parser = createClaudeParser({ ...ctx, rootPath: 'C:/work/agent-sandbox' })
     const out = parser.push(
@@ -324,6 +333,15 @@ describe('codex parser', () => {
     expect(summary(out)).toEqual(['start mcp node_repl js', 'end false'])
   })
 
+  it('defers an empty file_change start until the completion lists its paths', () => {
+    const parser = createCodexParser(ctx)
+    const item = (type, changes) => ({ type, item: { id: 'f', type: 'file_change', status: type === 'item.completed' ? 'completed' : 'in_progress', changes } })
+    expect(parser.push(lines(item('item.started', [])), 1000)).toEqual([])
+    const out = parser.push(lines(item('item.completed', [{ path: 'src/math.js', kind: 'update' }])), 1100)
+    expect(summary(out)).toEqual(['start edit src/math.js', 'end true'])
+    expect(out[0].touches).toEqual([{ path: 'src/math.js', mode: 'write', kind: 'file' }])
+  })
+
   it('starts and ends once for an item that only completes', () => {
     const parser = createCodexParser(ctx)
     const out = parser.push(lines(mcpItem('item.completed', 'completed')), 3000)
@@ -505,6 +523,17 @@ describe('opencode parser', () => {
     )
     expect(out[0]).toMatchObject({ tool: 'web', label: 'web search hermes web tools', touches: [] })
     expect(out[2]).toMatchObject({ tool: 'web', label: 'web fetch https://example.com/docs', touches: [] })
+  })
+
+  it('skips a running opencode part until its terminal update and still reads a completion only log', () => {
+    const parser = createOpencodeParser({ ...ctx, agentKey: 'opencode' })
+    const part = (status) => ({ type: 'tool_use', part: { id: 'p1', tool: 'subagent', state: { status, input: { description: 'Check it' } } } })
+    expect(parser.push(lines(part('running')), 1000)).toEqual([])
+    expect(parser.push(lines(part('pending')), 1100)).toEqual([])
+    const out = parser.push(lines(part('error')), 1200)
+    expect(out.filter((a) => a.type === 'agent.spawn')).toHaveLength(1)
+    expect(out.find((a) => a.type === 'agent.end')).toMatchObject({ ok: false })
+    expect(createOpencodeParser(ctx).push(lines(part('completed')), 2000).some((a) => a.type === 'tool.start')).toBe(true)
   })
 
   it('maps an opencode search to a folder touch and names the folder in its label', () => {
@@ -842,6 +871,14 @@ describe('agy parser', () => {
     )
     expect(out[0]).toMatchObject({ tool: 'plan', label: 'task status task-9' })
     expect(out[1]).toMatchObject({ tool: 'wait', label: 'wait 30s' })
+  })
+
+  it('drops a failed invoke_subagent and never shows a worker for it', () => {
+    const parser = createAgyParser({ ...ctx, agentKey: 'agy' })
+    const step = (state) => ({ event: 'step_update', step_update: { conversation_id: 'c1', step_index: 4, state, step_type: 'tool', tool_name: 'invoke_subagent', tool_info: { parameters: { Role: 'Worker' } } } })
+    parser.push(lines(step('ACTIVE')), 100)
+    const out = [...parser.push(lines(step('ERROR')), 200), ...parser.flush(300)]
+    expect(out.some((a) => a.type === 'agent.spawn')).toBe(false)
   })
 
   it('ends a child again after new work and ignores repeated idle listings', () => {

@@ -447,7 +447,7 @@ export function createHermesSessionsReader(options = {}) {
           for (const launch of laneCommandsFromShell(call.args?.command, cwd)) {
             options.onLaneCommand({
               ...launch, harness: 'hermes', session: root.id, at: calledAt,
-              call: `hermes:${id}:${launch.lane}:${(launch.briefs ?? []).join(',')}`,
+              call: `hermes:${info.id}:${row.id}:${id}:${launch.lane}:${(launch.briefs ?? []).join(',')}`,
             })
           }
         }

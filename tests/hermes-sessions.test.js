@@ -203,6 +203,26 @@ describe('the Hermes session reader', () => {
     expect(statusFrames(frames)[0].payload.runId).toMatch(/^ses-1:[0-9a-f]{8}:1$/)
   })
 
+  it('keys a lane launch by session, row and call id so a repeated call id keeps both launches', () => {
+    const { projectRoot, runsFolder, dbPath } = setup()
+    const launches = []
+    const reader = createHermesSessionsReader({
+      projectRoot, runsFolder, dbPath, quietMs: 30000, now: () => 5000, emit: () => {},
+      onLaneCommand: (launch) => launches.push(launch),
+    })
+    cleanups.push(() => reader.stop())
+    reader.tick()
+    addSession(dbPath, { id: 'ses-k', cwd: projectRoot })
+    addMessage(dbPath, { sessionId: 'ses-k', role: 'user', content: 'Go.', timestamp: 6000 })
+    for (const timestamp of [6001, 6002]) {
+      addMessage(dbPath, { sessionId: 'ses-k', role: 'assistant', calls: [call('terminal', { command: 'npm run run-lane -- codex P7' }, 'call_0')], timestamp })
+    }
+    reader.tick()
+    expect(launches).toHaveLength(2)
+    expect(new Set(launches.map((launch) => launch.call)).size).toBe(2)
+    expect(launches[0].call).toMatch(/^hermes:ses-k:\d+:call_0:codex:P7$/)
+  })
+
   it('reads only the rows above the last one seen', () => {
     const { projectRoot, runsFolder, dbPath } = setup()
     addSession(dbPath, { id: 'ses-1', cwd: projectRoot, startedAt: 4000, lastActivity: 7000 })

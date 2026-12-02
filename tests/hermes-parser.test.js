@@ -176,6 +176,13 @@ describe('the Hermes parser and its JSON call lines', () => {
     expect(unreadableLines('hermes', '  \u250a \ud83d\udcd6 read      strings.js  1.2s\n')).toEqual([])
   })
 
+  it('sends an explicit path outside the project to fileTouch instead of the local file with the same basename', () => {
+    const parser = createHermesParser(ctx)
+    const out = parser.push('  \u250a \ud83d\udcd6 read      C:/elsewhere/strings.js  1.2s\n', 10000)
+    expect(out[0].touches).toEqual([])
+    expect(out[0].label).not.toContain('src/strings.js')
+  })
+
   it('keeps a boxed read of a file named like an MCP tool a read', () => {
     const parser = createHermesParser(ctx)
     const out = parser.push('  \u250a \ud83d\udcd6 read      mcp_server_config.json  0.4s\n', 10000)

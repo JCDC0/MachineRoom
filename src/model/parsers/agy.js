@@ -178,6 +178,14 @@ export function createAgyParser(ctx) {
     }
   }
 
+  function failInvoke(id, time) {
+    const held = pending.get(id)
+    if (!held) return
+    pending.delete(id)
+    held.child.ended = true
+    if (held.child.spawned) out.push({ time, type: 'agent.end', agent: held.child.key, ok: false })
+  }
+
   function finishListedChildren(step, time) {
     for (const item of subagentList(step.tool_info?.output)) {
       if (typeof item?.conversationId !== 'string' || item.state !== 'idle') continue
@@ -219,7 +227,10 @@ export function createAgyParser(ctx) {
     out.push(credit(entry, toolEnd({ time, id, ok, ...(error ? { label: endLabel, error } : {}) })))
     calls.delete(id)
     started.delete(id)
-    if (step.tool_name === 'invoke_subagent') finishInvoke(step, id)
+    if (step.tool_name === 'invoke_subagent') {
+      if (step.state === 'ERROR') failInvoke(id, time)
+      else finishInvoke(step, id)
+    }
     if (isList) finishListedChildren(step, time)
   })
 

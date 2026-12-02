@@ -198,6 +198,13 @@ describe('Claude Code as a lane', () => {
     expect(entries[claudeLines.length - 1]).toMatchObject({ read: false })
   })
 
+  it('falls back to the boxed log when the Hermes session export yields no entries', () => {
+    const log = '  \u250a \ud83d\udcd6 read      strings.js  1.2s\n'
+    const record = { lane: 'hermes', startedAt: '2026-10-24T09:11:59.000Z', minutes: 1, exitCode: 0, killed: false }
+    const frames = framesFromRun({ harness: 'hermes', log, session: { messages: [] }, record })
+    expect(frames.some((frame) => frame.type === 'heartbeat.run.log')).toBe(true)
+  })
+
   it('builds the frames of a Claude log', () => {
     const log = claudeLines.join('\n')
     const record = { lane: 'claude', startedAt: '2026-10-24T09:11:59.000Z', minutes: 3, exitCode: 0, killed: false }
