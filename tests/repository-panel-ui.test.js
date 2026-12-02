@@ -147,6 +147,47 @@ describe('the Repository section', () => {
     })
   })
 
+  it('focuses the confirmation without trapping Tab and returns focus on Escape', async () => {
+    const client = makeClient()
+    await withDom(async ({ container, root, dom, window }) => {
+      await mount(root, { client, live: true })
+      const opener = buttonWithText(rowByName(container, 'feat/login'), 'Switch')
+      opener.focus()
+      await click(root, opener)
+      const confirm = container.querySelector('.mr-repo-confirm')
+      expect(dom.document.activeElement).toBe(confirm.querySelector('.mr-repo-confirm-btn.is-primary'))
+
+      buttonWithText(confirm, 'Cancel').focus()
+      const tab = { type: 'keydown', key: 'Tab' }
+      await act(async () => window.dispatchEvent(tab))
+      expect(tab.defaultPrevented).toBe(false)
+
+      await act(async () => window.dispatchEvent({ type: 'keydown', key: 'Escape' }))
+      expect(container.querySelector('.mr-repo-confirm')).toBeNull()
+      expect(dom.document.activeElement).toBe(opener)
+      expect(client.calls.switchBranch).toEqual([])
+    })
+  })
+
+  it('keeps the confirmation open on Escape while the branch switch is pending', async () => {
+    let resolveSwitch
+    const client = makeClient(gitState(), {
+      switchBranch: () => new Promise((resolve) => { resolveSwitch = resolve }),
+    })
+    await withDom(async ({ container, root, window }) => {
+      await mount(root, { client, live: true })
+      await click(root, buttonWithText(rowByName(container, 'feat/login'), 'Switch'))
+      await click(root, container.querySelector('.mr-repo-confirm-btn.is-primary'))
+      expect(container.querySelector('.mr-repo-confirm-text').textContent).toBe('Switch...')
+
+      await act(async () => window.dispatchEvent({ type: 'keydown', key: 'Escape' }))
+      expect(container.querySelector('.mr-repo-confirm')).not.toBeNull()
+
+      await act(async () => { resolveSwitch(gitState()) })
+      expect(container.querySelector('.mr-repo-confirm')).toBeNull()
+    })
+  })
+
   it('shows the bridge sentence when a switch is refused', async () => {
     const client = makeClient(gitState(), {
       switchBranch: async (payload) => {
@@ -215,7 +256,7 @@ describe('the Repository section', () => {
       await submit(root, container.querySelector('.mr-repo-form'))
 
       const form = container.querySelector('.mr-repo-form')
-      expect(form.querySelector('.mr-repo-error').textContent).toBe('That branch already exists.')
+      expect(form.querySelector('[role="alert"]').textContent).toBe('That branch already exists.')
       expect(container.querySelector('.mr-repo-confirm')).toBeNull()
       expect(client.calls.createBranch).toEqual([])
     })

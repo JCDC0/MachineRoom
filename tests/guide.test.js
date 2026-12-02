@@ -226,6 +226,33 @@ describe('confirm cards', () => {
 })
 
 describe('Guide card', () => {
+  it.each(['Skip', 'Escape'])('restores the opener when closed by %s', async (method) => {
+    await withDom(async ({ container, dom, root, window }) => {
+      dom.html.parentNode = dom.document
+      dom.document.parentNode = window
+      const opener = dom.document.createElement('button')
+      dom.body.appendChild(opener)
+      opener.focus()
+      const seenByHud = []
+      window.addEventListener('keydown', (event) => seenByHud.push(event.key))
+      await act(async () => {
+        root.render(createElement(Guide, { tour: false, onClose: () => root.render(null) }))
+      })
+      const next = buttonWithText(container, 'Next')
+      expect(dom.document.activeElement).toBe(next)
+      await act(async () => next.click())
+      expect(container.querySelector('.mr-guide-count').textContent).toBe('2 / 5')
+
+      await act(async () => {
+        if (method === 'Skip') buttonWithText(container, 'Skip').click()
+        else next.dispatchEvent({ type: 'keydown', key: 'Escape', bubbles: true })
+      })
+      expect(container.querySelector('.mr-guide')).toBeNull()
+      expect(dom.document.activeElement).toBe(opener)
+      expect(seenByHud).toEqual([])
+    })
+  })
+
   it('shows the first step with Next and Skip', () => {
     const html = renderToString(createElement(Guide, { initialStep: 0 }))
     expect(html).toContain('class="mr-guide-backdrop"')

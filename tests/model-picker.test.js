@@ -197,6 +197,7 @@ describe('ModelPicker', () => {
       })
       const trigger = container.querySelector('.mr-picker-trigger')
       expect(trigger.textContent).toContain('GPT-5')
+      expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
       await click(root, trigger)
 
       const rows = container.querySelectorAll('.mr-picker-row')
@@ -219,6 +220,53 @@ describe('ModelPicker', () => {
     })
   })
 
+  it('keeps the inline picker open on inside pointerdown and closes on outside pointerdown', async () => {
+    await withDom(async ({ container, dom, root }) => {
+      dom.html.parentNode = dom.document
+      const outside = dom.document.createElement('button')
+      dom.body.appendChild(outside)
+      await act(async () => {
+        root.render(createElement(ModelPicker, { inline: true, choices: CHOICES }))
+      })
+      const trigger = container.querySelector('.mr-picker-trigger')
+      expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+      await click(root, trigger)
+      const search = container.querySelector('.mr-picker-search')
+      await act(async () => {
+        search.dispatchEvent({ type: 'pointerdown', bubbles: true })
+      })
+      expect(container.querySelector('.mr-picker-pop')).not.toBeNull()
+      await act(async () => {
+        outside.dispatchEvent({ type: 'pointerdown', bubbles: true })
+      })
+      expect(container.querySelector('.mr-picker-pop')).toBeNull()
+    })
+  })
+
+  it('closes when focus leaves the picker and keeps focus on the new control', async () => {
+    await withDom(async ({ container, dom, root }) => {
+      const outside = dom.document.createElement('button')
+      dom.body.appendChild(outside)
+      await act(async () => {
+        root.render(createElement(ModelPicker, { choices: CHOICES }))
+      })
+      await click(root, container.querySelector('.mr-picker-trigger'))
+      const search = container.querySelector('.mr-picker-search')
+      const sort = container.querySelector('.mr-picker-sort')
+      await act(async () => {
+        sort.focus()
+        search.dispatchEvent({ type: 'focusout', relatedTarget: sort, bubbles: true })
+      })
+      expect(container.querySelector('.mr-picker-pop')).not.toBeNull()
+      await act(async () => {
+        outside.focus()
+        sort.dispatchEvent({ type: 'focusout', relatedTarget: outside, bubbles: true })
+      })
+      expect(container.querySelector('.mr-picker-pop')).toBeNull()
+      expect(dom.document.activeElement).toBe(outside)
+    })
+  })
+
   it('moves with the arrow keys and picks with Enter', async () => {
     const picked = []
     await withDom(async ({ container, root }) => {
@@ -227,21 +275,38 @@ describe('ModelPicker', () => {
           createElement(ModelPicker, {
             choices: CHOICES,
             details: DETAILS,
+            allowDefault: true,
             onChange: (id) => picked.push(id),
           })
         )
       })
       await click(root, container.querySelector('.mr-picker-trigger'))
       const search = container.querySelector('.mr-picker-search')
+      const list = container.querySelector('[role="listbox"]')
+      const activeId = () => search.getAttribute('aria-activedescendant')
+      const activeRow = () => list.querySelector('.mr-picker-row.is-active')
+      expect(list.id).toBeTruthy()
+      expect(search.getAttribute('aria-controls')).toBe(list.id)
+      expect(activeRow().textContent).toBe('Harness default')
+      expect(activeId()).toBeTruthy()
+      expect(activeId()).toBe(activeRow().id)
+      const defaultId = activeId()
       await type(root, search, 'model')
+      expect(activeId()).not.toBe(defaultId)
+      expect(activeId()).toBe(activeRow().id)
       await act(async () => {
         search.dispatchEvent({ type: 'keydown', key: 'ArrowDown', bubbles: true, cancelable: true })
       })
-      expect(container.querySelector('.mr-picker-row.is-active').textContent).toContain('Free Model')
+      expect(activeRow().textContent).toContain('Free Model')
+      expect(activeId()).toBeTruthy()
+      expect(activeId()).toBe(activeRow().id)
+      const freeId = activeId()
       await act(async () => {
         search.dispatchEvent({ type: 'keydown', key: 'ArrowDown', bubbles: true, cancelable: true })
       })
-      expect(container.querySelector('.mr-picker-row.is-active').textContent).toBe('model')
+      expect(activeRow().textContent).toBe('model')
+      expect(activeId()).toBe(activeRow().id)
+      expect(activeId()).not.toBe(freeId)
       await act(async () => {
         search.dispatchEvent({ type: 'keydown', key: 'Enter', bubbles: true, cancelable: true })
       })
@@ -314,7 +379,7 @@ describe('ModelPicker', () => {
       modelPins: () => pending,
       saveModelPins: async (payload) => { saved.push(payload) },
     }
-    await withDom(async ({ container, root }) => {
+    await withDom(async ({ container, dom, root }) => {
       await act(async () => {
         root.render(createElement(ModelPicker, { choices: CHOICES, details: DETAILS, client }))
       })
@@ -324,10 +389,36 @@ describe('ModelPicker', () => {
       await click(root, pin)
       expect(saved).toEqual([])
 
+      const sort = container.querySelector('.mr-picker-sort')
+      sort.focus()
       await act(async () => { resolvePins(['free/model', 'saved/hidden']) })
+      expect(dom.document.activeElement).toBe(sort)
       expect(container.querySelector('[aria-label="Pin GPT-5"]').hasAttribute('disabled')).toBe(false)
       await click(root, container.querySelector('[aria-label="Pin GPT-5"]'))
       expect(saved).toEqual([{ pins: ['free/model', 'saved/hidden', 'openai/gpt-5'] }])
+    })
+  })
+
+  it('restores the saved pins if an optimistic change fails to save', async () => {
+    let rejectSave
+    const client = {
+      modelPins: async () => ['free/model'],
+      saveModelPins: () => new Promise((resolve, reject) => { rejectSave = reject }),
+    }
+    await withDom(async ({ container, root }) => {
+      await act(async () => {
+        root.render(createElement(ModelPicker, { choices: CHOICES, details: DETAILS, client }))
+      })
+      await click(root, container.querySelector('.mr-picker-trigger'))
+      await settle()
+      await click(root, container.querySelector('[aria-label="Pin GPT-5"]'))
+      expect(container.querySelector('[aria-label="Unpin GPT-5"]').getAttribute('aria-pressed')).toBe('true')
+      await click(root, container.querySelector('[aria-label="Unpin Free Model"]'))
+      expect(container.querySelector('[aria-label="Unpin Free Model"]').getAttribute('aria-pressed')).toBe('true')
+      await act(async () => { rejectSave(new Error('Save failed')) })
+      expect(container.querySelector('[aria-label="Pin GPT-5"]').getAttribute('aria-pressed')).toBe('false')
+      expect(container.querySelector('[aria-label="Unpin Free Model"]').getAttribute('aria-pressed')).toBe('true')
+      expect(container.querySelector('[role="alert"]').textContent).toBe('The pin could not be saved.')
     })
   })
 

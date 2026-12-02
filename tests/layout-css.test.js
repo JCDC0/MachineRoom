@@ -45,6 +45,16 @@ function pixels(value) {
 }
 
 describe('shared panel controls', () => {
+  it('removes the audited dead selectors and keeps their shared live rules', () => {
+    const dead = /\.(?:hud-status-value|transport-lanes|endpoints-url|mr-family-indent|mr-model-(?:pop-head|search|group|choice[\w-]*)|hud-strip-settings|mr-ladder)(?![\w-])/
+    const sheet = parse(css)
+    sheet.walkRules((block) => {
+      expect(block.selector).not.toMatch(dead)
+    })
+    expect(rule('.transport-spend').display).toBe('none')
+    expect(sharedBlock(['.endpoints-meta', '.endpoints-note', '.endpoints-error'])).toBeDefined()
+  })
+
   it('uses the panel tokens, room palette and the two room fonts', () => {
     const sheet = parse(css)
     const roots = sheet.nodes.filter((node) => node.selector === ':root')

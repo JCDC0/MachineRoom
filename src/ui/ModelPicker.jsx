@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Chip } from './controls.jsx'
 import ModelRefresh from './ModelRefresh.jsx'
 import { modelName, normalizeModelChoices } from './modelRefresh.js'
@@ -238,8 +238,11 @@ export default function ModelPicker({
   const [pinError, setPinError] = useState('')
   const [loadedDetails, setLoadedDetails] = useState(() => new Map())
   const [active, setActive] = useState(0)
+  const rootRef = useRef(null)
   const searchRef = useRef(null)
   const triggerRef = useRef(null)
+  const pinSavePending = useRef(false)
+  const listId = useId()
   const hasDetails = Array.isArray(details) && details.length > 0
 
   const detailMap = useMemo(() => {
@@ -258,6 +261,11 @@ export default function ModelPicker({
     [showDefault, defaultText]
   )
   const rows = useMemo(() => pickerRows(choices, detailMap), [choices, detailMap])
+  const optionIds = useMemo(() => {
+    const ids = new Map(rows.map((row, index) => [row.id, `${listId}-${index}`]))
+    ids.set('', `${listId}-default`)
+    return ids
+  }, [rows, listId])
   const shown = useMemo(() => {
     const found = rows.find((row) => row.id === value) ?? null
     if (found || !cleanText(value)) return found
@@ -283,9 +291,28 @@ export default function ModelPicker({
   }, [active, flat.length])
 
   useEffect(() => {
+    if (open) searchRef.current?.focus()
+  }, [open])
+
+  const close = useCallback((restoreFocus = true) => {
+    setOpen(false)
+    setQuery('')
+    setPinError('')
+    if (restoreFocus) triggerRef.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    if (!open) return undefined
+    function onPointerDown(event) {
+      if (!rootRef.current?.contains(event.target)) close(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [open, close])
+
+  useEffect(() => {
     if (!open) return undefined
     let alive = true
-    if (searchRef.current?.focus) searchRef.current.focus()
     if (typeof client?.modelPins === 'function' && !pinsReady) {
       Promise.resolve()
         .then(() => client.modelPins())
@@ -315,13 +342,6 @@ export default function ModelPicker({
     }
   }, [open, client, hasDetails])
 
-  function close() {
-    setOpen(false)
-    setQuery('')
-    setPinError('')
-    triggerRef.current?.focus()
-  }
-
   function pick(row) {
     onChange(row.id)
     close()
@@ -333,20 +353,26 @@ export default function ModelPicker({
   }
 
   function togglePin(row) {
-    if (!pinsReady) return
+    if (!pinsReady || pinSavePending.current) return
     if (!pins.includes(row.id) && pins.length >= PIN_LIMIT) {
       setPinError('At most 200 models can be pinned.')
       return
     }
+    const previous = pins
     const next = cleanPickerPins(
       pins.includes(row.id) ? pins.filter((pin) => pin !== row.id) : [...pins, row.id]
     )
     setPins(next)
     setPinError('')
     if (typeof client?.saveModelPins === 'function') {
+      pinSavePending.current = true
       Promise.resolve()
         .then(() => client.saveModelPins({ pins: next }))
-        .catch(() => setPinError('The pin could not be saved.'))
+        .catch(() => {
+          setPins(previous)
+          setPinError('The pin could not be saved.')
+        })
+        .finally(() => { pinSavePending.current = false })
     }
   }
 
@@ -384,12 +410,19 @@ export default function ModelPicker({
   const triggerText = shown ? shown.name : allowDefault && placeholder === 'Choose a model' ? defaultText : placeholder
 
   return (
-    <div className={`mr-picker mr-model-field${inline ? ' is-inline' : ''}`} onKeyDown={onRootKey}>
+    <div
+      ref={rootRef}
+      className={`mr-picker mr-model-field${inline ? ' is-inline' : ''}`}
+      onKeyDown={onRootKey}
+      onBlur={(event) => {
+        if (open && !event.currentTarget.contains(event.relatedTarget)) close(false)
+      }}
+    >
       {!inline && label ? <span className="mr-side-field-label mono">{label}</span> : null}
       <div className="mr-model-row">
         {inline ? (
           <Chip id={id} ref={triggerRef} className="mr-picker-trigger hud-strip-model" label={label} value={triggerText}
-            aria-label={ariaLabel} aria-haspopup="listbox" open={open} title={triggerText} disabled={disabled}
+            aria-label={ariaLabel} aria-haspopup="dialog" open={open} title={triggerText} disabled={disabled}
             onClick={() => (open ? close() : setOpen(true))} />
         ) : <button
           type="button"
@@ -397,7 +430,7 @@ export default function ModelPicker({
           ref={triggerRef}
           className="mr-picker-trigger mono"
           aria-label={ariaLabel}
-          aria-haspopup="listbox"
+          aria-haspopup="dialog"
           aria-expanded={open}
           title={triggerText}
           disabled={disabled}
@@ -423,6 +456,8 @@ export default function ModelPicker({
               autoComplete="off"
               placeholder="Search models..."
               aria-label="Search models"
+              aria-controls={listId}
+              aria-activedescendant={optionIds.get(flat[active]?.id)}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={onSearchKey}
             />
@@ -440,9 +475,10 @@ export default function ModelPicker({
             </select>
             {inline && <ModelRefresh onRefresh={onRefresh} loading={loading} disabled={disabled || !canRefresh} />}
           </div>
-          <div className="mr-picker-list" role="listbox" aria-label={ariaLabel}>
+          <div id={listId} className="mr-picker-list" role="listbox" aria-label={ariaLabel}>
             {defaultRow ? (
               <div
+                id={optionIds.get(defaultRow.id)}
                 className={`mr-picker-row${active === 0 ? ' is-active' : ''}${value === '' ? ' is-current' : ''}`}
                 role="option"
                 aria-selected={value === ''}
@@ -471,6 +507,7 @@ export default function ModelPicker({
                   return (
                     <div
                       key={row.id}
+                      id={optionIds.get(row.id)}
                       className={`mr-picker-row${index === active ? ' is-active' : ''}${row.id === value ? ' is-current' : ''}`}
                       role="option"
                       aria-selected={row.id === value}

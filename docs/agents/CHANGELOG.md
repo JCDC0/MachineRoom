@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Close ModelPicker on outside click and focusout without focus theft and revert failed pin saves, add useDialogFocus to mobile Sessions modal and RepositoryPanel confirm, stack dialogFocus Tab traps, fix Notice and Guide Escape/focus handling, and remove confirmed dead CSS selectors (task P824).
 - Update GUIDE.md, HOUSE-RULES.md, OWNER.md and ARCHITECTURE.md for Docs Audit 8 Findings 1 to 23 (task P825).
 - Dispose replaced agent trail geometries, guard Bloom context creation and teardown, cap suspended-tab touch animations, release card/folderView caches on dispose, and tighten room marker and viewport dimension guards (task P823).
 - Use win32 path helpers in resolveBatchShim, configure repo-local git identity in run-failover tests, run npm run build before npm test in CI, and narrow the optional OpenCode skip guard in lane-env tests (task P821).

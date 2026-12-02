@@ -225,10 +225,12 @@ export default function Hud({
   const liveRunCountRef = useRef(null)
   const controlOpenRef = useRef(controlOpen)
   const helpRef = useRef(null)
+  const sessionsRef = useRef(null)
   const visibleLog = log.slice(-50)
   const logFollow = useLogFollow(logOpen, visibleLog.length)
   const lowerFollow = useLogFollow(wide && mode === 'replay', visibleLog.length)
   useDialogFocus(helpOpen, { containerRef: helpRef, openerSelector: 'hud-help-dialog' })
+  useDialogFocus(!wide && sessionsOpen, { containerRef: sessionsRef, openerSelector: 'mr-side-overlay' })
   const visibleShortcuts = client ? SHORTCUTS : SHORTCUTS.filter(([k]) => k !== 'C')
 
   const agents = (snapshot?.agents ?? []).map(({ key, name }) => ({ key, name }))
@@ -622,7 +624,7 @@ export default function Hud({
         setHelpOpen(false)
         setHealthOpen(false)
         setSettingsOpen(false)
-        setMenuOpen(false)
+        setMenuOpen(!wide && sessionsOpen)
         setSessionsOpen(false)
         return
       }
@@ -649,7 +651,7 @@ export default function Hud({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [client, chatAvailable, showChat, wide, logOpen])
+  }, [client, chatAvailable, showChat, wide, logOpen, sessionsOpen])
 
   function renderAgentRow(row, indent = 0) {
     const { agent, depth, number, group, visible } = row
@@ -1278,6 +1280,7 @@ export default function Hud({
       {!wide && sessionsOpen && (
         <div
           id="mr-side-overlay"
+          ref={sessionsRef}
           className="mr-side-overlay"
           role="dialog"
           aria-modal="true"
@@ -1288,7 +1291,10 @@ export default function Hud({
             <button
               type="button"
               className="mr-side-overlay-close"
-              onClick={() => setSessionsOpen(false)}
+              onClick={() => {
+                setMenuOpen(true)
+                setSessionsOpen(false)
+              }}
             >
               Close
             </button>
