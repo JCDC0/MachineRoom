@@ -142,6 +142,8 @@ describe('a pack starts the room', () => {
     }
     const env = childEnv(runsDir)
     env.MACHINEROOM_LANES_DIR = join(packageDir, 'docs', 'agents')
+    env.APPDATA ||= dirname(packageDir)
+    env.LOCALAPPDATA ||= dirname(packageDir)
     // A project run needs no git link back to this checkout, so the live lane worktrees cannot change the answer.
     const project = join(dirname(packageDir), 'project')
     mkdirSync(project, { recursive: true })
@@ -151,7 +153,7 @@ describe('a pack starts the room', () => {
       ['scripts/run-lane.mjs', 'opencode', '--project', project, '--task', 'Say hello.', '--dry-run'],
       { cwd: packageDir, env, encoding: 'utf8' },
     )
-    expect(laneResult.status).toBe(0)
+    expect(laneResult.status, laneResult.stderr).toBe(0)
     expect(laneResult.stderr).not.toContain('Cannot find module')
     expect(laneResult.stderr).not.toContain('ERR_MODULE_NOT_FOUND')
 

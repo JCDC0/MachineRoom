@@ -2306,6 +2306,7 @@ describe('the record of a project run on a git project', { timeout: 30000 }, () 
       runs,
       env: {
         TEMP: base,
+        npm_config_update_notifier: 'false',
         MACHINEROOM_RUNS: runs,
         MACHINEROOM_LANES_FILE: lanesFile,
         GIT_AUTHOR_NAME: 'MachineRoom Test',

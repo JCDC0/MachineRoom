@@ -16,6 +16,8 @@ jobs:
   check:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    env:
+      npm_config_update_notifier: 'false'
     strategy:
       fail-fast: false
       matrix:
