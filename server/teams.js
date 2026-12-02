@@ -9,7 +9,7 @@ import {
   writeActiveLanes,
   writeHiddenLanes,
 } from './active-lanes.js'
-import { labelsFileFor, readLabels, saveLabels } from './family.js'
+import { decodePathPart, labelsFileFor, readLabels, saveLabels } from './family.js'
 import { readProjectsFile } from './projects.js'
 import { readAllLanes, runsFolder as defaultRunsFolder } from './lanes-source.js'
 import { chatFileFor, ORCHESTRATOR_KEY } from './orchestrator.js'
@@ -227,7 +227,8 @@ export function createTeamsApi(options = {}) {
         sendJson(req, res, 403, { error: ORIGIN_TEAMS_PROBLEM })
         return true
       }
-      const name = decodeURIComponent(applyMatch[1])
+      const name = decodePathPart(applyMatch[1], req, res, sendJson)
+      if (name === null) return true
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {
@@ -319,7 +320,8 @@ export function createTeamsApi(options = {}) {
         sendJson(req, res, 403, { error: ORIGIN_TEAMS_PROBLEM })
         return true
       }
-      const name = decodeURIComponent(deleteMatch[1])
+      const name = decodePathPart(deleteMatch[1], req, res, sendJson)
+      if (name === null) return true
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {

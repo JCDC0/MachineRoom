@@ -261,6 +261,17 @@ describe('modelAllowed validation helper', () => {
 })
 
 describe('harness models bridge route and client', () => {
+  it('answers 400 for malformed encoding in the harness models route', async () => {
+    const runs = tempDir('bridge-runs-')
+    const bridge = createBridge({ port: 0, runsFolder: runs, lanesFile: null, lanesSource: { folder: runs, lanes: {}, pollMs: 50 } })
+    const started = await bridge.start()
+    cleanups.push(() => bridge.stop())
+    const baseUrl = `http://127.0.0.1:${started.port}`
+    const res = await fetch(`${baseUrl}/api/harnesses/%ZZ/models`, { headers: { origin: baseUrl } })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'The path has invalid encoding.' })
+  })
+
   it('serves GET /api/harnesses/:key/models through bridge and client', async () => {
     const runs = tempDir('bridge-runs-')
     const binDir = tempDir('bridge-bin-')

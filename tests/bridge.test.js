@@ -1062,12 +1062,13 @@ describe('the direct bridge command', () => {
         return listen.apply(this, args);
       };
       Server.prototype.close = function (done) {
-        return close.call(this, () => done(new Error('Test stop failure.')));
+        return close.call(this, () => done(new Error('Test stop failure with ${KEY}.')));
       };
     `
     const result = directBridge(['--import', `data:text/javascript,${encodeURIComponent(preload)}`], tempDir(), 0)
     expect(result.error).toBeUndefined()
     expect(result.status).toBe(1)
-    expect(result.stderr.trim()).toBe('The bridge could not stop: Test stop failure.')
+    expect(result.stderr).not.toContain(KEY)
+    expect(result.stderr.trim()).toMatch(/^The bridge could not stop: Test stop failure with \S+\.$/)
   }, SLOW_TEST_TIMEOUT_MS)
 })

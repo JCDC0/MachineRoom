@@ -425,7 +425,7 @@ function stdioSession(server, { timeoutMs, ceilingMs, spawnImpl = spawn, cwd = p
       children.add(child)
       child.once?.('close', () => children.delete(child))
     }
-    child?.stdin?.on?.('error', () => fail(MCP_START_PROBLEM))
+    child?.stdin?.on?.('error', () => fail(MCP_STOPPED_PROBLEM))
     child?.on?.('error', () => fail(MCP_START_PROBLEM))
     if (!child?.stdin || !child.stdout) {
       fail(MCP_START_PROBLEM)

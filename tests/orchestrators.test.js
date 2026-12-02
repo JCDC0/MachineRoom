@@ -396,6 +396,26 @@ describe('branchChanges', () => {
     expect(branchChanges({ project: worktree }, {}, { project })).toEqual(['server/x.js', 'src/ui/a.jsx'])
   })
 
+  it('does not run a repository fsmonitor hook while reading changes', () => {
+    const base = makeTempDir('mr-branch-')
+    cleanups.push(() => removeTempDir(base))
+    const project = join(base, 'project')
+    mkdirSync(project, { recursive: true })
+    writeFileSync(join(project, 'a.txt'), 'one\n')
+    git(project, ['init', '-b', 'trunk'])
+    git(project, ['config', 'user.email', 'test@example.com'])
+    git(project, ['config', 'user.name', 'Test'])
+    git(project, ['add', '.'])
+    git(project, ['commit', '-m', 'base'])
+    const marker = join(base, 'fsmonitor-ran')
+    const hook = join(base, 'fsmonitor-hook')
+    const slashed = (path) => path.split('\\').join('/')
+    writeFileSync(hook, `#!/bin/sh\necho ran > "${slashed(marker)}"\nexit 1\n`, { mode: 0o777 })
+    git(project, ['config', 'core.fsmonitor', slashed(hook)])
+    branchChanges({ project }, {}, { project })
+    expect(existsSync(marker)).toBe(false)
+  })
+
   it('reads only a lane own changes from the base commit its newest record names', () => {
     const base = makeTempDir('mr-branch-')
     cleanups.push(() => removeTempDir(base))
@@ -1020,6 +1040,20 @@ describe('the orchestrator registry', () => {
     const oldRig = await makeBridge(older)
     expect((await getJson(`${oldRig.url}/api/orchestrator`)).body.mode).toBe('bypass')
     expect(older.chat('orchestrator').mode).toBeUndefined()
+  })
+
+  it('answers 400 for malformed encoding in approval and session routes', async () => {
+    const rig = await makeBridge(makeBase())
+    const answers = await Promise.all([
+      pagePost(`${rig.url}/api/orchestrator/approvals/%ZZ`, { allow: true, confirmed: true }),
+      pagePost(`${rig.url}/api/orchestrator/sessions/%ZZ/open`, { confirmed: true }),
+      pagePost(`${rig.url}/api/orchestrator/sessions/%ZZ/delete`, { confirmed: true }),
+      getJson(`${rig.url}/api/orchestrator/sessions/%ZZ`),
+    ])
+    for (const answer of answers) {
+      expect(answer.status).toBe(400)
+      expect(answer.body).toEqual({ error: 'The path has invalid encoding.' })
+    }
   })
 
   it('keeps a mode the new harness lists and otherwise sets its default', async () => {

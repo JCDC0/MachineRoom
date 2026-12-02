@@ -597,7 +597,7 @@ describe('listMcpServerTools', () => {
     await Promise.resolve()
     expect(stdin.listenerCount('error')).toBeGreaterThan(0)
     stdin.emit('error', Object.assign(new Error('pipe closed'), { code: 'EPIPE' }))
-    expect(await answer).toEqual({ ok: false, problem: MCP_START_PROBLEM })
+    expect(await answer).toEqual({ ok: false, problem: MCP_STOPPED_PROBLEM })
   })
 
   it('reports a stdio server that exits before it answers', async () => {

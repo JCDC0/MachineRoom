@@ -8,6 +8,7 @@ import { readEndpoints } from './endpoints.js'
 import { readLanes, runsFolder as defaultRunsFolder } from './lanes-source.js'
 import { MODELS } from './model-list.js'
 import { endpointModels } from './models.js'
+import { decodePathPart } from './family.js'
 import { killTree } from './processTree.js'
 import { programPath } from './programPath.js'
 import { harnessByKey } from '../src/harnesses/index.js'
@@ -488,7 +489,8 @@ export function createHarnessModelsApi(options = {}) {
       return true
     }
 
-    const harness = decodeURIComponent(match[1])
+    const harness = decodePathPart(match[1], req, res, sendJson)
+    if (harness === null) return true
     if (!KNOWN_HARNESSES.includes(harness)) {
       sendJson(req, res, 404, { error: `The harness ${harness} was not found.` })
       return true
