@@ -156,5 +156,6 @@ describe('modeQuery', () => {
     expect(query).toBe('bridge=http%3A%2F%2F127.0.0.1%3A5174')
     expect(chooseRoute(at(query), saved, true).mode).toBe('live')
     expect(modeQuery('?recording=run-1', 'replay')).toBe('recording=run-1&replay')
+    expect(modeQuery('?fixture=demo&replay&bridge=http%3A%2F%2F127.0.0.1%3A5174', 'live')).toBe('bridge=http%3A%2F%2F127.0.0.1%3A5174')
   })
 })
