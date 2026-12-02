@@ -833,6 +833,44 @@ describe('the OpenCode session reader', () => {
     expect(frames[before].payload.runId).toMatch(runIdPattern('ses-drop', 3))
   })
 
+  it('does not replay sessions dropped from the forgotten cap and reads new messages from them', () => {
+    const { dir, dbPath } = makeDatabase()
+    const projectRoot = join(dir, 'project')
+    withDb(dbPath, (db) => {
+      db.exec('BEGIN')
+      const add = db.prepare('INSERT INTO session_v2 (id, directory, title, time_updated) VALUES (?, ?, ?, ?)')
+      const message = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)')
+      for (let i = 0; i < 203; i += 1) {
+        const id = `old-${i}`
+        add.run(id, projectRoot, 'Old work', 1001)
+        message.run(`${id}-user`, id, 'user', 1, 1000, 1000, '{}')
+        message.run(`${id}-idle`, id, 'idle', 2, 1001, 1001, '{"outcome":"succeeded"}')
+      }
+      db.exec('COMMIT')
+    })
+    const { reader, frames, clock } = startReader({ dbPath, projectRoot })
+    reader.tick()
+    expect(frames).toEqual([])
+
+    clock.value += 60 * 60 * 1000
+    reader.tick()
+    expect(reader.forgotten().size).toBe(200)
+    expect(reader.sessions().size).toBe(0)
+    const dropped = ['old-0', 'old-1', 'old-2'].find((id) => !reader.forgotten().has(id))
+    expect(dropped).toBeDefined()
+
+    const freshTime = clock.value + 1
+    addMessage(dbPath, { id: 'new-user', sessionId: dropped, type: 'user', seq: 3, time: freshTime })
+    withDb(dbPath, (db) => {
+      db.prepare('UPDATE session_v2 SET time_updated = ? WHERE id = ?').run(freshTime, dropped)
+    })
+    clock.value = freshTime
+    reader.tick()
+
+    expect(frames.map((frame) => frame.type)).toEqual(['heartbeat.run.queued', 'heartbeat.run.status'])
+    expect(frames[0].payload.runId).toMatch(runIdPattern(dropped, 3))
+  })
+
   it('asks session_v2 only for rows past the highest update time', () => {
     const { dir, dbPath } = makeDatabase()
     const projectRoot = join(dir, 'project')

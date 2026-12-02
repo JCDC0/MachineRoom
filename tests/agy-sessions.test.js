@@ -607,6 +607,70 @@ describe('the Antigravity session reader around the project', () => {
     expect(entry.held).toEqual([])
   })
 
+  it('cuts tool output before holding it for an undecided conversation', () => {
+    const { projectRoot, home, dbPath } = setup()
+    const reader = makeReader({ projectRoot, home, dbPath, frames: [] })
+    reader.tick()
+
+    const id = 'a6c01012'
+    addConversation(dbPath, { id })
+    const content = 'x'.repeat(2000)
+    writeTranscript(home, id, [generic(1, `${content}extra`), generic(2, { text: `${content}extra` })])
+    reader.tick()
+
+    const entry = reader.sessions().get(id)
+    expect(entry.decision).toBe('unknown')
+    expect(entry.held.map((line) => line.content)).toEqual([content, undefined])
+  })
+
+  it('clears the whole tree at twenty paths without a project majority', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const top = 'a6c01013'
+    const worker = 'a6c01014'
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, frames })
+    reader.tick()
+
+    addConversation(dbPath, { id: top })
+    addConversation(dbPath, { id: worker, parent: top, depth: 1 })
+    const reads = (folder, count) => Array.from({ length: count }, (_, i) => readCall(join(folder, `file-${i}.js`)))
+    writeTranscript(home, top, [userInput(0), planner(1, reads(join(base, 'other'), 10))])
+    writeTranscript(home, worker, [planner(1, reads(projectRoot, 9))])
+    reader.tick()
+
+    const root = reader.sessions().get(top)
+    const child = reader.sessions().get(worker)
+    expect(root.pathCount).toBe(19)
+    expect(root.decision).toBe('unknown')
+    expect(root.held).toHaveLength(2)
+    expect(child.held).toHaveLength(1)
+
+    appendTranscript(home, worker, [planner(2, reads(projectRoot, 1)), planner(3, reads(projectRoot, 2))])
+    reader.tick()
+    reader.tick()
+
+    expect(root.pathCount).toBe(20)
+    expect(root.decision).toBe('outside')
+    expect(root.held).toEqual([])
+    expect(child.held).toEqual([])
+    expect(frames).toEqual([])
+  })
+
+  it('keeps a running root outside when its startup lookback has twenty outside paths', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, frames })
+    const id = 'a6c01015'
+    addConversation(dbPath, { id })
+    const outside = Array.from({ length: 20 }, (_, i) => readCall(join(base, 'other', `file-${i}.js`)))
+    writeTranscript(home, id, [planner(1, outside)])
+    reader.tick()
+
+    expect(reader.sessions().get(id).decision).toBe('outside')
+    expect(reader.sessions().get(id).held).toEqual([])
+    expect(frames).toEqual([])
+  })
+
   it('lets a child conversation decide for the top', () => {
     const { projectRoot, home, dbPath } = setup()
     const frames = []

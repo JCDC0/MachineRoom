@@ -158,6 +158,7 @@ export function createOpencodeSessionsReader(options = {}) {
     if (!row || typeof row.id !== 'string') return false
     const previous = knownRows.get(row.id)
     if (hasTimeUpdated && previous && previous.time_updated === row.time_updated) return false
+    if (previous?.resumeSince !== undefined) row.resumeSince = previous.resumeSince
     knownRows.set(row.id, row)
     return true
   }
@@ -464,13 +465,14 @@ export function createOpencodeSessionsReader(options = {}) {
       if (!info) {
         info = {
           handled: new Map(),
-          since: forgottenEntry ? forgottenEntry.since : (dbExistedAtStart ? -1 : startupAt),
+          since: forgottenEntry?.since ?? sessionRow?.resumeSince ?? (dbExistedAtStart ? -1 : startupAt),
           rootId,
           lastSeen: at,
           lastPolled: 0,
           lastSessionUpdated: sessionRow?.time_updated ?? null,
         }
         sessions.set(id, info)
+        if (sessionRow) delete sessionRow.resumeSince
       }
       info.rootId = rootId
       const quiet = isQuiet(id, rootId, sessionRow, at)
@@ -504,6 +506,13 @@ export function createOpencodeSessionsReader(options = {}) {
       })
       while (forgotten.size > MAX_FORGOTTEN) {
         const oldest = forgotten.keys().next().value
+        const dropped = forgotten.get(oldest)
+        const row = knownRows.get(oldest)
+        if (row) {
+          row.resumeSince = Number.isFinite(row.time_updated)
+            ? Math.max(dropped.since, row.time_updated + 1)
+            : dropped.since
+        }
         forgotten.delete(oldest)
       }
     }

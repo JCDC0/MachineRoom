@@ -14,6 +14,7 @@ const AGENT = {
   role: null,
 }
 const DEFAULT_QUIET_MS = 30000
+const OPEN_CALL_QUIET_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_POLL_MS = 30 * 1000
 const READ_CHUNK = 64 * 1024
@@ -97,7 +98,9 @@ export function createClaudeSessionsReader(options = {}) {
   const listFolder = typeof options.listFolder === 'function' ? options.listFolder : (dir) => readdirSync(dir, { withFileTypes: true })
   const listProjects = typeof options.listProjects === 'function' ? options.listProjects : (dir) => readdirSync(dir, { withFileTypes: true })
   const projectsRoot = join(home, '.claude', 'projects')
-  const projectSlug = claudeProjectSlug(projectRoot)
+  const ignoreSlugCase = process.platform === 'win32'
+  const slug = claudeProjectSlug(projectRoot)
+  const projectSlug = ignoreSlugCase ? slug.toLowerCase() : slug
   const sessions = new Map()
   const evicted = new Map()
   const forgotten = new Map()
@@ -156,7 +159,8 @@ export function createClaudeSessionsReader(options = {}) {
       const folders = []
       for (const entry of entries) {
         if (!entry.isDirectory()) continue
-        if (entry.name !== projectSlug && !entry.name.startsWith(`${projectSlug}-`)) continue
+        const name = ignoreSlugCase ? entry.name.toLowerCase() : entry.name
+        if (name !== projectSlug && !name.startsWith(`${projectSlug}-`)) continue
         folders.push(join(projectsRoot, entry.name))
       }
       projectFolders = folders
@@ -226,7 +230,15 @@ export function createClaudeSessionsReader(options = {}) {
     if (session.run?.open) endRun(session, 'succeeded')
     const at = now()
     session.number += 1
-    const run = { runId: `${session.id}:${token}:${session.number}`, seq: 0, startedAt: at, lastGrowth: at, open: true, session: session.id }
+    const run = {
+      runId: `${session.id}:${token}:${session.number}`,
+      seq: 0,
+      startedAt: at,
+      lastGrowth: at,
+      open: true,
+      openCalls: new Set(),
+      session: session.id,
+    }
     session.run = run
     send('heartbeat.run.queued', session, baseOf(run))
     send('heartbeat.run.status', session, {
@@ -244,6 +256,7 @@ export function createClaudeSessionsReader(options = {}) {
     const run = session.run
     if (!run?.open) return
     run.open = false
+    run.openCalls.clear()
     session.children.clear()
     const at = now()
     send('heartbeat.run.status', session, {
@@ -394,6 +407,10 @@ export function createClaudeSessionsReader(options = {}) {
     if (!run?.open) return
     run.lastGrowth = now()
     const kept = keptContent(content)
+    for (const item of kept) {
+      if (item.type === 'tool_use' && typeof item.id === 'string' && item.id) run.openCalls.add(item.id)
+      if (item.type === 'tool_result') run.openCalls.delete(item.tool_use_id)
+    }
     if (kept.length > 0) sendLine(session, run, json.type, kept, child ? callId : '')
     if (!child && json.type === 'assistant' && json.message?.stop_reason === 'end_turn') endRun(session, 'succeeded')
   }
@@ -528,7 +545,9 @@ export function createClaudeSessionsReader(options = {}) {
         }
         for (const child of session.children.values()) readChild(session, child)
         const run = session.run
-        if (run?.open && now() - run.lastGrowth >= quietMs) endRun(session, 'succeeded')
+        if (run?.open && now() - run.lastGrowth >= (run.openCalls.size > 0 ? OPEN_CALL_QUIET_MS : quietMs)) {
+          endRun(session, 'succeeded')
+        }
         if (!run?.open && now() - session.lastGrowth >= idleMs) {
           evictSession(id, session)
         }
