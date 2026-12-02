@@ -508,8 +508,11 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     hoverAt = 0
   }
   window.addEventListener('pointermove', onPointerMove)
+  function onPointerOut(event) {
+    if (!event?.relatedTarget) onPointerLeave()
+  }
   window.addEventListener('blur', onPointerLeave)
-  globalThis.document?.addEventListener?.('pointerleave', onPointerLeave)
+  window.addEventListener('pointerout', onPointerOut)
 
   rig.setClickHandler((event) => {
     const key = agentAt(event)
@@ -1947,7 +1950,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
       cssRenderer.domElement.removeEventListener('wheel', onCardWheel)
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('blur', onPointerLeave)
-      globalThis.document?.removeEventListener?.('pointerleave', onPointerLeave)
+      window.removeEventListener('pointerout', onPointerOut)
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored)
       renderer.dispose()

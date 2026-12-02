@@ -586,7 +586,7 @@ describe('the room takes the chosen top and the depth', () => {
   it('collapses an expanded callout when the pointer leaves the page or the window loses focus', async () => {
     const keys = ['a0', 'a1', 'a2', 'a3', 'a4']
     const { room, state } = await makeRoom(['src/a.js'], keys)
-    const listening = () => [windowListeners.get('blur')?.length ?? 0, documentListeners.get('pointerleave')?.length ?? 0]
+    const listening = () => [windowListeners.get('blur')?.length ?? 0, windowListeners.get('pointerout')?.length ?? 0]
     try {
       keys.forEach((key, index) => {
         apply(state, { time: 1000 + index * 100, type: 'tool.start', agent: key, id: `t${index}`, tool: 'read', label: `read ${index}`, touches: [] })
@@ -601,7 +601,10 @@ describe('the room takes the chosen top and the depth', () => {
       for (const fn of windowListeners.get('pointermove') ?? []) fn({ target: callout.children[0] })
       tick()
       expect(task.style.display).toBe('')
-      for (const fn of [...(documentListeners.get('pointerleave') ?? [])]) fn({})
+      for (const fn of [...(windowListeners.get('pointerout') ?? [])]) fn({ relatedTarget: {} })
+      tick()
+      expect(task.style.display).toBe('')
+      for (const fn of [...(windowListeners.get('pointerout') ?? [])]) fn({ relatedTarget: null })
       tick()
       expect(task.style.display).toBe('none')
 
