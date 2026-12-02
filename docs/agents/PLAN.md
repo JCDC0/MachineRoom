@@ -1,5 +1,14 @@
 # Plan
 
+## Next, as of 2026-12-03 Wave 3, Wave 4 and Review 88
+
+Landed `P815`, 5 December deep audits (`P816` to `P820`), Wave 3 (`P821` to `P826`), Dual Review 87 (`P827`, `P828`), Wave 4 (`P829` to `P831`), Review 87 fixes (`P832` to `P834`), Review 88 (`P835`), and Review 88 fixes (`0.1.424`). Visual check of Wave 3 UI passed on `127.0.0.1:5193` with 0 console errors.
+
+Next, in order:
+
+1. Pass the full push gate (`node scripts/test.mjs`, `npm run build`, `npm run pack-check`, `npm run history-audit -- --from origin/main`), push `main` to `origin`, and verify both Ubuntu and Windows CI pass.
+2. Next session: remaining deferred audit items (`P817` Finding 1 owner auth credential design with owner approval, `P817` Findings 4/9/13, and `P818` Findings 5/7 touching `Stage.jsx`).
+
 ## Next, as of 2026-12-02 Review 86 and Push
 
 Reviews 84A/84B (`P805`, `P806`), fixes (`P807` to `P810`), Review 85 (`P811`), Review 85 fixes (`P812`, `P813`), and Review 86 (`P814`, 0 High, 0 Medium, 1 Low edge) all landed cleanly on `main`.
