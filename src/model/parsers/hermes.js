@@ -141,13 +141,18 @@ export function createHermesParser(ctx) {
   const parentKey = ctx.agentKey ?? 'agent'
   const childPrefix = ctx.runToken ? `${parentKey}~${ctx.runToken}` : parentKey
 
+  function pruneAwaiting(time) {
+    for (const child of awaitingWorker) if (child.endedAt !== null && time > child.endedAt) awaitingWorker.delete(child)
+  }
+
   function childFor(json, time) {
     const marker = typeof json.agent === 'string' ? json.agent.trim() : ''
     if (marker === '') return null
     const known = children.get(marker)
     if (known) return known
+    pruneAwaiting(time)
     for (const child of awaitingWorker) {
-      if (time < child.startedAt || (child.endedAt !== null && time > child.endedAt)) continue
+      if (time < child.startedAt) continue
       awaitingWorker.delete(child)
       children.set(marker, child)
       return child
@@ -221,6 +226,7 @@ export function createHermesParser(ctx) {
     if (name === 'delegate_task') {
       const key = `${childPrefix}~${(spawned += 1)}`
       call.child = { key, startedAt: time, endedAt: null }
+      pruneAwaiting(time)
       awaitingWorker.add(call.child)
       out.push({ time, type: 'agent.spawn', agent: parentKey, child: key, name: shorten(goal || 'delegate', 40), label })
     }

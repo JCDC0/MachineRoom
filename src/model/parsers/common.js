@@ -12,18 +12,32 @@ export function shorten(text, limit = 72) {
   return flat.length > limit ? `${flat.slice(0, limit - 1)}~` : flat
 }
 
+export const LINE_TAIL_LIMIT = 1024 * 1024
+
 export function createLineReader(onLine) {
   let buffer = ''
+  let skipping = false
   return {
     push(chunk, time) {
+      if (skipping) {
+        const at = String(chunk).indexOf('\n')
+        if (at === -1) return
+        skipping = false
+        chunk = String(chunk).slice(at + 1)
+      }
       buffer += chunk
       const parts = buffer.split(/\r?\n/)
       buffer = parts.pop()
       for (const line of parts) if (line) onLine(line, time)
+      if (buffer.length > LINE_TAIL_LIMIT) {
+        buffer = ''
+        skipping = true
+      }
     },
     flush(time) {
       const rest = buffer
       buffer = ''
+      skipping = false
       if (rest) onLine(rest, time)
     },
   }

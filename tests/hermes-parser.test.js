@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { callPlace } from '../src/model/online.js'
 import { createHermesParser } from '../src/model/parsers/hermes.js'
+import { LINE_TAIL_LIMIT, createLineReader } from '../src/model/parsers/common.js'
 import { unreadableLines } from '../src/model/parsers/unreadable.js'
 import { apply, createState } from '../src/model/state.js'
 import { testContext } from './helpers.js'
@@ -217,5 +218,34 @@ describe('the Hermes parser and its JSON call lines', () => {
     expect(second[0]).toMatchObject({ type: 'tool.start', id: 'n3', tool: 'mcp', label: 'mcp node_repl js' })
     const other = fromListCall.push(line({ hermes: 'call', id: 'n4', name: 'mcp_playwright_browser_navigate', args: {} }), 16000)
     expect(other[0]).toMatchObject({ type: 'tool.start', id: 'n4', tool: 'mcp', label: 'mcp playwright browser_navigate' })
+  })
+})
+
+describe('Hermes and line reader bookkeeping limits', () => {
+  it('forgets a delegate result window once a later call passes it', () => {
+    const parser = createHermesParser(ctx)
+    const task = (id) => line({ hermes: 'call', id, name: 'delegate_task', args: { tasks: [{ goal: 'g' }] } })
+    parser.push(task('d1'), 10)
+    parser.push(line({ hermes: 'result', id: 'd1', ok: true }), 100)
+    parser.push(task('d2'), 200)
+    const out = parser.push(line({ hermes: 'call', id: 'w1', name: 'read_file', args: { path: 'src/math.js' }, agent: 'worker' }), 50)
+    expect(out.find((activity) => activity.type === 'agent.spawn')).toBeDefined()
+  })
+
+  it('drops an unbroken line over the cap through its newline and parses the next line', () => {
+    const seen = []
+    const reader = createLineReader((text) => seen.push(text))
+    reader.push('a'.repeat(LINE_TAIL_LIMIT + 1), 1)
+    reader.push('b'.repeat(10), 2)
+    reader.push('tail\nnext\n', 3)
+    expect(seen).toEqual(['next'])
+  })
+
+  it('keeps a split line that stays under the cap', () => {
+    const seen = []
+    const reader = createLineReader((text) => seen.push(text))
+    reader.push('a'.repeat(1000), 1)
+    reader.push('b\nc\n', 2)
+    expect(seen).toEqual([`${'a'.repeat(1000)}b`, 'c'])
   })
 })
