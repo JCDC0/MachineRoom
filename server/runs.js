@@ -573,6 +573,29 @@ function readLogTail(path) {
   }
 }
 
+function readLogBytes(path, start, end) {
+  let fd
+  try {
+    fd = openSync(path, 'r')
+    const buffer = Buffer.alloc(end - start)
+    let read = 0
+    while (read < buffer.length) {
+      const got = readSync(fd, buffer, read, buffer.length - read, start + read)
+      if (got <= 0) break
+      read += got
+    }
+    return buffer.subarray(0, read)
+  } catch {
+    return null
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
+  }
+}
+
 function conversationPrompt(record, tasksText) {
   if (typeof record?.task === 'string' && record.task.trim() !== '') return record.task
   const ids = Array.isArray(record?.briefs) ? record.briefs.filter((id) => typeof id === 'string' && id.trim() !== '') : []
@@ -645,7 +668,7 @@ function writeTimedCache(map, key, value, timestamp) {
   map.set(key, { value, at: timestamp })
 }
 
-export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand, sendJson, readJsonBody, notify = () => {}, orchestrators = () => null, lanesSource = () => null, lanesFile = '', runsFolder = '', activeLanes = null, isLaneActive = null, onMessage = () => {}, onRefusal = null, platform = process.platform, list = listProcesses, listAsync = list === listProcesses ? listProcessesAsync : async (options) => list(options), stat = statSync, readFile = readFileSync, summarize = summarizeRun, resolvePath = realPath, bridgeUrl = '', refreshModelDetails = () => {}, now = Date.now }) {
+export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand, sendJson, readJsonBody, notify = () => {}, orchestrators = () => null, lanesSource = () => null, lanesFile = '', runsFolder = '', activeLanes = null, isLaneActive = null, onMessage = () => {}, onRefusal = null, platform = process.platform, list = listProcesses, listAsync = list === listProcesses ? listProcessesAsync : async (options) => list(options), stat = statSync, summarize = summarizeRun, resolvePath = realPath, bridgeUrl = '', refreshModelDetails = () => {}, now = Date.now }) {
   let resolvedRoot = projectRoot ? resolvePath(projectRoot) : ''
   const resolvedBriefs = briefsDir ? resolve(briefsDir) : resolvedRoot ? join(resolvedRoot, 'docs', 'agents') : ''
   const laneFile = lanesFile ? resolve(lanesFile) : join(lanesFolder(), 'lanes.json')
@@ -1110,41 +1133,37 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       return null
     }
     const cached = touchedCache.get(resolvedLog)
-    if (
-      cached &&
-      cached.size === info.size &&
-      cached.mtimeMs === info.mtimeMs &&
-      cached.harness === harness &&
-      cached.worktree === worktree
-    ) {
+    const same = cached && cached.harness === harness && cached.worktree === worktree && cached.ino === (info.ino ?? null)
+    if (same && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
       return cached.partial ? Object.assign([...cached.touched], { partial: true }) : [...cached.touched]
     }
-    let text
+    const grow = same && !cached.cut && info.size >= cached.offset && info.mtimeMs >= cached.mtimeMs
+    const offset = grow ? cached.offset : 0
+    const bytes = readLogBytes(resolvedLog, offset, info.size)
+    if (!bytes) {
+      touchedCache.delete(resolvedLog)
+      return null
+    }
+    const lineEnd = bytes.lastIndexOf(10) + 1
+    let done
+    let tail
     try {
-      text = readFile(resolvedLog, 'utf8')
+      done = lineEnd > 0 ? summarize({ harness, log: bytes.subarray(0, lineEnd).toString('utf8'), worktree }) : { written: [] }
+      tail = lineEnd < bytes.length ? summarize({ harness, log: bytes.subarray(lineEnd).toString('utf8'), worktree }) : { written: [] }
     } catch {
       touchedCache.delete(resolvedLog)
       return null
     }
-    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > CONVERSATION_LOG_BYTES) {
+    if (!Array.isArray(done?.written) || !Array.isArray(tail?.written)) {
       touchedCache.delete(resolvedLog)
       return null
     }
-    let summary
-    try {
-      summary = summarize({ harness, log: text, worktree })
-    } catch {
-      touchedCache.delete(resolvedLog)
-      return null
-    }
-    if (!Array.isArray(summary?.written)) {
-      touchedCache.delete(resolvedLog)
-      return null
-    }
+    const written = [...(grow ? cached.written : []), ...done.written]
+    const shellUnplaced = (grow ? cached.shellUnplaced : 0) + (done.shellUnplaced > 0 ? done.shellUnplaced : 0)
     const touched = []
     const seen = new Set()
     let cut = false
-    for (const raw of summary.written) {
+    for (const raw of [...written, ...tail.written]) {
       const safe = maskProfilePaths(maskKeys(String(raw ?? '')).text).trim()
       if (!safe || seen.has(safe)) continue
       if (touched.length >= LIVE_TOUCH_LIMIT) {
@@ -1154,9 +1173,14 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       seen.add(safe)
       touched.push(safe)
     }
-    const partial = summary.shellUnplaced > 0 || cut
+    const partial = shellUnplaced > 0 || tail.shellUnplaced > 0 || cut
     touchedCache.set(resolvedLog, {
       partial,
+      cut,
+      ino: info.ino ?? null,
+      offset: offset + lineEnd,
+      written,
+      shellUnplaced,
       size: info.size,
       mtimeMs: info.mtimeMs,
       harness,
@@ -1236,10 +1260,17 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     }
   }
 
+  function dropTicket(ticket) {
+    const held = laneTickets.get(ticket)
+    laneTickets.delete(ticket)
+    const registry = typeof orchestrators === 'function' ? orchestrators() : null
+    if (held && typeof registry?.endLaneTicket === 'function') registry.endLaneTicket(ticket, held.inbox)
+  }
+
   function finish(item) {
     if (running.get(item.entry.lane) !== item) return
     if (item.liveLogPath) touchedCache.delete(item.liveLogPath)
-    if (item.ticket && !item.interrupting) laneTickets.delete(item.ticket)
+    if (item.ticket && !item.interrupting) dropTicket(item.ticket)
     flushTail(item)
     running.delete(item.entry.lane)
     if (stopped) return
@@ -2021,13 +2052,13 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       const stopStartedAt = stopTarget === item.entry.lane ? item.entry.startedAt : readLockInfo(stopTarget).startedAt
       const stopResult = await stopRunningItem(item, stopTarget, stopStartedAt)
       if (stopped) {
-        laneTickets.delete(item.ticket)
+        dropTicket(item.ticket)
         return false
       }
       if (!stopResult.ok) {
         item.stopping = false
         item.interrupting = false
-        if (item.closed) laneTickets.delete(item.ticket)
+        if (item.closed) dropTicket(item.ticket)
         return false
       }
       if (stopTarget !== item.entry.lane && existsSync(join(recordsDir(), `${item.entry.lane}.lock`))) {
@@ -2059,7 +2090,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       notify({ topic: 'runs' })
       return true
     } catch {
-      if (item.closed) laneTickets.delete(item.ticket)
+      if (item.closed) dropTicket(item.ticket)
       return false
     } finally {
       activeInterrupts.delete(item.ticket)

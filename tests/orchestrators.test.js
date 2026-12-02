@@ -2798,6 +2798,32 @@ describe('a lane message mid-run', () => {
     expect(fifth.body).toEqual({ error: LANE_LIMIT_PROBLEM })
     writeFileSync(release, 'go\n')
   })
+
+  it('forgets a lane message ten minutes after its run ends', async () => {
+    const files = makeBase()
+    const { runnerCommand, calls, release } = holdLaneRunner(files)
+    let shift = 0
+    const rig = await makeBridge(files, { runnerCommand, now: () => Date.now() + shift })
+    const started = await pagePost(`${rig.url}/api/control/runs`, { lane: 'opencode', task: 'Fix the typo.', confirmed: true })
+    expect(started.status).toBe(202)
+    await waitFor(() => readLines(calls)[0], 15000, 'the lane runner')
+
+    const sent = await pagePost(`${rig.url}/api/orchestrator/messages`, { to: 'lane:opencode', text: 'Wait.', interrupt: false })
+    expect(sent.status).toBe(202)
+    const statusUrl = `${rig.url}/api/orchestrator/messages/status?id=${sent.body.id}`
+    const page = { headers: { origin: 'http://localhost:5173' } }
+    expect((await getJson(statusUrl, page)).status).toBe(200)
+
+    writeFileSync(release, 'go\n')
+    await waitFor(
+      async () => (await getJson(`${rig.url}/api/control/runs`)).body.running.length === 0,
+      15000,
+      'the run to end'
+    )
+    expect((await getJson(statusUrl, page)).status).toBe(200)
+    shift = 10 * 60 * 1000
+    expect((await getJson(statusUrl, page)).status).toBe(404)
+  })
 })
 
 describe('seat action lines on POST /api/orchestrator/ladder', () => {

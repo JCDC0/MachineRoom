@@ -4,7 +4,8 @@ import { request as httpRequest } from 'node:http'
 import { basename, join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FOLDER_SHAPE, createBridge, isAllowedHost, packTree, trimHistory } from '../server/index.js'
+import { readdir } from 'node:fs/promises'
+import { FOLDER_SHAPE, createBridge, isAllowedHost, packTree, readTree, trimHistory } from '../server/index.js'
 import { DEFAULT_ASSISTANT_MODEL } from '../server/assistant.js'
 import { saveLabels, topFileFor } from '../server/family.js'
 import { laneAgents } from '../server/lanes-source.js'
@@ -400,6 +401,10 @@ describe('the file tree', () => {
     mkdirSync(join(plainDir, 'src'), { recursive: true })
     mkdirSync(join(plainDir, 'node_modules', 'pkg'), { recursive: true })
     mkdirSync(join(plainDir, 'dist'), { recursive: true })
+    for (const skipped of ['.venv', 'target', 'build']) {
+      mkdirSync(join(plainDir, skipped), { recursive: true })
+      writeFileSync(join(plainDir, skipped, 'x.js'), '4\n')
+    }
     writeFileSync(join(plainDir, 'src', 'app.js'), '1\n')
     writeFileSync(join(plainDir, 'node_modules', 'pkg', 'x.js'), '2\n')
     writeFileSync(join(plainDir, 'dist', 'bundle.js'), '3\n')
@@ -409,6 +414,15 @@ describe('the file tree', () => {
     expect(plainTree.body.files).toEqual(['src/app.js'])
     expect(plainTree.body.created).toEqual([])
   }, SLOW_TEST_TIMEOUT_MS)
+
+  it('walks a plain folder with a listDir that answers a promise', async () => {
+    const dir = tempDir()
+    mkdirSync(join(dir, 'src', 'deep'), { recursive: true })
+    writeFileSync(join(dir, 'src', 'deep', 'b.js'), '1\n')
+    writeFileSync(join(dir, 'a.js'), '1\n')
+    const tree = await readTree(dir, { listDir: readdir, gitList: async () => null, gitWorkTree: async () => false })
+    expect(tree.files).toEqual(['a.js', 'src/deep/b.js'])
+  })
 
   it('answers GET /api/tree gzipped when the request names gzip', async () => {
     const dir = tempDir()
@@ -947,5 +961,13 @@ describe('the bridge with no sources', () => {
     const health = await getJson(`${url}/api/health`)
     expect(health.body).toMatchObject({ ok: true, lanes: false, sessions: false })
     expect((await getJson(`${url}/api/agents`)).body).toEqual([])
+  })
+
+  it('keeps the session source off when sessionsSource is false and MACHINEROOM_SESSIONS is 1', async () => {
+    const dir = tempDir()
+    const bridge = createBridge({ port: 0, projectRoot: dir, sessionsSource: false, env: { MACHINEROOM_SESSIONS: '1' } })
+    cleanups.push(() => bridge.stop())
+    const { url } = await bridge.start()
+    expect((await getJson(`${url}/api/health`)).body).toMatchObject({ sessions: false })
   })
 })

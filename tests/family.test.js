@@ -636,6 +636,33 @@ describe('Key slots: /api/keys, /api/keys/NAME/delete and readKey', () => {
     expect(keyFromFile(runsFolder, 'slot_a')).toBe('val_a')
   })
 
+  it('reads keys and labels saved with a byte order mark', () => {
+    const runsFolder = tempDir('mr-readkeys-bom-')
+    writeFileSync(join(runsFolder, 'keys.json'), `﻿${JSON.stringify({ slot_a: 'val_a' })}`)
+    expect(readKeys(runsFolder)).toEqual({ slot_a: 'val_a' })
+    const labels = join(runsFolder, 'labels.json')
+    writeFileSync(labels, `﻿${JSON.stringify({ opencode: 'Backend' })}`)
+    expect(readLabels(labels)).toEqual({ opencode: 'Backend' })
+  })
+
+  it('answers 500 and keeps a keys or labels file that does not parse', async () => {
+    const { url, projectRoot, runsFolder } = await startBridge()
+    const keysFile = join(runsFolder, 'keys.json')
+    const labelsFile = labelsFileFor(projectRoot, runsFolder)
+    writeFileSync(keysFile, '{ "slot_a": ')
+    writeFileSync(labelsFile, '{ "opencode": ')
+
+    const save = await request(`${url}/api/keys`, { method: 'POST', body: { name: 'OPENAI_KEY', value: 'secret-1', confirmed: true } })
+    expect(save.status).toBe(500)
+    const remove = await request(`${url}/api/keys/slot_a/delete`, { method: 'POST', body: { confirmed: true } })
+    expect(remove.status).toBe(500)
+    expect(readFileSync(keysFile, 'utf8')).toBe('{ "slot_a": ')
+
+    const label = await request(`${url}/api/family/label`, { method: 'POST', body: { id: 'opencode', label: 'Backend', confirmed: true } })
+    expect(label.status).toBe(500)
+    expect(readFileSync(labelsFile, 'utf8')).toBe('{ "opencode": ')
+  })
+
   it('ensures readKey and keyFromFile never disagree', () => {
     const runsFolder = tempDir('mr-readkeys-agree-')
     const file = join(runsFolder, 'keys.json')

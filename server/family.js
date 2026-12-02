@@ -76,18 +76,22 @@ export function labelsFileFor(projectRoot, runsFolder) {
   return join(runsFolder, `labels-${hash}.json`)
 }
 
-export function readLabels(file) {
+function readJsonFile(file, strict) {
   try {
-    if (!existsSync(file)) return {}
-    const text = readFileSync(file, 'utf8')
-    const parsed = JSON.parse(text)
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed.labels && typeof parsed.labels === 'object' ? parsed.labels : parsed
-    }
-    return {}
-  } catch {
-    return {}
+    if (!existsSync(file)) return null
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, ''))
+  } catch (error) {
+    if (strict) throw error
+    return null
   }
+}
+
+export function readLabels(file, { strict = false } = {}) {
+  const parsed = readJsonFile(file, strict)
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    return parsed.labels && typeof parsed.labels === 'object' ? parsed.labels : parsed
+  }
+  return {}
 }
 
 export function saveLabels(file, labels, { rename = renameSync } = {}) {
@@ -110,6 +114,8 @@ const SESSION_TOPS = Object.fromEntries(SESSION_HARNESSES.map((harness) => [harn
   label: harness.sessionName ?? `${harness.name} session`,
   harness: harness.key,
 }]))
+const LABELS_UNREADABLE_PROBLEM = 'The labels file could not be read, so it was not changed.'
+const KEYS_UNREADABLE_PROBLEM = 'The keys file could not be read, so it was not changed.'
 const TOP_KEY_PROBLEM = 'Choose orchestrator or a registered session as the top agent.'
 
 export function topFileFor(projectRoot, runsFolder) {
@@ -124,10 +130,6 @@ function readTopChoice(file) {
     }
   } catch {}
   return { top: ORCHESTRATOR_KEY, pinned: false }
-}
-
-export function readTop(file) {
-  return readTopChoice(file).top
 }
 
 function keysFileFor(runsFolder) {
@@ -164,15 +166,8 @@ function parseKeyMap(parsed) {
   return map
 }
 
-export function readKeys(runsFolder) {
-  const file = keysFileFor(runsFolder)
-  try {
-    if (!existsSync(file)) return {}
-    const text = readFileSync(file, 'utf8')
-    return parseKeyMap(JSON.parse(text))
-  } catch {
-    return {}
-  }
+export function readKeys(runsFolder, { strict = false } = {}) {
+  return parseKeyMap(readJsonFile(keysFileFor(runsFolder), strict))
 }
 
 export function saveKeys(runsFolder, keys, { rename = renameSync } = {}) {
@@ -205,7 +200,7 @@ export function keyFromFile(runsFolder, name) {
 }
 
 export function writeKey(runsFolder, name, value) {
-  const keys = readKeys(runsFolder)
+  const keys = readKeys(runsFolder, { strict: true })
   keys[name] = value
   saveKeys(runsFolder, keys)
 }
@@ -665,7 +660,13 @@ export function createFamilyApi(options = {}) {
       }
 
       const file = labelsFileFor(projectRoot, runsDir)
-      const labels = readLabels(file)
+      let labels
+      try {
+        labels = readLabels(file, { strict: true })
+      } catch {
+        sendJson(req, res, 500, { error: LABELS_UNREADABLE_PROBLEM })
+        return true
+      }
       labels[id] = label
       saveLabels(file, labels)
 
@@ -709,7 +710,12 @@ export function createFamilyApi(options = {}) {
           return true
         }
 
-        writeKey(runsDir, name, value)
+        try {
+          writeKey(runsDir, name, value)
+        } catch {
+          sendJson(req, res, 500, { error: KEYS_UNREADABLE_PROBLEM })
+          return true
+        }
 
         if (typeof notify === 'function') {
           notify({ topic: 'family' })
@@ -742,7 +748,13 @@ export function createFamilyApi(options = {}) {
         return true
       }
 
-      const keys = readKeys(runsDir)
+      let keys
+      try {
+        keys = readKeys(runsDir, { strict: true })
+      } catch {
+        sendJson(req, res, 500, { error: KEYS_UNREADABLE_PROBLEM })
+        return true
+      }
       if (!Object.hasOwn(keys, name)) {
         sendJson(req, res, 404, { error: `The key ${name} was not found.` })
         return true

@@ -120,6 +120,11 @@ function prepare(options) {
   return dist
 }
 
+function sessionsOption(options) {
+  if (options.noSessions === true) return false
+  return options.sessions === true ? true : undefined
+}
+
 async function startRoom(options, dist, { block = false } = {}) {
   let bridge
   let info
@@ -132,7 +137,7 @@ async function startRoom(options, dist, { block = false } = {}) {
       port: activePort,
       staticDir: dist,
       lanesSource: options.lanes === true,
-      sessionsSource: options.sessions === true,
+      sessionsSource: sessionsOption(options),
       onOpenProject,
     })
     return bridge.start()
@@ -169,7 +174,7 @@ async function startRoom(options, dist, { block = false } = {}) {
       port: activePort,
       staticDir: dist,
       lanesSource: options.lanes === true,
-      sessionsSource: options.sessions === true,
+      sessionsSource: sessionsOption(options),
       initialTree: options.initialTree,
       onOpenProject,
     })

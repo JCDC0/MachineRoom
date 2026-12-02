@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { createServer } from 'node:http'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   MCP_ARGS_PROBLEM,
   MCP_CALL_CONFIRM_PROBLEM,
@@ -187,7 +187,9 @@ function fakeChild(handler, { split = false } = {}) {
       }
       return true
     },
-    end() {},
+    end() {
+      child.ended = true
+    },
   }
   child.killed = false
   child.kill = () => {
@@ -510,7 +512,29 @@ describe('listMcpServerTools', () => {
     })
     expect(call.written[1]).toEqual({ jsonrpc: '2.0', method: 'notifications/initialized' })
     expect(call.written[2]).toEqual({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
-    expect(call.child.killed).toBe(true)
+    expect(call.child.ended).toBe(true)
+  })
+
+  it('stops a stdio server two seconds after its session unless it exits first', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const spawnImpl = fakeSpawn(stdioResponder())
+      expect((await listMcpServerTools(STDIO_SERVER, { spawnImpl })).ok).toBe(true)
+      const lingering = spawnImpl.calls[0].child
+      expect(lingering.killed).toBe(false)
+      vi.advanceTimersByTime(1999)
+      expect(lingering.killed).toBe(false)
+      vi.advanceTimersByTime(1)
+      expect(lingering.killed).toBe(true)
+
+      expect((await listMcpServerTools(STDIO_SERVER, { spawnImpl })).ok).toBe(true)
+      const clean = spawnImpl.calls[1].child
+      clean.emit('exit', 0)
+      vi.advanceTimersByTime(2000)
+      expect(clean.killed).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reads a stdio answer split across data chunks', async () => {
@@ -576,7 +600,7 @@ describe('listMcpServerTools', () => {
     const spawnImpl = fakeSpawn(() => undefined)
     const answer = await listMcpServerTools(STDIO_SERVER, { spawnImpl, timeoutMs: 30 })
     expect(answer).toEqual({ ok: false, problem: MCP_TIMEOUT_PROBLEM })
-    expect(spawnImpl.calls[0].child.killed).toBe(true)
+    expect(spawnImpl.calls[0].child.ended).toBe(true)
   })
 
   it('turns a stdio JSON-RPC error into a problem', async () => {
@@ -676,7 +700,7 @@ describe('callMcpServerTool', () => {
       method: 'tools/call',
       params: { name: 'echo', arguments: { text: 'hi' }, _meta: { progressToken: expect.any(String) } },
     })
-    expect(call.child.killed).toBe(true)
+    expect(call.child.ended).toBe(true)
   })
 
   it('keeps a tool error result and uses an empty object for missing arguments', async () => {

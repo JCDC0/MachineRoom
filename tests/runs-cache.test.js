@@ -1,8 +1,11 @@
-import { appendFileSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { activeLanesFileFor, writeActiveLanes } from '../server/active-lanes.js'
 import { cachedRunRecords as cachedRunRecordsLaneCosts } from '../server/lane-costs.js'
-import { RUN_READ_CHUNK_BYTES, clearRunsCache, readAllRunRecords, readMainSubjects } from '../server/runs.js'
+import { RUN_READ_CHUNK_BYTES, clearRunsCache, createRunsApi, readAllRunRecords, readMainSubjects } from '../server/runs.js'
+import { summarizeRun } from '../src/briefs/run.js'
+import { waitFor } from './helpers/bridge.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
 const cleanups = []
@@ -220,5 +223,84 @@ describe('main subjects cache', () => {
     const next = await readMainSubjects({ now: () => time, run })
     expect(calls).toBe(2)
     expect(next).toEqual([{ hash: 'abcdef2', committedAt: '2026-11-21T00:00:00Z', subject: '0.1.402: Merge U167, the menu' }])
+  })
+})
+
+function writeLine(path, id) {
+  return `${JSON.stringify({ type: 'tool_use', part: { id, tool: 'write', state: { status: 'completed', input: { filePath: path } } } })}\n`
+}
+
+function writeHoldRunner(dir) {
+  const path = join(dir, 'hold-runner.mjs')
+  writeFileSync(
+    path,
+    [
+      "import { existsSync, writeFileSync } from 'node:fs'",
+      "import { join } from 'node:path'",
+      'const args = process.argv.slice(2)',
+      'if (args[0] === "--stop") process.exit(0)',
+      'const lane = args[0]',
+      'const value = (flag) => { const at = args.indexOf(flag); return at === -1 ? "" : args[at + 1] ?? "" }',
+      'const runs = process.env.MACHINEROOM_RUNS',
+      'const spec = JSON.parse(process.env.HOLD_SPEC)',
+      'writeFileSync(join(runs, `${spec.logName}.meta.json`), JSON.stringify({ lane, project: value("--project") }))',
+      'writeFileSync(join(runs, `${spec.logName}.log`), spec.logContent)',
+      'writeFileSync(join(runs, `${lane}.lock`), JSON.stringify({ pid: process.pid, folder: value("--project"), startedAt: value("--started-at"), log: `${spec.logName}.log` }) + "\\n")',
+      'while (!existsSync(spec.release)) await new Promise((done) => setTimeout(done, 25))',
+    ].join('\n')
+  )
+  return path
+}
+
+describe('live touched cache', () => {
+  it('summarizes only the appended bytes of a growing log and the whole log after it shrinks', async () => {
+    const base = tempDir('mr-touched-cache-')
+    const project = join(base, 'project')
+    const runs = join(base, 'runs')
+    const release = join(base, 'release')
+    mkdirSync(project, { recursive: true })
+    mkdirSync(runs, { recursive: true })
+    const lanesFile = join(base, 'lanes.json')
+    writeFileSync(lanesFile, JSON.stringify({ opencode: { name: 'OpenCode', cli: { harness: 'opencode', bin: 'opencode', model: 'm' } } }))
+    writeActiveLanes(activeLanesFileFor(project, runs), ['opencode'])
+    vi.stubEnv('HOLD_SPEC', JSON.stringify({ logName: 'opencode-grow', logContent: writeLine('src/a.js', 'w1'), release }))
+    cleanups.push(() => vi.unstubAllEnvs())
+    const summarize = vi.fn(summarizeRun)
+    let answer = null
+    const api = createRunsApi({
+      projectRoot: project,
+      briefsDir: base,
+      lanesFile,
+      runsFolder: runs,
+      runnerCommand: { file: process.execPath, args: [writeHoldRunner(base)] },
+      activeLanes: { isChosen: () => true, isLaneActive: () => true, isLaneHidden: () => false },
+      summarize,
+      sendJson: (_req, _res, status, body) => {
+        answer = { status, body }
+      },
+      readJsonBody: async () => ({ lane: 'opencode', task: 'Work.', allowDirty: true, confirmed: true }),
+    })
+    cleanups.push(() => {
+      writeFileSync(release, 'done')
+      api.stopAll()
+    })
+    const get = () => api.handle({ method: 'GET', headers: {} }, {}, new URL('http://127.0.0.1/api/control/runs'))
+    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/control/runs'))
+    await waitFor(async () => {
+      await get()
+      return Array.isArray(answer?.body?.running?.[0]?.touched)
+    }, { what: 'first touched answer' })
+    expect(answer.body.running[0].touched).toEqual(['src/a.js'])
+
+    const log = join(runs, 'opencode-grow.log')
+    appendFileSync(log, writeLine('src/b.js', 'w2'))
+    await get()
+    expect(answer.body.running[0].touched).toEqual(['src/a.js', 'src/b.js'])
+    expect(summarize.mock.calls.at(-1)[0].log).toBe(writeLine('src/b.js', 'w2'))
+
+    writeFileSync(log, writeLine('src/c.js', 'w3'))
+    await get()
+    expect(answer.body.running[0].touched).toEqual(['src/c.js'])
+    expect(summarize.mock.calls.at(-1)[0].log).toBe(writeLine('src/c.js', 'w3'))
   })
 })

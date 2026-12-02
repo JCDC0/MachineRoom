@@ -11,6 +11,7 @@ const MCP_SERVER_NAME_PATTERN = /^[a-zA-Z0-9_-]{1,40}$/
 export const MCP_LIST_TIMEOUT_MS = 8000
 export const MCP_CALL_TIMEOUT_MS = 15000
 export const MCP_CALL_CEILING_MS = 600000
+const CHILD_KILL_DELAY_MS = 2000
 const MCP_LIST_CACHE_MS = 60000
 
 export const MCP_NAME_PROBLEM = 'The MCP server name must be 1 to 40 letters, digits, dashes or underscores.'
@@ -285,9 +286,13 @@ function closeChild(child) {
   try {
     child.stdin?.end()
   } catch {}
-  try {
-    if (!killTree(child)) child.kill?.()
-  } catch {}
+  const timer = setTimeout(() => {
+    try {
+      if (!killTree(child)) child.kill?.()
+    } catch {}
+  }, CHILD_KILL_DELAY_MS)
+  timer.unref?.()
+  child.once?.('exit', () => clearTimeout(timer))
 }
 
 function isProgress(message, tokens) {
