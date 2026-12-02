@@ -126,7 +126,7 @@ function writeFakeHarnessHoldingStdout(project, mark, started, { holdMs = 8000 }
   ].join('\n'))
 }
 
-function writeFakeHangingResultHarness(project, started, { holdMs = 8000 } = {}) {
+function writeFakeHangingResultHarness(project, started, { holdMs = 8000, result = '{"event":"result","result":{"status":"SUCCESS"}}' } = {}) {
   const late = join(project, 'late.cjs')
   writeFileSync(late, [
     "const { writeFileSync } = require('node:fs')",
@@ -139,7 +139,7 @@ function writeFakeHangingResultHarness(project, started, { holdMs = 8000 } = {})
     "const { spawn } = require('node:child_process')",
     `const grandchild = spawn(process.execPath, [${JSON.stringify(late)}, ${JSON.stringify(project)}], { detached: true, stdio: [0, 1, 2], windowsHide: true })`,
     'grandchild.unref()',
-    "console.log('{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\"}}')",
+    `console.log(${JSON.stringify(result)})`,
     `setTimeout(() => {}, ${holdMs})`,
   ].join('\n'))
 }
@@ -167,6 +167,71 @@ function setup(prefix, laneKey = 'fake') {
   const env = { MACHINEROOM_LANES_FILE: lanesFile, MACHINEROOM_RUNS: runs, TEMP: base }
   return { base, project, worktree, runs, lane, lanesFile, env }
 }
+
+async function runFakeLane(prefix, options, write = (project, mark, started) => writeFakeHarness(project, mark, started)) {
+  const { project, runs, lane } = setup(prefix)
+  write(project, join(project, 'late.txt'), join(project, 'started.txt'))
+  const previous = process.env.MACHINEROOM_RUNS
+  process.env.MACHINEROOM_RUNS = runs
+  const lock = takeLaneLock(runs, 'fake', { worktree: project })
+  try {
+    const run = await startLane({
+      options: { lane: 'fake', ...options },
+      lane,
+      lanes: { fake: lane },
+      wanted: [],
+      prompt: 'Do it.',
+      logPath: join(runs, 'fake-exit.log'),
+      usageFile: join(runs, 'fake-exit.usage.json'),
+      name: 'fake-exit',
+      project,
+      task: 'Do it.',
+      lockPath: lock,
+    })
+    return { run, runs, child: readLaneLock(lock).child ?? 0, grandchild: readStartedPid(join(project, 'started.txt')) }
+  } finally {
+    releaseLaneLock(lock)
+    if (previous === undefined) delete process.env.MACHINEROOM_RUNS
+    else process.env.MACHINEROOM_RUNS = previous
+  }
+}
+
+describe('the runner reports how a harness really ended', () => {
+  it('returns a nonzero code for a run killed at the time limit', async () => {
+    const { run } = await runFakeLane('mr-run-limit-code-', { minutes: 0.02 })
+    expect(run.killed).toBe(true)
+    expect(run.code).not.toBe(0)
+  }, 40000)
+
+  it('returns a nonzero code when the harness hangs after a failed result line', async () => {
+    const result = '{"event":"result","is_error":true}'
+    const { run } = await runFakeLane('mr-run-failed-result-', { minutes: 1, closeTimeoutMs: 400 }, (project, mark, started) => writeFakeHangingResultHarness(project, started, { result }))
+    expect(run.code).not.toBe(0)
+  }, 40000)
+
+  it('gives up on a harness whose kill does not take hold and keeps its processes tracked', async () => {
+    vi.mocked(killTree).mockImplementation(() => {})
+    vi.mocked(listProcesses).mockImplementation(() => [])
+    let leaked = []
+    try {
+      const outcome = await Promise.race([
+        runFakeLane('mr-run-stuck-kill-', { minutes: 0.01, cleanupTimeoutMs: 300 }),
+        new Promise((settle) => setTimeout(() => settle('hung'), 20000)),
+      ])
+      expect(outcome).not.toBe('hung')
+      leaked = [outcome.child, outcome.grandchild]
+      expect(outcome.run.code).not.toBe(0)
+      expect(outcome.run.killed).toBe(true)
+    } finally {
+      vi.mocked(killTree).mockRestore()
+      vi.mocked(listProcesses).mockRestore()
+      for (const pid of leaked.filter((value) => value > 0)) {
+        try { process.kill(pid, 'SIGKILL') } catch {}
+      }
+      await new Promise((settle) => setTimeout(settle, 500))
+    }
+  }, 40000)
+})
 
 describe('a stopped lane stays stopped', () => {
   it('--stop kills the run, the harness and the grandchild before it writes', async () => {
