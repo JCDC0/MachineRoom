@@ -117,6 +117,22 @@ it('only picks on a primary pointer release and cancels interrupted drags', () =
   } finally { close() }
 })
 
+it('picks after a lost pointerup when the same pointer goes down again', () => {
+  const { rig, listeners, surfaceListeners, close } = openRig()
+  const pick = vi.fn()
+  const target = { closest: () => null }
+  const send = (type, event) => (listeners[type] ?? []).forEach((fn) => fn({ type, ...event }))
+  try {
+    rig.setClickHandler(pick)
+    surfaceListeners.pointerdown({ button: 0, pointerId: 1, target, clientX: 0, clientY: 0 })
+    send('pointermove', { pointerId: 1, clientX: 40, clientY: 40 })
+    surfaceListeners.pointerdown({ button: 0, pointerId: 1, target, clientX: 40, clientY: 40 })
+    send('pointerup', { pointerId: 1 })
+    expect(pick).toHaveBeenCalledTimes(1)
+    rig.dispose()
+  } finally { close() }
+})
+
 describe('camera rig yaw and pitch', () => {
   it('starts at the overview yaw and pitch', () => {
     const { rig, close } = openRig()

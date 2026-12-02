@@ -139,6 +139,15 @@ describe('a card with 60 items or fewer', () => {
     expect(cards.rowOutline('src', path)).toBeNull()
     cards.dispose()
   })
+  it('drops a row whose centre scrolled out of the list', () => {
+    const { cards, card } = setup(12)
+    const path = card.view.items[0].path
+    card.items.scrollTop = (ROW_H * 2) / 3
+    card.items.fire('scroll')
+    expect(cards.slotPosition('src', path, new THREE.Vector3()).equals(cards.center('src'))).toBe(true)
+    expect(cards.rowOutline('src', path)).toBeNull()
+    cards.dispose()
+  })
   it('keeps one row per item and no spacer', () => {
     const { cards, card } = setup(60)
     expect(card.virtual).toBe(false)

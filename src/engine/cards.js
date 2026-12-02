@@ -898,6 +898,7 @@ export function createCards(cssScene, options = {}) {
     const text = level >= 1 ? '' : String(level)
     card.occluder.visible = level > 0
     card.element.style.pointerEvents = level > 0 ? '' : 'none'
+    card.items.style.pointerEvents = level > 0 ? '' : 'none'
     if (card.lastOpacity !== text) {
       card.lastOpacity = text
       card.element.style.opacity = text
@@ -1162,7 +1163,7 @@ export function createCards(cssScene, options = {}) {
     if (!(rows > 0)) return out
     const scroll = Math.max(0, Number(card.items.scrollTop) || 0)
     const slot = index - scroll / ROW_H
-    if (slot <= -1 || slot >= rows) return out
+    if (slot < -0.5 || slot > rows - 0.5) return out
     const offset = rowOffset(rows, slot)
     out.addScaledVector(up, offset * card.scale)
     return out
@@ -1249,7 +1250,7 @@ export function createCards(cssScene, options = {}) {
     if (!(rows > 0)) return null
     const scroll = Math.max(0, Number(card.items.scrollTop) || 0)
     const slot = index - scroll / ROW_H
-    if (slot <= -1 || slot >= rows) return null
+    if (slot < -0.5 || slot > rows - 0.5) return null
     const scale = card.object.scale.x || card.scale || 1
     const cardH = card.height || cardHeight(rows)
     const offset = cardH / 2 - (HEAD_H + (slot + 0.5) * ROW_H)
