@@ -1,5 +1,14 @@
 # Plan
 
+## Next, as of 2026-12-02 afternoon
+
+Review 82 (`P787`, `claude` Opus) landed at `904bca65` (0 High, 0 Medium, 4 Low). Owner restored both Claude (`claude`, `claude2`, `claude3`) and GPT (`codex`, `codex2`, `codex3`) with restarted usage and no timer restrictions. Briefed a 6-lane parallel wave (`P788` `claude2`, `P789` `claude3` for Review 82 findings 1 to 4; `P790` `claude`, `P791` `codex`, `P792` `codex3`, `P793` `codex2` for a 4-way December deep audit). Nothing is pushed yet; standing push permission after full push gate.
+
+Next, in order:
+
+1. Merge Batch 4 (`P788`, `P789`), run Review 83 on `claude` Opus, pass the full push gate (`node scripts/test.mjs`, `npm run build`, `npm run pack-check`, `npm run history-audit -- --from origin/main`), push `main` to `origin`, and verify CI.
+2. Land the 4 December deep audits (`P790` to `P793`), triage findings, dispatch fix batches across Claude and Codex, review, gate, push, and verify CI.
+
 ## Next, as of 2026-12-01 night
 
 Batch 3 (`P786`, `P784`, `P785`) merged at `4d2091af`, closing all Review 81 findings. Visual check at 1536 by 864 (`scenario-i`) passed with 0 console errors. Review 82 (`P787`, `d711cb20..HEAD`) runs on `claude` (Opus 5.5, `--mode auto`). Nothing is pushed; standing push permission is active for tonight's session after the full push gate.
