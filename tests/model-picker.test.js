@@ -267,6 +267,24 @@ describe('ModelPicker', () => {
     })
   })
 
+  it('keeps the picker open when focus moves to a non-focusable spot inside the popover', async () => {
+    await withDom(async ({ container, dom, root }) => {
+      await act(async () => {
+        root.render(createElement(ModelPicker, { choices: CHOICES }))
+      })
+      await click(root, container.querySelector('.mr-picker-trigger'))
+      const search = container.querySelector('.mr-picker-search')
+      const pop = container.querySelector('.mr-picker-pop')
+      await act(async () => {
+        pop.focus()
+        search.dispatchEvent({ type: 'focusout', relatedTarget: dom.document.activeElement === pop ? pop : null, bubbles: true })
+      })
+      expect(pop.getAttribute('tabindex')).toBe('-1')
+      expect(dom.document.activeElement).toBe(pop)
+      expect(container.querySelector('.mr-picker-pop')).not.toBeNull()
+    })
+  })
+
   it('moves with the arrow keys and picks with Enter', async () => {
     const picked = []
     await withDom(async ({ container, root }) => {

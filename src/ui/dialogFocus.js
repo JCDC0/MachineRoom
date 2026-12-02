@@ -21,7 +21,7 @@ export function useDialogFocus(open, { containerRef = null, getInitialFocus = nu
   useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined
     const container = containerRef?.current ?? null
-    if (container) openDialogs.push(container)
+    if (container && trap) openDialogs.push(container)
     const active = document.activeElement ?? null
     let named = null
     try {
