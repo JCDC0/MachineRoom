@@ -473,6 +473,17 @@ export function resetRunState(state) {
   }
 }
 
+export function resetLive(pipeline, player, room) {
+  pipeline.reset()
+  resetRunState(player.state)
+  room?.reset(player.state)
+  player.addFiles([])
+}
+
+export function pathsKey(state) {
+  return `${state.files.size}:${state.dirs.size}:${state.fileVersion ?? 0}`
+}
+
 export function touchedFiles(activities) {
   const paths = []
   const seen = new Set()
@@ -741,10 +752,10 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
   }
 
   const fileCount = player.state.files.size
-  const dirCount = player.state.dirs.size
+  const treeKey = pathsKey(player.state)
   const assistantPathsRef = useRef({ key: '', player: null, paths: [] })
   function assistantPaths() {
-    const key = `${fileCount}:${dirCount}`
+    const key = pathsKey(player.state)
     const held = assistantPathsRef.current
     if (held.key !== key || held.player !== player) {
       assistantPathsRef.current = {
@@ -762,7 +773,7 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
       files: [...player.state.files.keys()],
       dirs: [...player.state.dirs.keys()],
     }
-  }, [inspector?.kind, player, data.tree.rootName, fileCount, dirCount])
+  }, [inspector?.kind, player, data.tree.rootName, treeKey])
   const timeline = useMemo(() => (live ? null : buildTimeline(data.activities, player.stamps, agents)), [live, data, player, agents])
   const log = useMemo(
     () => (timeline ? entriesUpTo(timeline.entries, snapshot.position) : liveLog),
@@ -1289,11 +1300,7 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
     }
     const handlers = {
       onStatus: (status) => player.setStatus(status),
-      onReset: () => {
-        pipeline.reset()
-        resetRunState(player.state)
-        player.addFiles([])
-      },
+      onReset: () => resetLive(pipeline, player, roomRef.current),
       onFrame: (frame) => {
         recorder?.push(frame)
         const activities = pipeline.push(frame)

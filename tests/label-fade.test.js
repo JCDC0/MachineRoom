@@ -53,6 +53,17 @@ describe('shownLabels', () => {
     expect(shownLabels(next, { below }).has('b')).toBe(false)
   })
 
+  it('holds a shown title against a lower pair when both titles were shown last frame', () => {
+    const both = new Set(['a', 'b'])
+    const at = (a, b) => {
+      const below = [agent('a', a, box(0, 100))]
+      return shownLabels([agent('a', a, box(300, 0)), agent('b', b, box(20, 105))], { below, shown: both }).has('b')
+    }
+    expect(at(501, 500)).toBe(true)
+    expect(at(500, 501)).toBe(true)
+    expect(at(470, 500)).toBe(false)
+  })
+
   it('breaks equal distances by key', () => {
     const shown = shownLabels([agent('b', 500, box(0, 0)), agent('a', 500, box(10, 0))])
     expect([...shown]).toEqual(['a'])

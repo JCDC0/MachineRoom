@@ -58,12 +58,16 @@ function describeFailure(error, connection) {
   return error.message
 }
 
-function syncUrl(mode) {
-  const params = new URLSearchParams(window.location.search)
+export function modeQuery(search, mode) {
+  const params = new URLSearchParams(search)
   if (mode === 'replay') params.set('replay', '')
-  else params.delete('replay')
+  else for (const key of ['replay', 'recording', 'tour', 'scale']) params.delete(key)
   params.delete('connect')
-  const query = params.toString().replace(/\b(replay|live)=(?=&|$)/g, '$1')
+  return params.toString().replace(/\b(replay|live)=(?=&|$)/g, '$1')
+}
+
+function syncUrl(mode) {
+  const query = modeQuery(window.location.search, mode)
   window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
 }
 
