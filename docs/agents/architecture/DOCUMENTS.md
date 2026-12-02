@@ -152,6 +152,7 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-12-ENGINE-LEAKS.md`: history. The P818 deep engine and model resource-leak audit by Codex GPT-6.2 Sol at `e6ca8b8d`, finding 0 High, 7 Medium and 7 Low issues, with Findings 1/2/3/4/6/10/13/14 briefed as P823 and model/Stage items queued for Wave 4.
 - `AUDIT-2026-12-UI-CSS.md`: history. The P819 deep UI accessibility, focus and dead-CSS audit by Claude Sonnet 5.5 at `e6ca8b8d`, finding 0 High, 3 Medium and 7 Low issues plus confirmed dead CSS selectors, briefed as P824.
 - `AUDIT-2026-12-TESTS-HEALTH.md`: history. The P820 deep test suite health audit by Codex GPT-6.1 Terra at `e6ca8b8d`, finding 0 High, 4 Medium and 1 Low issues, with Findings 1/2/5 briefed as P821 and Findings 3/4 queued for Wave 4.
+- `AUDIT-2026-12-REVIEW-87B.md`: history. The P828 Review 87B by Codex GPT-6.2 Sol of P815, P823 and the P822 orchestrator adjustments, finding 0 High, 1 Medium and 4 Low issues.
 - `AUDIT-2026-12-FLAKES-DEADCODE.md`: history. The P793 flake and dead-code audit by GPT-6.1 Terra, diagnosing the claude-sessions mtime flake, lane-send cleanup hazards, timer sleeps and two unused functions.
 - `AUDIT-2026-12-BACKEND.md`: history. The P790 deep backend audit by Claude Opus 5.5 across 15 server files, with 1 High, 5 Medium and 7 Low findings and proposed briefs Q1 to Q5.
 - `AUDIT-2026-12-ENGINE-UI.md`: history. The P791 deep engine and UI audit by GPT-6.2 Sol across 3D room, Stage, UI, CSS and sound, with 8 Medium and 6 Low findings and 9 proposed briefs.
