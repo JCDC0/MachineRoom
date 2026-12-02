@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Update CODE.md, LIVE.md, LIMITS.md, COMMANDS.md, ROOM.md and ACTIVITIES.md to match current code for Docs Audit 8 Findings 24 to 44 (task P826).
 - Add deep test suite health audit with orchestrator triage (task P820).
 - Add deep UI accessibility, focus and dead-CSS audit with orchestrator triage (task P819).
 - Add deep engine and model resource-leak audit with orchestrator triage (task P818).
