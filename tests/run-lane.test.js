@@ -12,7 +12,7 @@ import { claudeProjectSlug } from '../server/claude-sessions.js'
 import { briefProblems, briefWorktreeProblems, CHECK_COMMAND_COUNT_PROBLEM, CHECK_QUOTE_PROBLEM, CHECK_SHELL_PROBLEM, checkCommandLines, checkCommandProblem, commandFor, DEFAULT_MINUTES, filterRunsSince, laneCommandProblem, readinessLine, retryStartProblem, SINCE_PROBLEM, splitCheckCommand, startFailureText, worktreeFor, formatOutcomes, formatStats, formatSummary, laneLockPids, laneLockText, laneStats, laneStopProblem, laneWithOverrides, nextTestStep, parseRunArgs, projectRunGit, runListLine, runRecord, sessionToolLines, summarizeRun, UNATTENDED_NOTE, unattendedPrompt } from '../src/briefs/run.js'
 import { branchFor, briefFileList, parseBriefs } from '../src/briefs/briefs.js'
 import { harnessByKey } from '../src/harnesses/index.js'
-import { appendRunRecord, printCommand, printedRunsFolder, projectLockName, runnerCommitVersion, sessionStartedBy, startLane, takeProjectLock } from '../scripts/run-lane.mjs'
+import { appendRunRecord, printCommand, prepareWorktree, printedRunsFolder, projectLockName, resolveBatchShim, runnerCommitVersion, sessionStartedBy, startLane, takeProjectLock, worktreePlan } from '../scripts/run-lane.mjs'
 import { makeTempDir } from './helpers/tempRoot.js'
 
 const lanes = JSON.parse(readFileSync(new URL('../docs/agents/lanes.json', import.meta.url), 'utf8'))
@@ -2588,8 +2588,9 @@ describe('the runner commit', { timeout: 30000 }, () => {
       worktree,
       cli: { harness: 'codex', bin: process.execPath, model: 'fake/model', commits: 'runner' },
     }
+    let run
     try {
-      await startLane({
+      run = await startLane({
         options: { lane: 'test-codex', minutes: 1 },
         lane,
         lanes: {},
@@ -2605,7 +2606,7 @@ describe('the runner commit', { timeout: 30000 }, () => {
       else process.env.MACHINEROOM_RUNS = previousRuns
     }
     const records = readFileSync(join(runs, 'runs.jsonl'), 'utf8').trim().split(/\r?\n/).map((line) => JSON.parse(line))
-    return { worktree, log: readFileSync(join(runs, 'run.log'), 'utf8'), record: records[records.length - 1] }
+    return { worktree, run, log: readFileSync(join(runs, 'run.log'), 'utf8'), record: records[records.length - 1] }
   }
 
   it('commits only the brief files and names the rest in the log and the note', async () => {
@@ -2636,9 +2637,11 @@ describe('the runner commit', { timeout: 30000 }, () => {
     const base = makeTempDir('machine-room-runner-failure-')
     const brief = { id: 'T99', title: 'The runner commit', text: 'Do it.\n\nFiles: src/one.js\n' }
     try {
-      const { worktree, log, record } = await runFake(base, brief, (folder) => {
+      const { worktree, run, log, record } = await runFake(base, brief, (folder) => {
         gitIn(folder, ['branch', branchFor(brief)])
       })
+      expect(record.exitCode).toBe(0)
+      expect(run.code).toBe(1)
       expect(log).toContain('The runner could not commit the test-codex lane')
       expect(record.note).toContain('The runner could not commit the test-codex lane')
       expect(record.commits).toEqual([])
@@ -3721,5 +3724,57 @@ describe('project paths in run-lane output', { timeout: 30000 }, () => {
     } finally {
       rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
+  })
+})
+
+describe('worktree and launch checks of the runner', () => {
+  function repo(base) {
+    const project = join(base, 'project')
+    mkdirSync(project, { recursive: true })
+    const run = (args) => spawnSync(gitPath(), ['-c', 'user.name=MachineRoom Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: project, encoding: 'utf8', windowsHide: true })
+    run(['init', '-q', '-b', 'main'])
+    writeFileSync(join(project, 'README.md'), 'start\n')
+    run(['add', '-A'])
+    run(['commit', '-q', '-m', 'Start'])
+    return project
+  }
+
+  it('refuses a plain folder inside the checkout as a lane worktree', () => {
+    const base = makeTempDir('machine-room-plain-folder-')
+    try {
+      const project = repo(base)
+      mkdirSync(worktreeFor(project, 'codex'), { recursive: true })
+      expect(() => worktreePlan(project, 'codex')).toThrow(/not the top level of a linked git worktree/)
+    } finally {
+      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('runs the setup again on a clean worktree whose first setup failed', () => {
+    const base = makeTempDir('machine-room-setup-retry-')
+    try {
+      const project = repo(base)
+      const fail = `"${process.execPath}" -e "process.exit(3)"`
+      const pass = `"${process.execPath}" -e "require('fs').writeFileSync('setup-ran.txt','x')"`
+      expect(() => prepareWorktree(project, 'codex', { setup: fail })).toThrow(/worktree setup/)
+      const path = worktreeFor(project, 'codex')
+      expect(existsSync(join(path, 'setup-ran.txt'))).toBe(false)
+      prepareWorktree(project, 'codex', { setup: pass })
+      expect(existsSync(join(path, 'setup-ran.txt'))).toBe(true)
+      rmSync(join(path, 'setup-ran.txt'))
+      prepareWorktree(project, 'codex', { setup: pass })
+      expect(existsSync(join(path, 'setup-ran.txt'))).toBe(false)
+    } finally {
+      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('turns an npm batch shim into its node entry point and refuses other batch files', () => {
+    const shim = '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\pkg\\cli.js" %*\r\n'
+    const resolved = resolveBatchShim('C:\\bin\\tool.cmd', ['--x'], { platform: 'win32', read: () => shim })
+    expect(resolved.file).toBe(process.execPath)
+    expect(resolved.args).toEqual([join('C:\\bin', 'node_modules\\pkg\\cli.js'), '--x'])
+    expect(() => resolveBatchShim('C:\\bin\\other.cmd', [], { platform: 'win32', read: () => '@echo off\r\n' })).toThrow(/batch file/)
+    expect(resolveBatchShim('/bin/tool.cmd', ['a'], { platform: 'linux' })).toEqual({ file: '/bin/tool.cmd', args: ['a'] })
   })
 })

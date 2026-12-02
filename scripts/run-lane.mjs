@@ -690,6 +690,10 @@ export function worktreePlan(project, lane) {
   if (!stat.isDirectory()) throw new Error(`The worktree ${path} is not a folder.`)
   const worktreeGit = gitFolder(path)
   if (!worktreeGit.checkout) throw new Error(`The worktree ${path} is not a git worktree of the project.`)
+  const top = gitRead(path, ['rev-parse', '--show-toplevel']) || ''
+  let linked = false
+  try { linked = top !== '' && realPath(resolve(top)) === realPath(resolve(path)) && statSync(join(path, '.git')).isFile() } catch {}
+  if (!linked) throw new Error(`The folder ${path} is not the top level of a linked git worktree. Remove it or make the worktree with git.`)
   if (worktreeGit.commonDir !== projectGit.commonDir) throw new Error(`The worktree ${path} belongs to another project.`)
   if (worktreeChanges(path).length > 0) throw new Error(`The worktree ${path} has uncommitted changes. Commit or discard them first.`)
   return { path, made: false }
@@ -835,10 +839,15 @@ export function prepareWorktree(project, lane, { setup = '', copies = [] } = {})
     const moved = spawnSync(gitPath(), ['switch', '--detach', sha], { cwd: plan.path, encoding: 'utf8', windowsHide: true })
     if (moved.status !== 0) throw new Error(`Could not move the worktree ${plan.path} to the project's HEAD: ${String(moved.stderr ?? '').trim()}`)
   }
-  if (plan.made) copyWorktreeFiles(project, plan.path, copies)
-  const command = plan.made ? String(setup ?? '').trim() : ''
+  const gitDir = gitRead(plan.path, ['rev-parse', '--absolute-git-dir']) || ''
+  const pendingMarker = gitDir ? join(gitDir, 'machineroom-setup-pending') : ''
+  const fresh = plan.made || (pendingMarker !== '' && existsSync(pendingMarker))
+  if (fresh && pendingMarker !== '') writeFileSync(pendingMarker, 'setup not finished\n')
+  if (fresh) copyWorktreeFiles(project, plan.path, copies)
+  const command = fresh ? String(setup ?? '').trim() : ''
   if (command !== '') plan.worktreeSetup = runWorktreeSetup(plan.path, command)
   linkNodeModules(project, plan.path)
+  if (fresh && pendingMarker !== '') rmSync(pendingMarker, { force: true })
   return plan
 }
 
@@ -995,6 +1004,8 @@ function checkSpawn(command) {
   return cli ? { file: process.execPath, args: [cli, ...args] } : { file: program, args }
 }
 
+const CLEANUP_WAIT_MS = 10000
+
 function runTestCommand(command, cwd, minutes) {
   return new Promise((done) => {
     let child
@@ -1012,16 +1023,20 @@ function runTestCommand(command, cwd, minutes) {
       return
     }
     let killed = false
+    let giveUp = null
     const timer = setTimeout(() => {
       killed = true
-      killTree(child)
+      try { killTree(child) } catch {}
+      giveUp = setTimeout(() => done({ ok: false, code: null, killed: true, cleanupFailed: true }), CLEANUP_WAIT_MS)
     }, minutes * 60 * 1000)
     child.once('error', (error) => {
       clearTimeout(timer)
+      clearTimeout(giveUp)
       done({ ok: false, code: null, killed, error })
     })
     child.once('close', (code) => {
       clearTimeout(timer)
+      clearTimeout(giveUp)
       done({ ok: !killed && code === 0, code, killed })
     })
   })
@@ -1166,6 +1181,15 @@ function readTask(options) {
 
 const DEFAULT_CLOSE_TIMEOUT_MS = 30000
 
+function resultSucceeded(line) {
+  try {
+    const item = JSON.parse(line)
+    return item?.is_error !== true && !String(item?.subtype ?? '').startsWith('error')
+  } catch {
+    return false
+  }
+}
+
 export function isResultLine(line) {
   if (typeof line !== 'string' || !line.trim()) return false
   if (!line.includes('"result"')) return false
@@ -1177,8 +1201,17 @@ export function isResultLine(line) {
   return false
 }
 
+export function resolveBatchShim(file, args, { platform = process.platform, read = (path) => readFileSync(path, 'utf8') } = {}) {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(String(file ?? ''))) return { file, args }
+  let text = ''
+  try { text = read(file) } catch {}
+  const entry = /"%dp0%\\([^"]+\.(?:c|m)?js)"/i.exec(text)?.[1]
+  if (!entry) throw new Error(`The program ${file} is a batch file, which Windows cannot start directly. Set the lane's bin to the npm package's .js entry point or its native .exe.`)
+  return { file: process.execPath, args: [join(dirname(file), entry), ...args] }
+}
+
 export function laneSpawn({ command, minutes = DEFAULT_MINUTES, model = '', effort = '', mode } = {}) {
-  if (command?.transport !== 'acp') return { file: command?.file, args: command?.args ?? [], input: false }
+  if (command?.transport !== 'acp') return { ...resolveBatchShim(command?.file, command?.args ?? []), input: false }
   return { ...acpRunCommand({ command, minutes, model, effort, mode }), input: true }
 }
 
@@ -2523,7 +2556,9 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       : DEFAULT_CLOSE_TIMEOUT_MS
 
     let resultSeen = false
+    let resultOk = false
     let lineBuffer = ''
+    let cleanupTimer = null
     let closeTimer = null
     let harnessExited = false
     let harnessExitCode = null
@@ -2568,6 +2603,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       if (resultSeen) return
       if (isResultLine(line)) {
         resultSeen = true
+        resultOk = resultSucceeded(line)
         armCloseTimer()
       }
     }
@@ -2601,7 +2637,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
           child.stdin.destroy()
         } catch {}
       }
-      const exitCode = harnessExitCode !== null ? harnessExitCode : (child.exitCode ?? 0)
+      const exitCode = harnessExitCode !== null ? harnessExitCode : (child.exitCode ?? (resultSeen && resultOk ? 0 : 1))
       finish?.({ code: exitCode, leftoversStopped: true })
     }
 
@@ -2619,12 +2655,20 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     if (harness === 'hermes') sessionPoll = setInterval(refreshSession, 500).unref()
 
     let killed = false
+    let cleanupFailed = false
     let stopNote = ''
     const stopChild = (note) => {
       if (!child.pid || settled) return
       killed = true
       if (stopNote === '') stopNote = note
       sweep(child.exitCode === null && child.signalCode === null)
+      if (cleanupTimer === null) {
+        cleanupTimer = setTimeout(() => {
+          cleanupFailed = true
+          stopNote = `${stopNote}, cleanup did not finish`
+          finish?.({ code: 1 })
+        }, options?.cleanupTimeoutMs ?? CLEANUP_WAIT_MS)
+      }
     }
     const onInt = () => stopChild('stopped by SIGINT')
     const onTerm = () => stopChild('stopped by SIGTERM')
@@ -2650,6 +2694,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
           clearTimeout(closeTimer)
           closeTimer = null
         }
+        clearTimeout(cleanupTimer)
         done(value)
       }
 
@@ -2657,9 +2702,10 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
 
       child.once('exit', (code) => {
         harnessExited = true
-        harnessExitCode = code ?? 0
+        harnessExitCode = code ?? 1
         if (!resultSeen && isResultLine(lineBuffer.trim())) {
           resultSeen = true
+          resultOk = resultSucceeded(lineBuffer.trim())
         }
         armCloseTimer()
       })
@@ -2683,7 +2729,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     process.removeListener('exit', onExit)
     const finalSweep = sweep()
     if (lockPath && laneLockLog(lockText(lockPath)) === basename(logPath)) {
-      if (finalSweep.failed > 0) saveLaneProcessState(lockPath, basename(logPath), sweepWorktree, recorded)
+      if (finalSweep.failed > 0 || cleanupFailed) saveLaneProcessState(lockPath, basename(logPath), sweepWorktree, recorded)
       else rmSync(`${lockPath}.processes`, { force: true })
     }
     const totalStoppedLeftovers = extraStopped
@@ -2707,6 +2753,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       notes.push(text)
     }
     const note = notes.join('; ')
+    const finalCode = (killed || !commit.ok) && (result.code ?? 0) === 0 ? 1 : result.code ?? 1
     laneLog.flush()
     if (!logBroken) log.end()
     await logClosed
@@ -2910,7 +2957,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
           throw error
         }
         console.log(`The backup lane ${target} could not start (${errorCode(error)}), so the run stays failed.`)
-        return { code: result.code ?? 1, killed, record, startHead: projectStart.head, startBranch: projectStart.branch, keepGit: true }
+        return { code: finalCode, killed, record, startHead: projectStart.head, startBranch: projectStart.branch, keepGit: true }
       }
       if (fallbackRun) {
         if (deferredProject) {
@@ -2919,17 +2966,17 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
         }
         return fallbackRun
       }
-      if (deferredProject) return { code: result.code ?? 1, killed, record, startHead: projectStart.head, startBranch: projectStart.branch, keepGit: true }
+      if (deferredProject) return { code: finalCode, killed, record, startHead: projectStart.head, startBranch: projectStart.branch, keepGit: true }
       writeFailedRecord()
-      return { code: result.code ?? 1, killed }
+      return { code: finalCode, killed }
     }
     if (project && deferRecord) {
-      return { code: result.code ?? 1, killed, record, startHead: projectStart.head, startBranch: projectStart.branch }
+      return { code: finalCode, killed, record, startHead: projectStart.head, startBranch: projectStart.branch }
     }
     if (appendRunRecord(record)) console.log(`record: ${printedRunsFolder(runsFile())}`)
-    if (project) return { code: result.code ?? 1, killed }
+    if (project) return { code: finalCode, killed }
     recordRoom(record, toolLines, lanes)
-    return { code: result.code ?? 1, killed }
+    return { code: finalCode, killed }
   } finally {
     if (mcpConfigPath) {
       try {
