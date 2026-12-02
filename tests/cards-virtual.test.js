@@ -196,6 +196,17 @@ describe('a card with 61 items', () => {
     expect(card.rows).toHaveLength(rowWindow(61, 0, 8 * ROW_H).last)
     cards.dispose()
   })
+
+  it('drops a virtual row whose centre is just below the list', () => {
+    const { cards, card } = setup(61)
+    const path = card.view.items[4].path
+    card.items.scrollTop = ROW_H / 4
+    card.items.fire('scroll')
+    expect(card.drawn.has(path)).toBe(true)
+    expect(cards.slotPosition('src', path, new THREE.Vector3()).equals(cards.center('src'))).toBe(true)
+    expect(cards.rowOutline('src', path)).toBeNull()
+    cards.dispose()
+  })
 })
 
 describe('a view the card already holds', () => {
