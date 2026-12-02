@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -862,10 +862,11 @@ describe('POST /api/endpoints/quick', () => {
     expect(readKeys(runsDir)).toEqual({ shared: 'old-shared-value' })
   })
 
-  it('removes the temporary file when rename fails', () => {
+  it('removes the temporary file and keeps the old file when rename fails', () => {
     const runsDir = makeTempDir('mr-fallback-tmp-')
     cleanups.push(async () => removeTempDir(runsDir))
-    saveEndpoints(
+    writeFileSync(join(runsDir, 'endpoints.json'), '{"endpoints":[]}')
+    expect(() => saveEndpoints(
       runsDir,
       [{ name: 'OpenRouter', provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', keyName: 'k1', models: ['alpha'] }],
       {
@@ -875,8 +876,66 @@ describe('POST /api/endpoints/quick', () => {
           throw err
         },
       }
-    )
-    expect(existsSync(join(runsDir, 'endpoints.json'))).toBe(true)
-    expect(existsSync(join(runsDir, 'endpoints.json.tmp'))).toBe(false)
+    )).toThrow('EBUSY')
+    expect(readFileSync(join(runsDir, 'endpoints.json'), 'utf8')).toBe('{"endpoints":[]}')
+    expect(readdirSync(runsDir).filter((name) => name.endsWith('.tmp'))).toEqual([])
+  })
+})
+
+describe('model list hardening', () => {
+  function modelsApi(runsDir, answers, fetchImpl) {
+    return createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => null,
+      readKey: async () => 'sk-private-key-1',
+      fetchImpl,
+    })
+  }
+
+  function setup() {
+    const runsDir = makeTempDir('mr-models-hard-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    saveEndpoints(runsDir, [
+      { name: 'Local', provider: 'Custom', baseUrl: 'http://127.0.0.1:11434/v1', keyName: 'k', models: [] },
+    ])
+    return runsDir
+  }
+
+  const get = (api) => api.handle(
+    { method: 'GET', headers: { origin: 'http://localhost:5173' } },
+    {},
+    new URL('http://127.0.0.1/api/endpoints/Local/models'),
+  )
+
+  it('drops model entries that echo the request key', async () => {
+    const answers = []
+    const api = modelsApi(setup(), answers, async () => ({
+      ok: true,
+      json: async () => ({ data: [{ id: 'alpha' }, { id: 'beta', name: 'sk-private-key-1' }] }),
+    }))
+    await get(api)
+    expect(answers[0].body.models).toEqual(['alpha'])
+    expect(JSON.stringify(answers[0].body)).not.toContain('sk-private-key-1')
+  })
+
+  it('cancels a model list reply past the byte limit', async () => {
+    let cancelled = false
+    const chunk = new TextEncoder().encode('x'.repeat(1024 * 1024))
+    const answers = []
+    const api = modelsApi(setup(), answers, async () => ({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: async () => ({ done: false, value: chunk }),
+          cancel: async () => {
+            cancelled = true
+          },
+        }),
+      },
+    }))
+    await get(api)
+    expect(answers[0].status).toBe(502)
+    expect(cancelled).toBe(true)
   })
 })

@@ -1,6 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { decodePathPart, keyFromFile, writeKey } from './family.js'
+import { decodePathPart, keyFromFile, writeFileAtomic, writeKey } from './family.js'
 
 export const MAX_ENDPOINTS = 20
 export const MAX_ENDPOINT_MODELS = 1000
@@ -186,17 +186,7 @@ export function saveModelPins(runsFolder, pins, { rename = renameSync } = {}) {
   const file = modelPinsFile(runsFolder)
   mkdirSync(dirname(file), { recursive: true })
   const content = `${JSON.stringify({ pins: cleanModelPins(pins) }, null, 2)}\n`
-  const temporary = `${file}.tmp`
-  writeFileSync(temporary, content, 'utf8')
-  try {
-    rename(temporary, file)
-  } catch {
-    writeFileSync(file, content, 'utf8')
-  } finally {
-    try {
-      unlinkSync(temporary)
-    } catch {}
-  }
+  writeFileAtomic(file, content, { rename })
 }
 
 export function cleanEndpoint(draft) {
@@ -246,17 +236,7 @@ export function saveEndpoints(runsFolder, endpoints, { rename = renameSync } = {
   const file = endpointsFile(runsFolder)
   mkdirSync(dirname(file), { recursive: true })
   const content = `${JSON.stringify({ endpoints: endpoints.map((entry) => ({ ...entry, models: [...entry.models], modelDetails: Array.isArray(entry.modelDetails) ? entry.modelDetails.map((detail) => ({ ...detail })) : [] })) }, null, 2)}\n`
-  const temporary = `${file}.tmp`
-  writeFileSync(temporary, content, 'utf8')
-  try {
-    rename(temporary, file)
-  } catch {
-    writeFileSync(file, content, 'utf8')
-  } finally {
-    try {
-      unlinkSync(temporary)
-    } catch {}
-  }
+  writeFileAtomic(file, content, { rename })
 }
 
 function resolveEndpoint(runsFolder, name) {
@@ -287,6 +267,27 @@ function quickEndpointName(provider) {
   return text.replace(/[^A-Za-z0-9 _-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)
 }
 
+const MODELS_REPLY_LIMIT = 4 * 1024 * 1024
+const MODELS_TOO_LARGE_PROBLEM = 'The model list was too large.'
+
+class ReplyTooLarge extends Error {}
+
+async function readCappedText(reader) {
+  const decoder = new TextDecoder()
+  let text = ''
+  let bytes = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text
+    bytes += value?.length ?? 0
+    if (bytes > MODELS_REPLY_LIMIT) {
+      await reader.cancel().catch(() => {})
+      throw new ReplyTooLarge()
+    }
+    text += typeof value === 'string' ? value : decoder.decode(value, { stream: true })
+  }
+}
+
 async function fetchEndpointModelList(endpoint, key, { fetchImpl, timeoutMs }) {
   const headers = { accept: 'application/json' }
   if (key !== '') headers.authorization = `Bearer ${key}`
@@ -303,11 +304,13 @@ async function fetchEndpointModelList(endpoint, key, { fetchImpl, timeoutMs }) {
   if (!response.ok) return { status: 502, error: MODELS_FAILED_PROBLEM }
   let data
   try {
-    data = await response.json()
-  } catch {
+    data = response.body?.getReader ? JSON.parse(await readCappedText(response.body.getReader())) : await response.json()
+  } catch (error) {
+    if (error instanceof ReplyTooLarge) return { status: 502, error: MODELS_TOO_LARGE_PROBLEM }
     return { status: 502, error: MODELS_JSON_PROBLEM }
   }
-  return { models: modelIdsFromAnswer(data), modelDetails: modelDetailsFromAnswer(data) }
+  const list = modelListFromAnswer(data).filter((item) => key === '' || !JSON.stringify(item).includes(key))
+  return { models: modelIdsFromAnswer(list), modelDetails: modelDetailsFromAnswer(list) }
 }
 
 function modelListFromAnswer(data) {

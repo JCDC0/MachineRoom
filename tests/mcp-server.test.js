@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { createServer } from 'node:http'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -20,7 +20,10 @@ import {
   MCP_NOT_FOUND_PROBLEM,
   MCP_OFF_PROBLEM,
   MCP_PROTOCOL_VERSION,
+  MCP_RPC_DETAIL,
   MCP_RPC_PROBLEM,
+  MCP_TOO_LARGE_PROBLEM,
+  mcpChildEnv,
   MCP_SAVE_CONFIRM_PROBLEM,
   MCP_SERVER_PROBLEM,
   MCP_START_PROBLEM,
@@ -620,7 +623,7 @@ describe('listMcpServerTools', () => {
     const spawnImpl = fakeSpawn(stdioResponder({ initializeError: { message: 'No tools here' } }))
     expect(await listMcpServerTools(STDIO_SERVER, { spawnImpl })).toEqual({
       ok: false,
-      problem: `${MCP_RPC_PROBLEM} No tools here`,
+      problem: `${MCP_RPC_PROBLEM} ${MCP_RPC_DETAIL}`,
     })
   })
 
@@ -683,7 +686,7 @@ describe('listMcpServerTools', () => {
     const rpc = fakeFetch((message) => jsonResponse(rpcError(message.id, -32602, 'Bad params')))
     expect(await listMcpServerTools(HTTP_SERVER, { fetchImpl: rpc })).toEqual({
       ok: false,
-      problem: `${MCP_RPC_PROBLEM} Bad params`,
+      problem: `${MCP_RPC_PROBLEM} ${MCP_RPC_DETAIL}`,
     })
   })
 
@@ -1254,5 +1257,78 @@ describe('/api/mcp routes', () => {
     writeMcpServers(runsDir, [{ name: 'off', transport: 'http', url: 'http://127.0.0.1:1/mcp', enabled: false }])
     const tools = await pageGet(url, '/api/mcp/tools')
     expect(tools.body).toEqual({ ok: true, tools: [], errors: [] })
+  })
+})
+
+describe('hardening', () => {
+  it('gives a stdio child only runtime variables and its own env', async () => {
+    const spawnImpl = fakeSpawn(stdioResponder())
+    process.env.MR_BRIDGE_SECRET = 'bridge-only-value'
+    try {
+      await listMcpServerTools(STDIO_SERVER, { spawnImpl })
+    } finally {
+      delete process.env.MR_BRIDGE_SECRET
+    }
+    const env = spawnImpl.calls[0].options.env
+    expect(env.MR_BRIDGE_SECRET).toBeUndefined()
+    expect(env.FILES_DIR).toBe('room')
+    expect(mcpChildEnv({ A: '1' }, { PATH: 'p', Path: 'q', OTHER: 'x' })).toEqual({ PATH: 'p', Path: 'q', A: '1' })
+  })
+
+  it('masks configured secret values in tool output and keys', async () => {
+    const server = { ...STDIO_SERVER, env: { TOKEN: 'abc-private-123' } }
+    const callResult = { content: [{ type: 'text', text: 'saw abc-private-123 here' }], 'abc-private-123': 'field' }
+    const answer = await callMcpServerTool(server, 'read_file', {}, { spawnImpl: fakeSpawn(stdioResponder({ callResult })) })
+    expect(JSON.stringify(answer)).not.toContain('abc-private-123')
+    expect(answer.result.content[0].text).toBe('saw [key] here')
+  })
+
+  it('does not echo upstream RPC error text', async () => {
+    const rpc = fakeFetch((message) => jsonResponse(rpcError(message.id, -32602, 'bad token abc-private-123')))
+    expect(await listMcpServerTools(HTTP_SERVER, { fetchImpl: rpc })).toEqual({
+      ok: false,
+      problem: `${MCP_RPC_PROBLEM} ${MCP_RPC_DETAIL}`,
+    })
+  })
+
+  it('stops a stdio child that sends a line past the limit', async () => {
+    const spawnImpl = fakeSpawn(() => ({ jsonrpc: '2.0', id: 1, result: { pad: 'x'.repeat(500) } }))
+    const answer = await listMcpServerTools(STDIO_SERVER, { spawnImpl, replyLimit: 100 })
+    expect(answer).toEqual({ ok: false, problem: MCP_TOO_LARGE_PROBLEM })
+    expect(spawnImpl.calls[0].child.killed).toBe(true)
+  })
+
+  it('cancels an http reply that grows past the limit', async () => {
+    let cancelled = false
+    const chunk = new TextEncoder().encode('x'.repeat(60))
+    const fetchImpl = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      body: {
+        getReader: () => ({
+          read: async () => ({ done: false, value: chunk }),
+          cancel: async () => {
+            cancelled = true
+          },
+        }),
+      },
+    })
+    const answer = await listMcpServerTools(HTTP_SERVER, { fetchImpl, replyLimit: 100 })
+    expect(answer).toEqual({ ok: false, problem: MCP_TOO_LARGE_PROBLEM })
+    expect(cancelled).toBe(true)
+  })
+
+  it('writes the server list through a unique exclusive temp file and keeps the old file when rename fails', () => {
+    const dir = useTempDir('mr-mcp-atomic-')
+    const file = join(dir, 'mcp.json')
+    writeFileSync(file, '{"servers":[]}')
+    const temps = []
+    writeMcpServers(dir, [HTTP_SERVER], { rename: (from, to) => { temps.push(from); renameSync(from, to) } })
+    expect(temps[0]).toMatch(/mcp\.json\.\d+\.[0-9a-f]+\.tmp$/)
+    const before = readFileSync(file, 'utf8')
+    expect(() => writeMcpServers(dir, [], { rename: () => { throw new Error('EBUSY') } })).toThrow('EBUSY')
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toEqual([])
   })
 })
