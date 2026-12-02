@@ -1321,9 +1321,64 @@ describe('mr-agent', () => {
     const api = await startFakeApi((_body, index) => (index === 0 ? chatAnswer({ calls }) : chatAnswer({ text: 'Done.' })))
     const result = await runAgent({ folder, api, env: { MR_AGENT_CONTEXT_CHARS: '500' } })
     expect(result.code).toBe(0)
-    const results = api.calls[1].body.messages.filter((message) => message.role === 'tool')
+    const messages = api.calls[1].body.messages
+    expect(result.stderr).toContain(`The required context uses ${JSON.stringify(messages).length} characters, over the 500 character cap.`)
+    const results = messages.filter((message) => message.role === 'tool')
     expect(results).toHaveLength(7)
     for (const message of results) expect(message.content).toContain('note.txt')
+  })
+
+  it('evicts the oldest complete tool turns when short results still fill the context', async () => {
+    const folder = tempDir()
+    writeFileSync(join(folder, 'note.txt'), 'text\n')
+    const limit = 5000
+    const turnCount = 30
+    const callsFor = (turn) => ['a', 'b'].map((suffix) => ({
+      id: `call_${turn}_${suffix}`, name: 'list_dir', arguments: { path: '.' },
+    }))
+    const api = await startFakeApi((_body, turn) => turn < turnCount
+      ? chatAnswer({ calls: callsFor(turn) })
+      : chatAnswer({ text: 'Done.' }))
+    const result = await runAgent({ folder, api, env: { MR_AGENT_CONTEXT_CHARS: String(limit) } })
+    expect(result.code).toBe(0)
+    expect(result.stderr).toBe('')
+    expect(api.calls).toHaveLength(turnCount + 1)
+    for (const { body: { messages } } of api.calls) {
+      expect(JSON.stringify(messages).length).toBeLessThanOrEqual(limit)
+    }
+    const messages = api.calls.at(-1).body.messages
+    expect(messages.slice(0, 2)).toEqual(api.calls[0].body.messages)
+    const keptTurns = (messages.length - 2) / 3
+    expect(keptTurns).toBeGreaterThan(1)
+    expect(keptTurns).toBeLessThan(turnCount)
+    for (let index = 0; index < keptTurns; index += 1) {
+      const turn = turnCount - keptTurns + index
+      const calls = callsFor(turn)
+      const [assistant, ...results] = messages.slice(2 + index * 3, 5 + index * 3)
+      expect(assistant).toEqual(chatAnswer({ calls }).choices[0].message)
+      expect(results).toMatchObject(calls.map(({ id }) => ({ role: 'tool', tool_call_id: id })))
+    }
+    expect(messages.slice(-2).map(({ content }) => content)).toEqual(['note.txt', 'note.txt'])
+  })
+
+  it('reports a new inbox reply as pending when it cannot fit next to the newest tool turn', async () => {
+    const folder = tempDir()
+    const calls = Array.from({ length: 7 }, (_, index) => ({ id: `call_${index}`, name: 'list_dir', arguments: { path: '.' } }))
+    const api = await startFakeApi((body) => body === null
+      ? { messages: [{ from: 'owner', text: 'Check the tests.' }] }
+      : chatAnswer({ calls }))
+    const result = await runAgent({ folder, api, env: {
+      MACHINEROOM_BRIDGE: api.url.replace(/\/v1$/, ''),
+      MACHINEROOM_LANE_TICKET: 'test-inbox',
+      MR_AGENT_CONTEXT_CHARS: '1200',
+    } })
+    expect(result.code).toBe(1)
+    expect(api.calls.filter(({ method }) => method === 'POST')).toHaveLength(1)
+    expect(jsonLines(result.stdout).at(-1)).toMatchObject({
+      is_error: true,
+      result: 'The new lane inbox replies do not fit in the 1200 character context cap.',
+      pendingReplies: ['owner: Check the tests.'],
+    })
   })
 
   it('trims an older turn before the newest one', async () => {
@@ -1335,9 +1390,12 @@ describe('mr-agent', () => {
       if (index === 1) return chatAnswer({ calls: [{ id: 'call_new', name: 'read_file', arguments: { path: 'new.txt' } }] })
       return chatAnswer({ text: 'Done.' })
     })
-    const result = await runAgent({ folder, api, env: { MR_AGENT_CONTEXT_CHARS: '500' } })
+    const limit = 3200
+    const result = await runAgent({ folder, api, env: { MR_AGENT_CONTEXT_CHARS: String(limit) } })
     expect(result.code).toBe(0)
-    const results = api.calls[2].body.messages.filter((message) => message.role === 'tool')
+    const messages = api.calls[2].body.messages
+    expect(JSON.stringify(messages).length).toBeLessThanOrEqual(limit)
+    const results = messages.filter((message) => message.role === 'tool')
     expect(results).toHaveLength(2)
     expect(results[0]).toMatchObject({
       role: 'tool',
@@ -1410,9 +1468,11 @@ describe('mr-agent', () => {
       }
       return chatAnswer({ text: 'Done.' })
     })
-    const result = await runAgent({ folder, api, env: { MR_AGENT_CONTEXT_CHARS: '1000' } })
+    const limit = 2500
+    const result = await runAgent({ folder, api, env: { MR_AGENT_CONTEXT_CHARS: String(limit) } })
     expect(result.code).toBe(0)
     const messages = api.calls[6].body.messages
+    expect(JSON.stringify(messages).length).toBeLessThanOrEqual(limit)
     const assistant = messages[2]
     expect(assistant).toMatchObject({ role: 'assistant', content: '[Text removed to save room.]' })
     expect(assistant.tool_calls[0].id).toBe('call_write')

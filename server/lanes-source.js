@@ -676,16 +676,19 @@ export function createLanesSource(options = {}) {
   }
 
   function takeLaneStarter(run) {
-    expireLaneCommands(now())
+    const at = now()
+    expireLaneCommands(at)
     let best = null
+    const calls = new Set()
     laneCommands = laneCommands.filter((command) => {
       if (!commandPrecedesRun(command, run)) return true
-      if (!run.startedBy && commandMatchesRun(command, run) && (!best || command.at >= best.at)) {
-        best = command
+      if (commandMatchesRun(command, run)) {
+        if (command.call) calls.add(command.call)
+        if (!run.startedBy && (!best || command.at >= best.at)) best = command
       }
       return false
     })
-    if (best) claimCall(best.call, now())
+    for (const call of calls) claimCall(call, at)
     return best ? { harness: best.harness, session: best.session } : null
   }
 
@@ -711,10 +714,11 @@ export function createLanesSource(options = {}) {
     if (closedStart >= command.at && (!match || closedStart <= match.startedAt)) return
     if (!match) {
       if (!busy) laneCommands.push(command)
-    } else if (!match.startedBy && commandMatchesRun(command, match)) {
+    } else if (commandMatchesRun(command, match)) {
+      claimCall(command.call, at)
+      if (match.startedBy) return
       const { harness, session } = command
       match.startedBy = match.base.startedBy = { harness, session }
-      claimCall(command.call, at)
       emit({
         type: 'heartbeat.run.starter',
         companyId: match.companyId,
