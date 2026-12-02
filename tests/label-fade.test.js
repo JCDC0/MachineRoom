@@ -43,6 +43,16 @@ describe('shownLabels', () => {
     expect(shownLabels([agent('near', 500, box(10, 105)), agent('far', 900, box(400, 200))], { below })).toEqual(new Set(['near', 'far']))
   })
 
+  it('holds a shown title against a lower pair that is barely nearer', () => {
+    const below = [agent('a', 501, box(0, 100))]
+    const titles = [agent('a', 501, box(300, 0)), agent('b', 500, box(20, 105))]
+    expect(shownLabels(titles, { below, shown: new Set(['b']) }).has('b')).toBe(true)
+    const next = [agent('a', 500, box(300, 0)), agent('b', 501, box(20, 105))]
+    below[0] = agent('a', 500, box(0, 100))
+    expect(shownLabels(next, { below, shown: new Set(['b']) }).has('b')).toBe(true)
+    expect(shownLabels(next, { below }).has('b')).toBe(false)
+  })
+
   it('breaks equal distances by key', () => {
     const shown = shownLabels([agent('b', 500, box(0, 0)), agent('a', 500, box(10, 0))])
     expect([...shown]).toEqual(['a'])

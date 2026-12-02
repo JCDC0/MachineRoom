@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Apply the 5 percent label hold across tiers in shownLabels and collapse crowded callouts on window pointerout with null relatedTarget (task P789).
 - Add review 82 of Batch 3 (P784 to P786) and orchestrator merge fixes with orchestrator corrections (task P787).
 - Preserve startedBy when run-lane saves sessionId and handle newline and PowerShell semicolon separators after cd in shell launch matching (task P785).
 - Notify the family tree when the delegating session top changes or expires, filter delegation frames, and fix trimHistory descriptor carry (task P784).
