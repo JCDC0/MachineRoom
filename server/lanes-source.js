@@ -376,7 +376,7 @@ export function laneCommandsFromShell(command, cwd) {
   for (const part of parts) {
     if (/^(?:\|\|?|&&?|;|[\r\n]+)$/.test(part)) {
       if ((part === '|' || part === '||') && changedDirectory) directory = null
-      if (afterChange && part === ';') prior = before
+      if (afterChange && (part === ';' || /^[\r\n]/.test(part))) prior = before
       else if (afterChange && part !== '&&') directory = null
       afterChange = false
       continue
@@ -520,6 +520,7 @@ export function createLanesSource(options = {}) {
   const recordsCache = createRecordsCache(recordsFile)
   const closedLaneStarts = new Map()
   let laneCommands = []
+  const claimedCalls = new Map()
   let watcher = null
   let timer = null
   let scanTimer = null
@@ -653,6 +654,13 @@ export function createLanesSource(options = {}) {
 
   function expireLaneCommands(at) {
     laneCommands = laneCommands.filter((command) => at - command.verifiedAt <= LANE_START_WINDOW_MS)
+    for (const [call, claimedAt] of claimedCalls) if (at - claimedAt > LANE_START_WINDOW_MS) claimedCalls.delete(call)
+  }
+
+  function claimCall(call, at) {
+    if (!call) return
+    claimedCalls.set(call, at)
+    laneCommands = laneCommands.filter((command) => command.call !== call)
   }
 
   function takeLaneStarter(run) {
@@ -665,6 +673,7 @@ export function createLanesSource(options = {}) {
       }
       return false
     })
+    if (best) claimCall(best.call, now())
     return best ? { harness: best.harness, session: best.session } : null
   }
 
@@ -672,6 +681,7 @@ export function createLanesSource(options = {}) {
     if (stopped || !Number.isFinite(entry.at)) return
     const at = now()
     expireLaneCommands(at)
+    if (entry.call && claimedCalls.has(entry.call)) return
     const command = {
       ...entry, verifiedAt: at, slot: laneSlot(entry.lane, entry.project),
       briefs: (entry.briefs ?? []).map((id) => id.toUpperCase()),
@@ -692,6 +702,7 @@ export function createLanesSource(options = {}) {
     } else if (!match.startedBy && commandMatchesRun(command, match)) {
       const { harness, session } = command
       match.startedBy = match.base.startedBy = { harness, session }
+      claimCall(command.call, at)
       emit({
         type: 'heartbeat.run.starter',
         companyId: match.companyId,

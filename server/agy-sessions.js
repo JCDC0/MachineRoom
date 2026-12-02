@@ -520,7 +520,10 @@ export function createAgySessionsReader(options = {}) {
         if (typeof options.onLaneCommand === 'function' && name === 'run_command' && Number.isFinite(at)) {
           const cwd = typeof parameters.Cwd === 'string' ? resolve(projectRoot, parameters.Cwd) : projectRoot
           for (const launch of laneCommandsFromShell(parameters.CommandLine, cwd)) {
-            options.onLaneCommand({ ...launch, harness: 'agy', session: root.id, at })
+            options.onLaneCommand({
+              ...launch, harness: 'agy', session: root.id, at,
+              call: `agy:${entry.id}:${base}.${index}:${launch.lane}:${(launch.briefs ?? []).join(',')}`,
+            })
           }
         }
         const toolName = name === 'invoke_subagent' ? 'subagent_call' : name
