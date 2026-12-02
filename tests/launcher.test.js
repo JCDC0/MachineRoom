@@ -1,3 +1,7 @@
+import { spawn } from 'node:child_process'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
   LAUNCHER_TIMEOUT_TEXT,
@@ -15,6 +19,7 @@ import {
   samePath,
   shouldOpenLauncher,
 } from '../src/ui/launcher.js'
+import { makeTempDir } from './helpers/tempRoot.js'
 
 function memoryStorage(initial = {}) {
   const values = new Map(Object.entries(initial))
@@ -202,4 +207,43 @@ describe('launcher poll', () => {
       vi.useRealTimers()
     }
   })
+})
+
+async function sessionsHealth(flags) {
+  const base = makeTempDir('machine-room-sessions-')
+  const dist = join(base, 'dist')
+  mkdirSync(dist, { recursive: true })
+  writeFileSync(join(dist, 'index.html'), '<!doctype html><title>Room</title>')
+  const bin = join(dirname(dirname(fileURLToPath(import.meta.url))), 'bin', 'machine-room.mjs')
+  const env = { ...process.env, MACHINEROOM_SESSIONS: '1', TEMP: base, TMP: base }
+  delete env.PROJECT_ROOT
+  delete env.PORT
+  const child = spawn(process.execPath, [bin, '--dist', dist, '--root', base, '--port', '0', ...flags], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  try {
+    const origin = await new Promise((resolveOrigin, rejectOrigin) => {
+      let output = ''
+      child.stdout.on('data', (chunk) => {
+        output += chunk
+        const match = /machine-room: open (http:\/\/127\.0\.0\.1:\d+)\//.exec(output)
+        if (match) resolveOrigin(match[1])
+      })
+      child.once('close', (code) => rejectOrigin(new Error(`the bin exited ${code}`)))
+    })
+    return await (await fetch(`${origin}/api/health`)).json()
+  } finally {
+    const closed = new Promise((done) => child.once('close', done))
+    child.kill()
+    await closed
+    rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+}
+
+describe('machine-room sessions flag with MACHINEROOM_SESSIONS=1', () => {
+  it('keeps the session source off with --no-sessions', async () => {
+    expect(await sessionsHealth(['--no-sessions'])).toMatchObject({ sessions: false })
+  }, 15000)
+
+  it('turns the session source on when no sessions flag is given', async () => {
+    expect(await sessionsHealth([])).toMatchObject({ sessions: true })
+  }, 15000)
 })

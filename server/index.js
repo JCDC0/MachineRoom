@@ -1,7 +1,8 @@
 import './quiet-agy.js'
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readdirSync, statSync, watch } from 'node:fs'
+import { statSync, watch } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -82,7 +83,7 @@ const WATCH_BURST_QUIET_MS = 300
 const QUIET_FULL_READ_MS = 30000
 const TREE_LAST_FILE_BUDGET_MS = 3000
 const POLL_READ_GAP = 3
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', '.worktrees'])
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', '.worktrees', '.venv', 'target', 'build'])
 const TREE_MAX_BUFFER = 64 * 1024 * 1024
 const TREE_TIMEOUT_MS = 20000
 export const GIT_RECHECK_MS = 60000
@@ -107,13 +108,13 @@ function matchesGitWatchName(filename, target) {
   return normalizeWatchName(filename) === target
 }
 
-function walkFiles(listDir, currentDir, prefix = '', out = [], failed = []) {
+async function walkFiles(listDir, currentDir, prefix = '', out = [], failed = []) {
   let entries
   if (prefix === '') {
-    entries = listDir(currentDir, { withFileTypes: true })
+    entries = await listDir(currentDir, { withFileTypes: true })
   } else {
     try {
-      entries = listDir(currentDir, { withFileTypes: true })
+      entries = await listDir(currentDir, { withFileTypes: true })
     } catch (error) {
       if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return out
       failed.push(prefix.slice(0, -1))
@@ -123,7 +124,7 @@ function walkFiles(listDir, currentDir, prefix = '', out = [], failed = []) {
   for (const entry of entries) {
     if (entry.isDirectory()) {
       if (SKIP_DIRS.has(entry.name)) continue
-      walkFiles(listDir, join(currentDir, entry.name), `${prefix}${entry.name}/`, out, failed)
+      await walkFiles(listDir, join(currentDir, entry.name), `${prefix}${entry.name}/`, out, failed)
     } else if (entry.isFile()) {
       out.push(`${prefix}${entry.name}`)
     }
@@ -131,10 +132,10 @@ function walkFiles(listDir, currentDir, prefix = '', out = [], failed = []) {
   return out
 }
 
-function walkTree(projectRoot, listDir = readdirSync) {
+async function walkTree(projectRoot, listDir = readdir) {
   const resolved = resolve(projectRoot)
   const failed = []
-  const files = walkFiles(listDir, resolved, '', [], failed).sort()
+  const files = (await walkFiles(listDir, resolved, '', [], failed)).sort()
   const tree = { root: basename(resolved), files, created: [] }
   if (failed.length > 0) tree.failed = failed
   return tree
@@ -277,7 +278,7 @@ function dropDeleted(files, deleted) {
 
 export async function readTree(
   projectRoot,
-  { listDir = readdirSync, gitList = gitListPaths, gitDeleted = gitDeletedPaths, gitWorkTree = isGitWorkTree } = {}
+  { listDir = readdir, gitList = gitListPaths, gitDeleted = gitDeletedPaths, gitWorkTree = isGitWorkTree } = {}
 ) {
   if (!projectRoot) return { root: '', files: [], created: [] }
   const resolved = resolve(projectRoot)
@@ -288,7 +289,7 @@ export async function readTree(
   if (listed === null) {
     const inside = await gitWorkTree(resolved)
     if (inside === false) {
-      return { ...walkTree(resolved, listDir), [PLAIN_TREE]: true }
+      return { ...(await walkTree(resolved, listDir)), [PLAIN_TREE]: true }
     }
     throw new Error('Could not read the git file list.')
   }
@@ -623,7 +624,7 @@ export function trimHistory(history, now = Date.now) {
 export function createBridge(options = {}) {
   const projectRoot = options.projectRoot ?? process.env.PROJECT_ROOT ?? process.cwd()
   const projectRootPath = resolve(projectRoot)
-  const listDir = options.listDir ?? readdirSync
+  const listDir = options.listDir ?? readdir
   const gitWorkTreeCheck = options.gitWorkTree ?? isGitWorkTree
   const gitDirCheck = options.gitDir ?? readGitDirs
   const waitGitMetaOnRead = !options.readTree || Boolean(options.gitDir)
@@ -795,7 +796,7 @@ export function createBridge(options = {}) {
   const sessionsSourceOption = options.sessionsSource
   const sessionSettings = sessionsSourceOption && typeof sessionsSourceOption === 'object' ? sessionsSourceOption : {}
   const sessionsSourceOn =
-    sessionsSourceOption === true || (sessionsSourceOption !== null && typeof sessionsSourceOption === 'object') || env.MACHINEROOM_SESSIONS === '1'
+    sessionsSourceOption === true || (sessionsSourceOption !== null && typeof sessionsSourceOption === 'object') || (sessionsSourceOption !== false && env.MACHINEROOM_SESSIONS === '1')
   const DELEGATION_ACTIVITIES = new Set(['run.queued', 'run.start', 'run.end', 'agent.spawn', 'agent.end'])
   const DELEGATION_FRAMES = new Set(['heartbeat.run.queued', 'heartbeat.run.status', 'heartbeat.run.log'])
   let delegation = null
@@ -1348,7 +1349,7 @@ export function createBridge(options = {}) {
         gitMetaDirty = true
       }
       if (treeNotGit) {
-        tree = walkTree(projectRoot, listDir)
+        tree = await walkTree(projectRoot, listDir)
       } else {
         const wasPlain = treeNotGit
         tree = await treeReader(projectRoot)

@@ -90,12 +90,6 @@ export function parseWorktreeList(text) {
   return entries
 }
 
-function folderName(value) {
-  const text = String(value ?? '').trim().replace(/[\\/]+$/, '')
-  const cut = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'))
-  return cut === -1 ? text : text.slice(cut + 1)
-}
-
 export function worktreeLane(project, worktree, { platform = process.platform } = {}) {
   const trim = (value) => String(value ?? '').trim().replace(/[\\/]+$/, '').replace(/\\/g, '/')
   const home = `${trim(project)}/${WORKTREES_FOLDER}/`

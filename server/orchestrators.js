@@ -81,6 +81,7 @@ const TOKEN_FAILOVER_PROBLEM = 'A lane ticket is taken over with the lane ticket
 export const LANE_BACKUP_PROBLEM = 'Name the backup lane the run moves to.'
 export const LANE_TAKEOVER_PROBLEM = 'A lane can take over only its own backup lane.'
 const LANE_INBOX_LIMIT = 20
+const LANE_MESSAGE_KEEP_MS = 10 * 60 * 1000
 
 function laneNoRunProblem(key) {
   return `The lane ${key} has no run that can read a message now.`
@@ -800,6 +801,7 @@ export function createOrchestrators({
   const laneSent = new Map()
   const laneBackups = new Map()
   const laneMessageEntries = new Map()
+  const endedTickets = new Map()
   const clock = typeof now === 'function' ? now : Date.now
 
   function attachRuns(nextRuns) {
@@ -984,6 +986,22 @@ export function createOrchestrators({
     return entry
   }
 
+  function forgetEndedTickets() {
+    const cutoff = clock() - LANE_MESSAGE_KEEP_MS
+    for (const [ticket, ended] of endedTickets) {
+      if (ended.at > cutoff) break
+      for (const id of ended.ids) laneMessageEntries.delete(id)
+      endedTickets.delete(ticket)
+    }
+  }
+
+  function endLaneTicket(ticket, inbox) {
+    laneSent.delete(ticket)
+    endedTickets.delete(ticket)
+    endedTickets.set(ticket, { at: clock(), ids: (Array.isArray(inbox) ? inbox : []).map((entry) => entry?.id) })
+    forgetEndedTickets()
+  }
+
   function takeOrchestratorSlot(actor, at) {
     const cutoff = at - 10 * 60 * 1000
     const recent = (sentMessages.get(actor) ?? []).filter((time) => time > cutoff)
@@ -1017,6 +1035,7 @@ export function createOrchestrators({
   }
 
   function messageStatus(id, page, tokenValue, laneTicketValue) {
+    forgetEndedTickets()
     const entry = laneMessageEntries.get(id)
     const credential = tokenValue ? `orchestrator:${tokenValue}` : laneTicketValue ? `lane:${laneTicketValue}` : ''
     const sender = credential ? createHash('sha256').update(credential).digest('hex') : ''
@@ -1909,6 +1928,7 @@ export function createOrchestrators({
     message,
     stopTree,
     attachRuns,
+    endLaneTicket,
     isSectorStopping,
     isLaneStopping,
     list,
