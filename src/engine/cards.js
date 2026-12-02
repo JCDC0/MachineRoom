@@ -764,7 +764,7 @@ export function createCards(cssScene, options = {}) {
     if (card.gapBottom.style.height !== bottom) card.gapBottom.style.height = bottom
     const more = card.hiddenRows > 0 ? [el('div', 'mr-card-more', `+ ${card.hiddenRows} more`)] : []
     card.items.replaceChildren(card.gapTop, ...rows.map((entry) => entry.row), card.gapBottom, ...more)
-    const kept = Math.min(scrollTop, Math.max(0, total * height - viewport))
+    const kept = Math.min(scrollTop, Math.max(0, total * height + (card.hiddenRows > 0 ? 22 : 0) - viewport))
     if ((Number(card.items.scrollTop) || 0) !== kept) card.items.scrollTop = kept
     rowRevision += 1
     return true
@@ -896,6 +896,8 @@ export function createCards(cssScene, options = {}) {
   function paintCardOpacity(card) {
     const level = card.opacity * (1 - (1 - DIM_OPACITY) * card.dimLevel)
     const text = level >= 1 ? '' : String(level)
+    card.occluder.visible = level > 0
+    card.element.style.pointerEvents = level > 0 ? '' : 'none'
     if (card.lastOpacity !== text) {
       card.lastOpacity = text
       card.element.style.opacity = text
@@ -1158,12 +1160,10 @@ export function createCards(cssScene, options = {}) {
     if (card.virtual && !card.drawn.has(file)) return out
     const rows = cardRows(card.view)
     if (!(rows > 0)) return out
-    const scroll = card.virtual ? Math.max(0, Number(card.items.scrollTop) || 0) : 0
-    const steps = Math.floor(scroll / ROW_H)
-    const rest = scroll - steps * ROW_H
-    const slot = index - steps
-    let offset = rowOffset(rows, Math.min(rows - 1, Math.max(0, slot)))
-    if (slot >= 0 && slot < rows) offset -= rest
+    const scroll = Math.max(0, Number(card.items.scrollTop) || 0)
+    const slot = index - scroll / ROW_H
+    if (slot <= -1 || slot >= rows) return out
+    const offset = rowOffset(rows, slot)
     out.addScaledVector(up, offset * card.scale)
     return out
   }
@@ -1247,15 +1247,12 @@ export function createCards(cssScene, options = {}) {
     if (card.virtual && !card.drawn.has(file)) return null
     const rows = cardRows(card.view)
     if (!(rows > 0)) return null
-    const scroll = card.virtual ? Math.max(0, Number(card.items.scrollTop) || 0) : 0
-    const steps = Math.floor(scroll / ROW_H)
-    const rest = scroll - steps * ROW_H
-    const slot = index - steps
-    if (card.virtual && (slot < 0 || slot >= rows)) return null
+    const scroll = Math.max(0, Number(card.items.scrollTop) || 0)
+    const slot = index - scroll / ROW_H
+    if (slot <= -1 || slot >= rows) return null
     const scale = card.object.scale.x || card.scale || 1
     const cardH = card.height || cardHeight(rows)
-    const clamped = Math.min(rows - 1, Math.max(0, slot))
-    const offset = cardH / 2 - (HEAD_H + (clamped + 0.5) * ROW_H) - (slot >= 0 && slot < rows ? rest : 0)
+    const offset = cardH / 2 - (HEAD_H + (slot + 0.5) * ROW_H)
     const halfW = ((card.anchorWidth - CARD_FACE_BORDER - CARD_PAD * 2) * scale) / 2
     const halfH = (ROW_H * scale) / 2
     const cx = card.object.position.x + up.x * (offset * scale) + back.x * 2

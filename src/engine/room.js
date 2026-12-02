@@ -486,7 +486,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
       hoveredKey = busy > CALLOUT_CROWD_LIMIT ? calloutKey : null
       return
     }
-    if (target !== renderer.domElement) {
+    if (!(target === surface || target === gl || target === css || target === renderer.domElement || surface.contains?.(target)) || target?.closest?.('.hud, .mr-term, .mr-card, .mr-board, .mr-inspector, .lens-rail, button, a, input, select, textarea')) {
       hoveredKey = null
       pointedKey = null
       hoverAt = 0
@@ -1926,6 +1926,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     dispose() {
       cancelAnimationFrame(frameId)
       timers.clear()
+      sound?.stopRoom?.()
       for (const key of whirs) stopWhir(key)
       observer.disconnect()
       bloom?.dispose()

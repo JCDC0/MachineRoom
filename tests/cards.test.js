@@ -380,7 +380,7 @@ describe('the file limit', () => {
     expect(cards.setOptions({ alwaysDepth: 2 })).toBe(false)
     cards.dispose()
   })
-  it('keeps the tunnel row of a file below the cap on the last visible row', () => {
+  it('uses the card fallback for the tunnel row of a file past the visible window', () => {
     const files = Array.from({ length: 10 }, (_, index) => `src/f${index}.js`)
     const state = createState(makeTree({ root: 'demo', files }), [])
     const cards = createCards(fakeScene(), { glScene: fakeScene(), alwaysDepth: 1, maxFiles: 4 })
@@ -388,7 +388,9 @@ describe('the file limit', () => {
     cards.update(state, 0.016, camera())
     const last = cards.slotPosition('src', 'src/f3.js', new THREE.Vector3())
     const past = cards.slotPosition('src', 'src/f9.js', new THREE.Vector3())
-    expect(past.equals(last)).toBe(true)
+    const fallback = cards.slotPosition('src', 'src/missing.js', new THREE.Vector3())
+    expect(past.equals(last)).toBe(false)
+    expect(past.equals(fallback)).toBe(true)
     expect(cards.slotPosition('src', 'src/f0.js', new THREE.Vector3()).equals(last)).toBe(false)
     cards.dispose()
   })

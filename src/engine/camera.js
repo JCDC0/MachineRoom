@@ -221,7 +221,9 @@ export function createCameraRig(camera, surface) {
   }
 
   function down(event) {
+    if ((event.button ?? 0) !== 0 || event.isPrimary === false || drag.active) return
     if (event.target.closest('.hud, .mr-term, .mr-callout, .mr-card, .mr-board, .mr-inspector')) return
+    drag.pointerId = event.pointerId
     drag.active = true
     drag.moved = 0
     drag.x = event.clientX
@@ -229,7 +231,7 @@ export function createCameraRig(camera, surface) {
   }
 
   function move(event) {
-    if (!drag.active) return
+    if (!drag.active || event.pointerId !== drag.pointerId) return
     const dx = event.clientX - drag.x
     const dy = event.clientY - drag.y
     drag.moved += Math.abs(dx) + Math.abs(dy)
@@ -242,9 +244,13 @@ export function createCameraRig(camera, surface) {
   }
 
   function up(event) {
-    if (!drag.active) return
+    if (!drag.active || event.pointerId !== drag.pointerId) return
     drag.active = false
     if (drag.moved < 6) onClick(event)
+  }
+
+  function cancel(event) {
+    if (event.type === 'blur' || event.pointerId === drag.pointerId) drag.active = false
   }
 
   function zoomBy(deltaY) {
@@ -264,6 +270,8 @@ export function createCameraRig(camera, surface) {
   window.addEventListener('pointermove', move)
   window.addEventListener('pointermove', hover)
   window.addEventListener('pointerup', up)
+  window.addEventListener('pointercancel', cancel)
+  window.addEventListener('blur', cancel)
   window.addEventListener('scroll', invalidateRect, { passive: true })
   surface.addEventListener('wheel', wheel, { passive: false })
 
@@ -466,6 +474,8 @@ export function createCameraRig(camera, surface) {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointermove', hover)
       window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('blur', cancel)
       window.removeEventListener('scroll', invalidateRect)
       surface.removeEventListener('wheel', wheel)
     },

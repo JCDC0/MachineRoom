@@ -397,6 +397,20 @@ function sampleState() {
 }
 
 describe('createGitTree', () => {
+  it('disposes the old buffers before clearing them', () => {
+    const tree = createGitTree(new THREE.Scene())
+    tree.setState(sampleState())
+    const objects = tree.group.children.filter((child) => child.isPoints || child.isLineSegments)
+    expect(objects).toHaveLength(2)
+    const seen = []
+    for (const object of objects) {
+      const position = object.geometry.getAttribute('position')
+      object.geometry.addEventListener('dispose', () => seen.push(object.geometry.getAttribute('position') === position))
+    }
+    tree.setState({ git: false })
+    expect(seen).toEqual([true, true])
+    tree.dispose()
+  })
   it('rebuilds when the sha list or the current branch changes and not for a copy', () => {
     const scene = new THREE.Scene()
     const tree = createGitTree(scene)
