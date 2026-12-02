@@ -1896,13 +1896,14 @@ describe('the lane source carries the session that started a run', () => {
   })
 
   describe.each(['claimed by a live run', 'queued before any run'])('a two folder launch %s', (order) => {
-    it('credits the matching run and gives its sibling folder no starter', async () => {
+    it.each([false, true])('gives the sibling folder no starter (explicit starter: %s)', async (hasExplicitStarter) => {
       const runs = tempDir()
       const folderA = tempDir()
       git(folderA, ['init'])
       const folderB = join(folderA, 'sub')
       mkdirSync(folderB)
       const startedBy = { harness: 'agy', session: 'session-a' }
+      const explicit = hasExplicitStarter ? { harness: 'hermes', session: 'explicit' } : undefined
       let time = Date.now()
       const { source } = startSource({ runs, projectRoot: folderA, lanes: { opencode: realLanes.opencode }, now: () => time })
       const remember = () => {
@@ -1910,17 +1911,17 @@ describe('the lane source carries the session that started a run', () => {
           source.rememberLaneCommand({ ...startedBy, call: 'agy:c1:0.0:opencode:', lane: 'opencode', project, at: time - 1000 })
         }
       }
-      const start = (name, project) => {
-        writeFileSync(join(runs, `${name}.meta.json`), JSON.stringify({ project }))
+      const start = (name, project, startedBy) => {
+        writeFileSync(join(runs, `${name}.meta.json`), JSON.stringify({ project, startedBy }))
         writeFileSync(join(runs, `${name}.log`), `${toolLine('src/a.js')}\n`)
       }
       const nameA = 'opencode-a-20261126-120000'
       const nameB = 'opencode-b-20261126-120001'
       if (order === 'queued before any run') remember()
-      start(nameA, folderA)
+      start(nameA, folderA, explicit)
       await waitFor(() => source.openRuns().find((run) => run.name === nameA), { what: 'the first run' })
       if (order === 'claimed by a live run') remember()
-      expect(source.openRuns().find((run) => run.name === nameA).startedBy).toEqual(startedBy)
+      expect(source.openRuns().find((run) => run.name === nameA).startedBy).toEqual(explicit ?? startedBy)
       writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({ log: join(runs, `${nameA}.log`), exitCode: 0 })}
 `)
       await waitFor(() => source.openRuns().length === 0, { what: 'the first run to end' })

@@ -1328,14 +1328,16 @@ function cutToolResult(message) {
   return { ...message, content: `${content.slice(0, NEWEST_READABLE_CHARS)}${TOOL_RESULT_CUT}` }
 }
 
+function isInboxMessage(message) {
+  return message?.role === 'user' &&
+    typeof message.content === 'string' &&
+    message.content.startsWith('Messages for you while you work:')
+}
+
 export function boundMessages(messages, limit) {
   if (messageChars(messages) <= limit) return
   const firstUser = messages.findIndex((message) => message?.role === 'user')
   const start = firstUser >= 0 ? firstUser + 1 : 2
-  const isInbox = (message) =>
-    message?.role === 'user' &&
-    typeof message.content === 'string' &&
-    message.content.startsWith('Messages for you while you work:')
   let newestTurn = newestToolTurn(messages)
   const oldTools = []
   messages.forEach((message, index) => {
@@ -1353,7 +1355,7 @@ export function boundMessages(messages, limit) {
   if (messageChars(messages) <= limit) return
   const inbox = []
   for (let index = start; index < messages.length; index += 1) {
-    if (isInbox(messages[index])) inbox.push(index)
+    if (isInboxMessage(messages[index])) inbox.push(index)
   }
   let removed = 0
   for (let i = 0; i < inbox.length - 1; i += 1) {
@@ -1393,7 +1395,7 @@ export function boundMessages(messages, limit) {
     }
     if (message?.role !== 'user') continue
     const content = String(message.content ?? '')
-    if (isInbox(message)) {
+    if (isInboxMessage(message)) {
       const [heading, ...replies] = content.split('\n')
       while (replies.length > 1 && messageChars(messages) > limit) {
         replies.shift()
@@ -1428,6 +1430,16 @@ export function boundMessages(messages, limit) {
     } else {
       messages[index] = { ...message, content: content.slice(0, NEWEST_READABLE_CHARS) }
     }
+  }
+  for (let index = start; index < messages.length && messageChars(messages) > limit;) {
+    let end = index + 1
+    while (messages[end]?.role === 'tool') end += 1
+    if (index === newestTurn) {
+      index = end
+      continue
+    }
+    messages.splice(index, end - index)
+    if (index < newestTurn) newestTurn -= end - index
   }
 }
 
@@ -1616,6 +1628,14 @@ async function main() {
         ? [...messages, { role: 'user', content: inboxText(heldLines) }]
         : [...messages]
       boundMessages(requestMessages, limit)
+      if (sendingCount > 0 && (requestMessages.length === 2 || !isInboxMessage(requestMessages.at(-1)))) {
+        finish(true, `The new lane inbox replies do not fit in the ${limit} character context cap.`)
+        return
+      }
+      const chars = messageChars(requestMessages)
+      if (chars > limit) {
+        process.stderr.write(`The required context uses ${chars} characters, over the ${limit} character cap.\n`)
+      }
       const payload = {
         model: options.model,
         messages: requestMessages,
