@@ -19,7 +19,7 @@ const USAGE = [
   '  --port <n>          port to listen on (PORT)',
   '  --dist <folder>     built viewer folder (default: dist beside bin)',
   '  --lanes             show lane runs live from the run-lane logs (MACHINEROOM_LANES=1)',
-  '  --sessions          show Claude Code and OpenCode sessions on the project live (MACHINEROOM_SESSIONS=1)',
+  '  --sessions          show Claude Code, OpenCode, Antigravity and Hermes sessions live (MACHINEROOM_SESSIONS=1)',
   '  --no-sessions       keep the session source off when up runs it by default',
   '  --no-open           keep up from opening the browser',
   '  --open              open the room in the default browser',
@@ -74,6 +74,10 @@ function parseArgs(argv, names = OPTION_NAMES, { folder = false } = {}) {
     if (equals === -1) {
       index += 1
       value = argv[index]
+      const nextFlag = value?.split('=', 1)[0]
+      if (nextFlag === '--help' || nextFlag === '-h' || Object.hasOwn(FLAGS, nextFlag) || Object.hasOwn(OPTION_NAMES, nextFlag)) {
+        throw new Error(`Missing a value for ${flag}.`)
+      }
     } else {
       value = arg.slice(equals + 1)
     }
@@ -128,40 +132,58 @@ function sessionsOption(options) {
 async function startRoom(options, dist, { block = false } = {}) {
   let bridge
   let info
-  let activePort = options.port
   let currentRoot = options.projectRoot
+  let switching
+  let stopping = false
 
-  function startOn(root) {
-    bridge = createBridge({
+  async function startOn(root, port, initialTree) {
+    const candidate = createBridge({
       projectRoot: root,
-      port: activePort,
+      port,
       staticDir: dist,
       lanesSource: options.lanes === true,
       sessionsSource: sessionsOption(options),
+      initialTree,
       onOpenProject,
     })
-    return bridge.start()
+    try {
+      const nextInfo = await candidate.start()
+      bridge = candidate
+      info = nextInfo
+    } catch (error) {
+      await candidate.stop()
+      throw error
+    }
   }
 
   async function onOpenProject(newPath) {
-    if (bridge) {
-      await bridge.stop()
-    }
-    const oldRoot = currentRoot
-    activePort = info.port
+    if (switching || stopping) throw new Error('The room is already switching projects or stopping.')
+    switching = openProject(newPath)
     try {
-      info = await startOn(newPath)
+      await switching
+    } finally {
+      switching = undefined
+    }
+  }
+
+  async function openProject(newPath) {
+    await bridge.stop()
+    if (stopping) throw new Error('The room is stopping.')
+    const port = info.port
+    try {
+      await startOn(newPath, port)
       currentRoot = newPath
-      activePort = info.port
     } catch (error) {
       console.error(`machine-room could not open ${newPath}: ${error.message}`)
       try {
-        info = await startOn(oldRoot)
-        console.log(`MachineRoom stayed on ${oldRoot}.`)
+        if (!stopping) {
+          await startOn(currentRoot, port)
+          console.log(`MachineRoom stayed on ${currentRoot}.`)
+        }
       } catch (again) {
         console.error(`machine-room could not restart: ${again.message}`)
       }
-      return
+      throw error
     }
     const newUrl = `http://127.0.0.1:${info.port}/?live&bridge=http://127.0.0.1:${info.port}`
     console.log(`MachineRoom moved to ${newPath}.`)
@@ -169,17 +191,7 @@ async function startRoom(options, dist, { block = false } = {}) {
   }
 
   try {
-    bridge = createBridge({
-      projectRoot: currentRoot,
-      port: activePort,
-      staticDir: dist,
-      lanesSource: options.lanes === true,
-      sessionsSource: sessionsOption(options),
-      initialTree: options.initialTree,
-      onOpenProject,
-    })
-    info = await bridge.start()
-    activePort = info.port
+    await startOn(currentRoot, options.port, options.initialTree)
   } catch (error) {
     console.error(`machine-room could not start: ${error.message}`)
     process.exit(1)
@@ -196,14 +208,16 @@ async function startRoom(options, dist, { block = false } = {}) {
     openBrowser(url)
   }
 
-  let stopping = false
   async function shutdown() {
     if (stopping) return
     stopping = true
     try {
+      await switching?.catch(() => {})
       await bridge.stop()
-    } finally {
       process.exit(0)
+    } catch (error) {
+      console.error(`machine-room could not stop: ${error.message}`)
+      process.exit(1)
     }
   }
 

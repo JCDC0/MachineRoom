@@ -24,6 +24,15 @@ import { NO_TOKEN_PROBLEM, sameHarnessProblem } from './orchestrators.js'
 import { readAgentDepth } from './agent-depth.js'
 import { readSeats, ringSummary, seatsFileFor, setRings } from './seats.js'
 
+export function decodePathPart(encoded, req, res, sendJson) {
+  try {
+    return decodeURIComponent(encoded)
+  } catch {
+    sendJson(req, res, 400, { error: 'The path has invalid encoding.' })
+    return null
+  }
+}
+
 export const ORIGIN_LABEL_PROBLEM = 'A request to set an agent label needs a page Origin.'
 export const ORIGIN_TOP_PROBLEM = 'A request to set the top agent needs a page Origin.'
 export const ORIGIN_SEATS_PROBLEM = 'A request to set the seats needs a page Origin.'
@@ -739,7 +748,8 @@ export function createFamilyApi(options = {}) {
         sendJson(req, res, 403, { error: ORIGIN_DELETE_KEY_PROBLEM })
         return true
       }
-      const name = decodeURIComponent(keyDeleteMatch[1])
+      const name = decodePathPart(keyDeleteMatch[1], req, res, sendJson)
+      if (name === null) return true
       const body = await readJsonBody(req, res)
       if (body === null) return true
 
@@ -881,7 +891,8 @@ export function createFamilyApi(options = {}) {
         sendJson(req, res, 403, { error: ORIGIN_APPROVE_PROBLEM })
         return true
       }
-      const id = decodeURIComponent(proposalApproveMatch[1])
+      const id = decodePathPart(proposalApproveMatch[1], req, res, sendJson)
+      if (id === null) return true
       const body = await readJsonBody(req, res)
       if (body === null) return true
 
@@ -987,7 +998,8 @@ export function createFamilyApi(options = {}) {
         sendJson(req, res, 403, { error: ORIGIN_DECLINE_PROBLEM })
         return true
       }
-      const id = decodeURIComponent(proposalDeclineMatch[1])
+      const id = decodePathPart(proposalDeclineMatch[1], req, res, sendJson)
+      if (id === null) return true
       const body = await readJsonBody(req, res)
       if (body === null) return true
 

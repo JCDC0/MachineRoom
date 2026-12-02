@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +20,8 @@ import {
   shouldOpenLauncher,
 } from '../src/ui/launcher.js'
 import { makeTempDir } from './helpers/tempRoot.js'
+
+const bin = join(dirname(dirname(fileURLToPath(import.meta.url))), 'bin', 'machine-room.mjs')
 
 function memoryStorage(initial = {}) {
   const values = new Map(Object.entries(initial))
@@ -214,7 +216,6 @@ async function sessionsHealth(flags) {
   const dist = join(base, 'dist')
   mkdirSync(dist, { recursive: true })
   writeFileSync(join(dist, 'index.html'), '<!doctype html><title>Room</title>')
-  const bin = join(dirname(dirname(fileURLToPath(import.meta.url))), 'bin', 'machine-room.mjs')
   const env = { ...process.env, MACHINEROOM_SESSIONS: '1', TEMP: base, TMP: base }
   delete env.PROJECT_ROOT
   delete env.PORT
@@ -246,4 +247,87 @@ describe('machine-room sessions flag with MACHINEROOM_SESSIONS=1', () => {
   it('turns the session source on when no sessions flag is given', async () => {
     expect(await sessionsHealth([])).toMatchObject({ sessions: true })
   }, 15000)
+})
+
+describe('machine-room command line', () => {
+  function runCli(args, nodeArgs = []) {
+    return spawnSync(process.execPath, [...nodeArgs, bin, ...args], { encoding: 'utf8', timeout: 10000 })
+  }
+
+  it.each([
+    ['--root', '--sessions'],
+    ['--port', '--root=folder'],
+    ['--dist', '-h'],
+  ])('reports a missing %s value before %s', (option, next) => {
+    const result = runCli([option, next, '--help'])
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe(1)
+    expect(result.stderr).toMatch(`Missing a value for ${option}.`)
+  })
+
+  it('allows an explicit dash value and lists all four session sources in help', () => {
+    const result = runCli(['--root=--sessions', '--help'])
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe(0)
+    expect(result.stdout).toMatch(/--sessions +show Claude Code, OpenCode, Antigravity and Hermes sessions/)
+  })
+
+  it('stops a failed candidate, rejects overlap and switches from the restored bridge', () => {
+    const dist = makeTempDir('mr-cli-switch-')
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><title>Room</title>')
+    const stub = `
+      let first = true;
+      export function readTree() {}
+      export function createBridge({ projectRoot, port, onOpenProject }) {
+        if (first) {
+          first = false;
+          setImmediate(async () => {
+            const failed = onOpenProject('candidate');
+            try { await onOpenProject('overlap'); } catch { console.log('step: refused overlap'); }
+            await failed.catch(() => {});
+            await onOpenProject('next');
+            process.emit('SIGTERM');
+          });
+        }
+        return {
+          async start() {
+            console.log('step: start ' + projectRoot + ' ' + port);
+            if (projectRoot === 'candidate') throw new Error('Test start failure.');
+            return { port: 4567 };
+          },
+          async stop() { console.log('step: stop ' + projectRoot); },
+        };
+      }
+    `
+    const preload = `
+      import { registerHooks } from 'node:module';
+      registerHooks({ load(url, context, nextLoad) {
+        if (new URL(url).pathname.endsWith('/server/index.js')) {
+          return { shortCircuit: true, format: 'module', source: ${JSON.stringify(stub)} };
+        }
+        return nextLoad(url, context);
+      }});
+    `
+    try {
+      const result = runCli(['--dist', dist, '--root', 'current', '--port', '0'], [
+        '--import', `data:text/javascript,${encodeURIComponent(preload)}`,
+      ])
+      expect(result.error).toBeUndefined()
+      expect(result.status).toBe(0)
+      expect(result.stderr.trim()).toBe('machine-room could not open candidate: Test start failure.')
+      expect(result.stdout.split(/\r?\n/).filter((line) => line.startsWith('step: '))).toEqual([
+        'step: start current 0',
+        'step: stop current',
+        'step: start candidate 4567',
+        'step: refused overlap',
+        'step: stop candidate',
+        'step: start current 4567',
+        'step: stop current',
+        'step: start next 4567',
+        'step: stop next',
+      ])
+    } finally {
+      rmSync(dist, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  }, 12000)
 })

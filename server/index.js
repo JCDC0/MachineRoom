@@ -8,9 +8,10 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { gzip as gzipCallback } from 'node:zlib'
-import { createSplitMasker } from '../src/briefs/audit.js'
+import { createSplitMasker, maskKeys } from '../src/briefs/audit.js'
 import { LANE_START_TOP_MS, cleanStartedBy, delegatingSessionTop } from '../src/model/laneStarter.js'
 import { createPipeline } from '../src/model/pipeline.js'
+import { maskProfilePaths } from '../src/model/paths.js'
 import { apply as applyActivity, createState } from '../src/model/state.js'
 import { createUnreadableCounter } from '../src/model/parsers/unreadable.js'
 import { ROOM_LANE_LINGER_MS, createActiveLanesApi, roomLaneAgents } from './active-lanes.js'
@@ -23,7 +24,7 @@ import { createFamilyApi } from './family.js'
 import { createAgentDepthApi } from './agent-depth.js'
 import { createEndpointsApi, createModelPinsApi } from './endpoints.js'
 import { createFilesApi } from './files.js'
-import { createGitApi } from './git.js'
+import { createGitApi, defaultGitRunner } from './git.js'
 import { createHarnessModelsApi } from './harness-models.js'
 import { SESSION_HARNESSES } from './harnesses/index.js'
 import { createLanesSource, readLanes, runsFolder } from './lanes-source.js'
@@ -47,6 +48,15 @@ const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):(\d+)$/
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i
 const VITE_PORT = 5173
 const BODY_LIMIT = 64 * 1024
+const SOCKET_DRAIN_MS = 2000
+const GIT_NO_FSMONITOR = ['-c', 'core.fsmonitor=false']
+
+function bridgeGitRunner(cwd, args, options) {
+  if (args[0] === 'switch' || (args[0] === 'branch' && args[1] === '--')) {
+    return defaultGitRunner(cwd, args, options)
+  }
+  return defaultGitRunner(cwd, [...GIT_NO_FSMONITOR, ...args], options)
+}
 
 function localOrigin(origin) {
   const match = LOCAL_ORIGIN.exec(String(origin ?? ''))
@@ -152,7 +162,7 @@ function runGitPaths(resolved, args) {
     }
     execFile(
       file,
-      ['-C', resolved, ...args],
+      ['-C', resolved, ...GIT_NO_FSMONITOR, ...args],
       {
         encoding: 'utf8',
         env: { ...gitEnv(), GIT_CEILING_DIRECTORIES: dirname(resolved) },
@@ -193,7 +203,7 @@ function runGitCommand(resolved, args) {
     }
     execFile(
       file,
-      ['-C', resolved, ...args],
+      ['-C', resolved, ...GIT_NO_FSMONITOR, ...args],
       {
         encoding: 'utf8',
         env: { ...gitEnv(), GIT_CEILING_DIRECTORIES: dirname(resolved) },
@@ -926,6 +936,7 @@ export function createBridge(options = {}) {
     readJsonBody,
   })
   const mcp = createMcpApi({
+    projectRoot: projectRootPath,
     runsFolder: bridgeRunsFolder,
     sendJson,
     readJsonBody,
@@ -1001,7 +1012,7 @@ export function createBridge(options = {}) {
     notify: (event) => {
       for (const client of clients) writeSseChange(client, event)
     },
-    gitRunner: options.gitRunner,
+    gitRunner: options.gitRunner ?? bridgeGitRunner,
     ttlMs: options.gitTtlMs,
   })
   const filesApi = createFilesApi({ projectRoot, sendJson })
@@ -2167,6 +2178,7 @@ export function createBridge(options = {}) {
   })
 
   async function start() {
+    if (stopped) throw new Error('The bridge stopped before it started.')
     try {
       moveRemovedLanesToProject({ projectRoot, runsFolder: bridgeRunsFolder })
     } catch (error) {
@@ -2178,25 +2190,46 @@ export function createBridge(options = {}) {
     seedProjectSessions()
     lanesSource?.start()
     startWatcher()
-    projects.recordCurrent()
-    if (stopped) throw new Error('The bridge stopped before it started.')
-    return new Promise((resolveStart, rejectStart) => {
-      server.once('error', rejectStart)
-      server.listen(port, '127.0.0.1', () => {
-        server.off('error', rejectStart)
-        const address = server.address()
-        const actualPort = typeof address === 'object' && address ? address.port : port
-        servingPort = actualPort
-        resolveStart({
-          port: actualPort,
-          url: `http://127.0.0.1:${actualPort}`,
-        })
-      })
+    await new Promise((resolveStart, rejectStart) => {
+      const onClose = () => onError(new Error('The bridge stopped before it started.'))
+      const clearListeners = () => {
+        server.off('listening', onListen)
+        server.off('error', onError)
+        server.off('close', onClose)
+      }
+      const onError = (error) => {
+        clearListeners()
+        rejectStart(error)
+      }
+      const onListen = () => {
+        clearListeners()
+        resolveStart()
+      }
+      server.once('listening', onListen)
+      server.once('error', onError)
+      server.once('close', onClose)
+      try {
+        server.listen(port, '127.0.0.1')
+      } catch (error) {
+        onError(error)
+      }
     })
+    if (stopped) throw new Error('The bridge stopped before it started.')
+    const address = server.address()
+    servingPort = typeof address === 'object' && address ? address.port : port
+    projects.recordCurrent()
+    return { port: servingPort, url: `http://127.0.0.1:${servingPort}` }
   }
 
+  let stopPromise
   function stop() {
+    stopPromise ??= stopBridge()
+    return stopPromise
+  }
+
+  async function stopBridge() {
     stopped = true
+    mcp.stop()
     if (maskTimer) {
       clearTimeout(maskTimer)
       maskTimer = null
@@ -2229,12 +2262,13 @@ export function createBridge(options = {}) {
       } catch {}
     }
     clients.clear()
-    return new Promise((resolveStop) => {
-      if (!server.listening) {
-        resolveStop()
-        return
-      }
-      server.close(() => resolveStop())
+    await new Promise((resolveStop, rejectStop) => {
+      const drain = setTimeout(() => server.closeAllConnections(), SOCKET_DRAIN_MS)
+      server.close((error) => {
+        clearTimeout(drain)
+        if (error && error.code !== 'ERR_SERVER_NOT_RUNNING') rejectStop(error)
+        else resolveStop()
+      })
     })
   }
 
@@ -2242,14 +2276,40 @@ export function createBridge(options = {}) {
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-if (isMain) {
+
+function bridgeError(action, error) {
+  const message = String(error?.message ?? error).split(/\r?\n/, 1)[0]
+  console.error(`The bridge could not ${action}: ${maskProfilePaths(maskKeys(message).text)}`)
+}
+
+async function runBridge() {
   const bridge = createBridge()
-  bridge.start().then(({ url }) => {
+  try {
+    const { url } = await bridge.start()
     console.log(`bridge listening on ${url}`)
-  })
+  } catch (error) {
+    await bridge.stop().catch((stopError) => bridgeError('stop', stopError))
+    throw error
+  }
+  let shuttingDown = false
   const shutdown = () => {
-    bridge.stop().then(() => process.exit(0))
+    if (shuttingDown) return
+    shuttingDown = true
+    bridge.stop().then(
+      () => process.exit(0),
+      (error) => {
+        bridgeError('stop', error)
+        process.exit(1)
+      },
+    )
   }
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)
+}
+
+if (isMain) {
+  runBridge().catch((error) => {
+    bridgeError('start', error)
+    process.exit(1)
+  })
 }

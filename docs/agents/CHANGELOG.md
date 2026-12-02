@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Disable core.fsmonitor on bridge Git reads, verify recordings realpath containment on archive, handle MCP stdin errors and refuse redirects with explicit cwd and stop cleanup, serialize project switches, bound stop socket drain, return 400 on malformed percent encoding, guard CLI flags and update --sessions help copy (task P822).
 - Close ModelPicker on outside click and focusout without focus theft and revert failed pin saves, add useDialogFocus to mobile Sessions modal and RepositoryPanel confirm, stack dialogFocus Tab traps, fix Notice and Guide Escape/focus handling, and remove confirmed dead CSS selectors (task P824).
 - Update GUIDE.md, HOUSE-RULES.md, OWNER.md and ARCHITECTURE.md for Docs Audit 8 Findings 1 to 23 (task P825).
 - Dispose replaced agent trail geometries, guard Bloom context creation and teardown, cap suspended-tab touch animations, release card/folderView caches on dispose, and tighten room marker and viewport dimension guards (task P823).

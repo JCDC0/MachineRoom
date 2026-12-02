@@ -1,6 +1,6 @@
 import { constants, readdirSync, readFileSync } from 'node:fs'
 import { copyFile, link, lstat, mkdir, readdir, realpath, stat, unlink, utimes } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { WORKTREES_FOLDER } from '../src/briefs/run.js'
 import { isHolderAlive, readLaneLock } from '../scripts/lane-lock.mjs'
 import { cleanDecision, collectWorktrees } from '../scripts/worktrees.mjs'
@@ -44,6 +44,12 @@ function refusal(message, status = 400) {
 function archiveChangedError() {
   const error = refusal(ARCHIVE_CHANGED_REASON, 400)
   error.code = 'EARCHIVECHANGED'
+  return error
+}
+
+function recordingChangedError() {
+  const error = refusal(NOT_ELIGIBLE_REASON, 400)
+  error.code = 'ERECORDINGCHANGED'
   return error
 }
 
@@ -440,7 +446,16 @@ function resolveFolders(options = {}) {
   const explicitRecordings = resolvedOption(options.recordingsFolder)
   const recordingsDir = explicitRecordings || (projectDir ? join(projectDir, 'public', 'recordings') : '')
   const worktreesDir = projectDir ? join(projectDir, WORKTREES_FOLDER) : ''
-  return { runsDir, projectDir, recordingsDir, worktreesDir }
+  return { runsDir, projectDir, recordingsDir, explicitRecordings, worktreesDir }
+}
+
+async function realRecordingsDir({ recordingsDir, explicitRecordings, projectDir }, realpathFn = realpath) {
+  if (!recordingsDir) return ''
+  try {
+    const realDir = await realpathFn(recordingsDir)
+    if (explicitRecordings || isInsideDir(await realpathFn(projectDir), realDir)) return realDir
+  } catch {}
+  return ''
 }
 
 async function scanRunsFolder(runsDir, { counts, logGroups, lstatFn, limit }) {
@@ -488,7 +503,7 @@ async function scanRecordingsFolder(recordingsDir, { counts, recordingGroups, ls
     counts.recordings.bytes += info.size
     const stem = recordingStemOf(entry.name)
     const group = recordingGroups.get(stem) ?? []
-    group.push({ name: entry.name, path: filePath, bytes: info.size, mtimeMs: info.mtimeMs })
+    group.push({ name: entry.name, path: filePath, bytes: info.size, mtimeMs: info.mtimeMs, dev: info.dev, ino: info.ino })
     recordingGroups.set(stem, group)
   }
 }
@@ -512,7 +527,9 @@ async function scanWorktreesFolder(worktreesDir, { counts, worktreeSizes, lstatF
 }
 
 async function scanStorage(options = {}) {
-  const { runsDir, projectDir, recordingsDir, worktreesDir } = resolveFolders(options)
+  const folders = resolveFolders(options)
+  const { runsDir, projectDir, worktreesDir } = folders
+  const recordingsDir = await realRecordingsDir(folders, options.realpathFn)
   const lstatFn = typeof options.lstatFn === 'function' ? options.lstatFn : lstat
   const limit = createLimiter(STAT_CONCURRENCY)
   const logGroups = new Map()
@@ -671,7 +688,7 @@ async function buildGroupCandidates({ runsDir, groupFiles, month, kind, previewM
   return groupCandidates
 }
 
-export async function previewStorageArchive(options = {}) {
+export async function previewStorageArchive(options = {}, recordingIdentities) {
   const days = cleanArchiveDays(options.days)
   const nowMs = typeof options.now === 'function' ? options.now() : Date.now()
   const cutoffMs = nowMs - days * DAY_MS
@@ -762,7 +779,10 @@ export async function previewStorageArchive(options = {}) {
       previewMonthCache,
       platform,
     })
-    if (groupCandidates) candidateFiles.push(...groupCandidates)
+    if (groupCandidates) {
+      for (const file of groupFiles) recordingIdentities?.set(file.path, file)
+      candidateFiles.push(...groupCandidates)
+    }
   }
 
   candidateFiles.sort((left, right) =>
@@ -809,8 +829,9 @@ export async function moveFileSafe(source, destination, options = {}) {
   const utimesFn = typeof options.utimesFn === 'function' ? options.utimesFn : utimes
   const realpathFn = typeof options.realpathFn === 'function' ? options.realpathFn : realpath
   const realArchiveDir = typeof options.realArchiveDir === 'string' ? options.realArchiveDir : ''
+  const verifySource = options.verifySource
 
-  const info = await lstatFn(source)
+  const info = verifySource ? await verifySource() : await lstatFn(source)
   if (!info.isFile()) {
     throw refusal('Archive source is not a regular file.', 400)
   }
@@ -832,6 +853,7 @@ export async function moveFileSafe(source, destination, options = {}) {
     if (!linked) {
       await utimesFn(destination, info.atime, info.mtime)
     }
+    if (verifySource) await verifySource()
     await unlinkFn(source)
   } catch (error) {
     await unlinkFn(destination).catch(() => {})
@@ -841,7 +863,8 @@ export async function moveFileSafe(source, destination, options = {}) {
 
 export async function applyStorageArchive(options = {}) {
   const requestedFiles = cleanArchiveFiles(options.files)
-  const preview = await previewStorageArchive(options)
+  const recordingIdentities = new Map()
+  const preview = await previewStorageArchive(options, recordingIdentities)
   const requestedSet = new Set(requestedFiles)
   const previewByName = new Map(preview.files.map((item) => [item.name, item]))
   const toMove = preview.files.filter((item) => requestedSet.has(item.name))
@@ -849,7 +872,8 @@ export async function applyStorageArchive(options = {}) {
     .filter((name) => !previewByName.has(name))
     .map((name) => ({ name, reason: NOT_ELIGIBLE_REASON }))
 
-  const runsDir = resolvedOption(options.runsFolder)
+  const folders = resolveFolders(options)
+  const { runsDir } = folders
   const months = [...new Set(toMove.map((item) => item.archiveDir.slice(`${ARCHIVE_DIR_NAME}/`.length)))]
   const { realArchiveDir, monthDirs: verifiedMonthDirs } = await ensureSafeArchiveDirs(runsDir, months, {
     platform: options.platform ?? process.platform,
@@ -860,6 +884,14 @@ export async function applyStorageArchive(options = {}) {
     const month = item.archiveDir.slice(`${ARCHIVE_DIR_NAME}/`.length)
     const monthDir = verifiedMonthDirs.get(month)
     const destination = join(monthDir, item.name)
+    const expected = recordingIdentities.get(item.source)
+    const verifySource = expected ? async () => {
+      const realDir = await realRecordingsDir(folders, options.realpathFn)
+      if (!realDir || relative(realDir, dirname(item.source)) !== '') throw recordingChangedError()
+      const current = await lstat(item.source)
+      if (!current.isFile() || current.dev !== expected.dev || current.ino !== expected.ino) throw recordingChangedError()
+      return current
+    } : undefined
     if (typeof options.beforeMove === 'function') {
       await options.beforeMove(item, destination)
     }
@@ -869,13 +901,14 @@ export async function applyStorageArchive(options = {}) {
         copyFileFn: options.copyFileFn,
         realpathFn: options.realpathFn,
         realArchiveDir,
+        verifySource,
       })
     } catch (error) {
       if (error?.code === 'EEXIST') {
         skipped.push({ name: item.name, reason: DESTINATION_EXISTS_REASON })
         continue
       }
-      if (error?.code === 'ENOENT') {
+      if (error?.code === 'ENOENT' || error?.code === 'ERECORDINGCHANGED') {
         skipped.push({ name: item.name, reason: NOT_ELIGIBLE_REASON })
         continue
       }

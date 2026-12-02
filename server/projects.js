@@ -23,6 +23,7 @@ export const NOT_IN_LIST_PROBLEM = 'That project is not in the recent projects l
 export const TURN_RUNNING_PROBLEM = 'An orchestrator turn is running. Stop it or wait, then open the project.'
 export const LANES_RUNNING_PROBLEM = 'A lane run is open. Stop it or wait, then open the project.'
 export const NOT_SUPPORTED_PROBLEM = 'Open another project with machineroom FOLDER.'
+const SWITCH_RUNNING_PROBLEM = 'A project switch is already running.'
 
 const lastPruneByFile = new Map()
 
@@ -327,6 +328,7 @@ export function createProjectsApi({
   stat = statSync,
 } = {}) {
   const projectsFile = join(runsFolder, 'projects.json')
+  let switching = false
 
   function recordCurrent() {
     if (projectRoot) {
@@ -411,17 +413,37 @@ export function createProjectsApi({
         return true
       }
 
+      if (switching) {
+        sendJson(req, res, 409, { error: SWITCH_RUNNING_PROBLEM })
+        return true
+      }
+      switching = true
       const target = resolve(body.path)
-      recordProject(projectsFile, target, now)
-      sendJson(req, res, 200, { ok: true, restarting: true, path: target })
-      const reopen = () =>
-        setImmediate(() => {
+      const release = () => { switching = false }
+      const reopen = () => {
+        res.off?.('close', release)
+        setImmediate(async () => {
           try {
-            Promise.resolve(onOpenProject(target)).catch(() => {})
-          } catch {}
+            await onOpenProject(target)
+            recordProject(projectsFile, target, now)
+          } catch {
+          } finally {
+            release()
+          }
         })
-      if (res.writableFinished) reopen()
-      else res.once('finish', reopen)
+      }
+      try {
+        sendJson(req, res, 200, { ok: true, restarting: true, path: target })
+        if (res.writableFinished) reopen()
+        else if (res.destroyed) release()
+        else {
+          res.once('finish', reopen)
+          res.once('close', release)
+        }
+      } catch (error) {
+        release()
+        throw error
+      }
       return true
     }
 

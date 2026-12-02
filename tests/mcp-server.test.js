@@ -1,4 +1,5 @@
-import { EventEmitter } from 'node:events'
+import { spawn } from 'node:child_process'
+import { EventEmitter, once } from 'node:events'
 import { createServer } from 'node:http'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -46,6 +47,8 @@ import {
 } from '../server/mcp.js'
 import { getJson, startLaneBridge } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
+
+vi.mock('node:child_process', { spy: true })
 
 const cleanups = []
 
@@ -166,7 +169,7 @@ function fakeChild(handler, { split = false } = {}) {
   const written = []
   child.stdout = new EventEmitter()
   child.stderr = new EventEmitter()
-  child.stdin = {
+  child.stdin = Object.assign(new EventEmitter(), {
     write(text) {
       for (const line of String(text).split('\n')) {
         if (line.trim() === '') continue
@@ -190,7 +193,7 @@ function fakeChild(handler, { split = false } = {}) {
     end() {
       child.ended = true
     },
-  }
+  })
   child.killed = false
   child.kill = () => {
     child.killed = true
@@ -584,6 +587,16 @@ describe('listMcpServerTools', () => {
     })
   })
 
+  it('routes an asynchronous stdin error through the session failure path', async () => {
+    const spawnImpl = fakeSpawn(() => undefined)
+    const answer = listMcpServerTools(STDIO_SERVER, { spawnImpl, timeoutMs: 100 })
+    const { stdin } = spawnImpl.calls[0].child
+    await Promise.resolve()
+    expect(stdin.listenerCount('error')).toBeGreaterThan(0)
+    stdin.emit('error', Object.assign(new Error('pipe closed'), { code: 'EPIPE' }))
+    expect(await answer).toEqual({ ok: false, problem: MCP_START_PROBLEM })
+  })
+
   it('reports a stdio server that exits before it answers', async () => {
     const spawnImpl = fakeSpawn(() => undefined, {
       onSpawn: (child) => {
@@ -629,6 +642,7 @@ describe('listMcpServerTools', () => {
       'notifications/initialized',
       'tools/list',
     ])
+    expect(fetchImpl.requests.map(({ init }) => init.redirect)).toEqual(['error', 'error', 'error'])
     const init = fetchImpl.requests[0]
     expect(init.url).toBe(HTTP_SERVER.url)
     expect(init.init.method).toBe('POST')
@@ -843,6 +857,58 @@ describe('listAllMcpTools and callMcpTool', () => {
 })
 
 describe('/api/mcp routes', () => {
+  it('starts stdio in the project and terminates the active child on bridge stop', async () => {
+    const { url, runsDir, projectRoot, stop } = await startMcpBridge()
+    const args = ['-e', 'setTimeout(() => process.exit(0), 8000)']
+    writeMcpServers(runsDir, [{ ...REAL_SERVER, args }])
+    const reply = pagePost(url, '/api/mcp/call', { server: 'real', tool: 'echo', confirmed: true })
+    reply.catch(() => {})
+    const mock = vi.mocked(spawn).mock
+    let index
+    await vi.waitFor(() => {
+      index = mock.calls.findLastIndex(([, argsUsed]) => argsUsed?.[1] === args[1])
+      expect(index).toBeGreaterThanOrEqual(0)
+    })
+    const child = mock.results[index].value
+    const closed = once(child, 'close')
+    try {
+      expect(mock.calls[index][2].cwd).toBe(projectRoot)
+      const result = await Promise.race([
+        Promise.all([stop(), closed, reply]),
+        once(AbortSignal.timeout(5000), 'abort').then(() => { throw new Error('The MCP child did not stop.') }),
+      ])
+      expect(result[2].body).toMatchObject({ ok: false, problem: MCP_STOPPED_PROBLEM })
+    } finally {
+      if (child.exitCode == null && child.signalCode == null) child.kill()
+      await closed
+    }
+  }, 12000)
+
+  it('aborts an in-flight HTTP MCP request when the bridge stops', async () => {
+    const { url, runsDir, stop } = await startMcpBridge()
+    const upstream = createServer()
+    await new Promise((done) => upstream.listen(0, '127.0.0.1', done))
+    cleanups.push(() => new Promise((done) => {
+      upstream.close(done)
+      upstream.closeAllConnections()
+    }))
+    writeMcpServers(runsDir, [{ ...HTTP_SERVER, url: `http://127.0.0.1:${upstream.address().port}/mcp` }])
+    const requested = once(upstream, 'request')
+    const reply = pageGet(url, '/api/mcp/tools')
+    reply.catch(() => {})
+    const [, res] = await requested
+    const closed = once(res, 'close')
+    try {
+      const result = await Promise.race([
+        Promise.all([stop(), closed, reply]),
+        once(AbortSignal.timeout(5000), 'abort').then(() => { throw new Error('The MCP request did not stop.') }),
+      ])
+      expect(result[2].body.errors).toEqual([{ server: HTTP_SERVER.name, problem: MCP_STOPPED_PROBLEM }])
+    } finally {
+      res.destroy()
+    }
+  }, 12000)
+
   it('answers an empty server list', async () => {
     const { url } = await startMcpBridge()
     const answer = await pageGet(url, '/api/mcp/servers')
