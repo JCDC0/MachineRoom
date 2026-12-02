@@ -142,6 +142,7 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-11-REVIEW-80.md`: history. The P776 review by GPT-6.2 Sol of `b66142a4..af8bd1eb`, with 18 findings and the orchestrator's corrections (4 and 18 superseded by P775b).
 - `AUDIT-2026-12-REVIEW-81.md`: history. The P783 review by Claude Opus 5.5 of `af8bd1eb..b836cfc5`, with 0 High, 2 Medium and 7 Low findings, orchestrator corrections and briefs P784 to P786.
 - `AUDIT-2026-12-REVIEW-82.md`: history. The P787 review by Claude Opus 5.5 of `d711cb20..ccd7b5a5` (Batch 3 and orchestrator merge fixes), with 0 High, 0 Medium and 4 Low findings, orchestrator corrections and briefs P788 and P789.
+- `AUDIT-2026-12-REVIEW-83.md`: history. The P794 review by Claude Opus 5.5 of `ccd7b5a5..eea70c1e` (Batch 4 P788 and P789), with 0 High, 0 Medium and 3 Low findings.
 - `AUDIT-2026-12-FLAKES-DEADCODE.md`: history. The P793 flake and dead-code audit by GPT-6.1 Terra, diagnosing the claude-sessions mtime flake, lane-send cleanup hazards, timer sleeps and two unused functions.
 - `AUDIT-2026-12-BACKEND.md`: history. The P790 deep backend audit by Claude Opus 5.5 across 15 server files, with 1 High, 5 Medium and 7 Low findings and proposed briefs Q1 to Q5.
 - `AUDIT-2026-12-ENGINE-UI.md`: history. The P791 deep engine and UI audit by GPT-6.2 Sol across 3D room, Stage, UI, CSS and sound, with 8 Medium and 6 Low findings and 9 proposed briefs.
