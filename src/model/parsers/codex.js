@@ -77,6 +77,7 @@ export function createCodexParser(ctx) {
     if (changes.length === 0 && (item.path || item.file)) {
       changes.push({ path: item.path || item.file, kind: item.kind ?? 'update' })
     }
+    if (!calls.has(id) && !isComplete && changes.length === 0) return
     if (!calls.has(id)) {
       const touches = []
       let firstRel = null

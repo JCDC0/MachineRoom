@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix AGY failed subagent cleanup, Codex empty file_change deferral, OpenCode non-terminal skip, Hermes explicit-path touch and log fallback, Claude shared folderTouch, and row-scoped Hermes launch call keys (task P802).
 - Evict oldest complete turns when mr-agent exceeds its context budget while warning on required overages, and claim matching shell launch calls even when a run already names startedBy (task P804).
 - Preserve newer lane drafts on send completion, guard Assistant slash and delayed focus against open modals, consume Escape in the Agents list with focus restore, and harden lane-send and orchestrator test cleanup (task P803).
 - Read only appended bytes for live lane log summaries, guard keys and labels files against BOM and parse overwrites, drop ended ticket inbox maps, walk plain folders async, defer MCP process tree kills, honor --no-sessions over env, and remove unused readTop and folderName helpers (task P801).

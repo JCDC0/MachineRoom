@@ -62,6 +62,7 @@ export function createOpencodeParser(ctx) {
     if (json.type !== 'tool_use') return
     const part = json.part ?? {}
     const state = part.state ?? {}
+    if (state.status === 'pending' || state.status === 'running') return
     report(part.tool, state.input ?? {}, state.status, state.output, part.id, time)
   })
 

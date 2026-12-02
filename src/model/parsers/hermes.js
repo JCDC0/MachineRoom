@@ -1,6 +1,6 @@
 import { indexFor } from '../fileIndex.js'
 import { isLocalAddress } from '../online.js'
-import { basename, dirname, resolveKnown } from '../paths.js'
+import { basename, dirname, normalise, resolveKnown } from '../paths.js'
 import { commandTouch, createLineReader, fileTouch, labelFor, mcpLabelOf, mcpPathOf, parseJson, shorten, toolEnd, toolStart } from './common.js'
 
 export const LINE = /^\s*┊\s+\S+\s+(\$|[a-z_]+)\s+(.+?)\s+(\d+(?:\.\d+)?)s(?:\s+\[(exit (\d+)|error)\])?\s*$/u
@@ -293,7 +293,7 @@ export function createHermesParser(ctx) {
       label = mcpExtra !== '' ? `${mcpLabel} ${mcpExtra}` : mcpLabel
     } else if (tool === 'read' || tool === 'write' || tool === 'edit') {
       const bare = !/[\\/]/.test(detail)
-      const named = resolveKnown(detail, ctx.files, bare ? near : undefined)
+      const named = bare ? resolveKnown(detail, ctx.files, near) : normalise(detail)
       const touched = fileTouch(ctx, named, tool)
       touches = touched.touches
       outsidePath = touched.outsidePath
