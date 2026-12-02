@@ -473,6 +473,21 @@ describe('incremental pipeline', () => {
       expect(agentStateWord(player.state.agents.get('claude')).word).not.toBe('thinking')
     })
 
+    it.each([
+      ['a text-only', `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } })}\n`],
+      ['a tool-call', read('back')],
+    ])('clears the expiry error when %s log returns after expiry', (_name, chunk) => {
+      const pipeline = make()
+      const player = createLivePlayer({ agents: [agent], tree: makeTree({ root: 'demo', files: [] }) })
+      player.push(running(pipeline, 'quiet'))
+      player.push(pipeline.push({ type: 'other', createdAt: at(QUIET) }))
+      expect(player.state.agents.get('claude').error).toBe('Run expired after inactivity.')
+      player.push(pipeline.push(log('l1', 'quiet', QUIET + 10, 1, chunk)))
+      const state = player.state.agents.get('claude')
+      expect(state.error).toBeNull()
+      expect(state.status).toBe('working')
+    })
+
     it('flushes the parser on expiry so an open call ends as failed', () => {
       const copilot = { id: 'c', key: 'copilot', parser: 'copilot' }
       const pipeline = make([copilot])
