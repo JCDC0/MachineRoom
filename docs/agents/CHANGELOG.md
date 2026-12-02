@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add docs audit 8 covering GUIDE.md, ARCHITECTURE.md, HOUSE-RULES.md, OWNER.md and architecture docs (task P816).
 - Emit run.start before parsing returning stdout on an expired open run so the prior expiry error clears even on text-only logs (task P815).
 - Add review 86 of P812 and P813 with orchestrator corrections (task P814).
 - Advance performance.now past the hover throttle in tests/room.test.js and cover bottom virtual-row bounds in tests/cards-virtual.test.js (task P813).

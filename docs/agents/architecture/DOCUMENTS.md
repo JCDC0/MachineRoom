@@ -147,6 +147,7 @@ Every file in this folder, and what it is for:
 - `AUDIT-2026-12-REVIEW-84-ENGINE-UI.md`: history. The P806 Review 84B by Claude Opus 5.5 of `781e8486..33f9a117` (Wave 1 and Wave 2 engine, Stage, App and UI merges), with 0 High, 0 Medium, 5 Low findings and 1 test gap, briefed as P809 and P810.
 - `AUDIT-2026-12-REVIEW-85.md`: history. The P811 Review 85 by Codex GPT-6.2 Sol of `33f9a117..07630a87` (Review 84 fix merges P807 to P810), with 0 High, 1 Medium and 3 Low findings, orchestrator corrections and briefs P812 and P813.
 - `AUDIT-2026-12-REVIEW-86.md`: history. The P814 Review 86 by Claude Opus 5.5 of `07630a87..b51a0bea` (Review 85 fix merges P812 and P813), with 0 High, 0 Medium and 1 Low edge finding.
+- `AUDIT-2026-12-DOCS-8.md`: history. The P816 Docs Audit 8 by Claude Opus 5.5 of `7877937f` (`e6ca8b8d`), finding 6 High, 14 Medium and 24 Low contradictions across GUIDE, ARCHITECTURE, HOUSE-RULES, OWNER and architecture docs, briefed as P825 and P826.
 - `AUDIT-2026-12-FLAKES-DEADCODE.md`: history. The P793 flake and dead-code audit by GPT-6.1 Terra, diagnosing the claude-sessions mtime flake, lane-send cleanup hazards, timer sleeps and two unused functions.
 - `AUDIT-2026-12-BACKEND.md`: history. The P790 deep backend audit by Claude Opus 5.5 across 15 server files, with 1 High, 5 Medium and 7 Low findings and proposed briefs Q1 to Q5.
 - `AUDIT-2026-12-ENGINE-UI.md`: history. The P791 deep engine and UI audit by GPT-6.2 Sol across 3D room, Stage, UI, CSS and sound, with 8 Medium and 6 Low findings and 9 proposed briefs.
