@@ -243,24 +243,30 @@ describe('a lane runner with the allow-list', () => {
   })
 
   it('starts the OpenCode command with the filtered environment', (context) => {
-    let command
-    try {
-      command = commandFor({ lane: lanes.opencode, prompt: 'List the files.', env: process.env, title: 'lane-env-test' })
-    } catch {
-      context.skip()
-      return
-    }
+    const lane = process.platform === 'win32'
+      ? lanes.opencode
+      : { ...lanes.opencode, cli: { ...lanes.opencode.cli, bin: 'opencode' } }
+    const cwd = tempDir()
+    const command = commandFor({
+      lane, prompt: 'List the files.', env: process.env, title: 'lane-env-test', cwd,
+    })
     const result = spawnSync(command.file, ['--version'], {
       cwd: command.cwd,
-      env: childEnvironment(process.env, command.cwd, { harness: 'opencode' }),
+      env: childEnvironment(process.env, command.cwd, {
+        harness: 'opencode',
+        extra: {
+          XDG_CACHE_HOME: join(cwd, 'cache'),
+          XDG_CONFIG_HOME: join(cwd, 'config'),
+          XDG_DATA_HOME: join(cwd, 'data'),
+          XDG_STATE_HOME: join(cwd, 'state'),
+        },
+      }),
       encoding: 'utf8',
       timeout: 30000,
       windowsHide: true,
     })
-    if (result.error?.code === 'ENOENT') {
-      context.skip()
-      return
-    }
+    if (result.error?.code === 'ENOENT') context.skip('The OpenCode executable was not found.')
+    if (result.error) throw result.error
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toMatch(/\d+\.\d+/)
   })

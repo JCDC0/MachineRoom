@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
-import { basename, delimiter, dirname, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, join, resolve, win32 } from 'node:path'
 import { Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
@@ -3773,7 +3773,7 @@ describe('worktree and launch checks of the runner', () => {
     const shim = '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\pkg\\cli.js" %*\r\n'
     const resolved = resolveBatchShim('C:\\bin\\tool.cmd', ['--x'], { platform: 'win32', read: () => shim })
     expect(resolved.file).toBe(process.execPath)
-    expect(resolved.args).toEqual([join('C:\\bin', 'node_modules\\pkg\\cli.js'), '--x'])
+    expect(resolved.args).toEqual([win32.join('C:\\bin', 'node_modules\\pkg\\cli.js'), '--x'])
     expect(() => resolveBatchShim('C:\\bin\\other.cmd', [], { platform: 'win32', read: () => '@echo off\r\n' })).toThrow(/batch file/)
     expect(resolveBatchShim('/bin/tool.cmd', ['a'], { platform: 'linux' })).toEqual({ file: '/bin/tool.cmd', args: ['a'] })
   })

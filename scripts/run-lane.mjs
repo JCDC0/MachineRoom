@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, closeSync, constants, copyFileSync, createWriteStream, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, uptime } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path'
 import { finished } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { branchFor, briefFileList, buildPrompt, nextVersion, parseBriefs, parseRules } from '../src/briefs/briefs.js'
@@ -1207,7 +1207,7 @@ export function resolveBatchShim(file, args, { platform = process.platform, read
   try { text = read(file) } catch {}
   const entry = /"%dp0%\\([^"]+\.(?:c|m)?js)"/i.exec(text)?.[1]
   if (!entry) throw new Error(`The program ${file} is a batch file, which Windows cannot start directly. Set the lane's bin to the npm package's .js entry point or its native .exe.`)
-  return { file: process.execPath, args: [join(dirname(file), entry), ...args] }
+  return { file: process.execPath, args: [win32.join(win32.dirname(file), entry), ...args] }
 }
 
 export function laneSpawn({ command, minutes = DEFAULT_MINUTES, model = '', effort = '', mode } = {}) {
