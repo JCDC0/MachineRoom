@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add review 85 of P807 to P810 with orchestrator corrections (task P811).
 - Delete the fixture query parameter in modeQuery when switching to Live and cover it in tests/startup.test.js (task P810).
 - Disable pointer events on card items at opacity zero, drop scrolled rows whose centre leaves the card, exclude .lens-failures from room hover, allow same-pointer camera restart after a lost pointerup, and fix the room overlay hover test (task P809).
 - Expire open pipeline runs after 4 * RUN_IDLE_MS of quiet, list plain-folder skipped directories in LIVE.md, and note the 2 second MCP kill window in LIMITS.md (task P808).
