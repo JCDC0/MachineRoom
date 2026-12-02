@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Dispose replaced agent trail geometries, guard Bloom context creation and teardown, cap suspended-tab touch animations, release card/folderView caches on dispose, and tighten room marker and viewport dimension guards (task P823).
 - Use win32 path helpers in resolveBatchShim, configure repo-local git identity in run-failover tests, run npm run build before npm test in CI, and narrow the optional OpenCode skip guard in lane-env tests (task P821).
 - Update CODE.md, LIVE.md, LIMITS.md, COMMANDS.md, ROOM.md and ACTIVITIES.md to match current code for Docs Audit 8 Findings 24 to 44 (task P826).
 - Add deep test suite health audit with orchestrator triage (task P820).

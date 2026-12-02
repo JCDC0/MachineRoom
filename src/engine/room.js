@@ -5,7 +5,7 @@ import { callPlace } from '../model/online.js'
 import { isDeleteCommand, touchSoundKind } from '../ui/sound.js'
 import { CALLOUT_CROWD_LIMIT, createAgents, litChain, starOriginKey, thinkingLoopPhase, tunnelRoute, webTunnelEnd } from './agents.js'
 import { BLOOM_STRENGTH_DEFAULT, createBloomLayer } from './bloom.js'
-import { ANCHOR_DIST, FOV, OVERVIEW, createCameraRig, distanceForRatio, fitView, followTarget, projectPoint } from './camera.js'
+import { ANCHOR_DIST, FOV, OVERVIEW, createCameraRig, distanceForRatio, fitView, followTarget, positiveDimension, projectPoint } from './camera.js'
 import { createCards } from './cards.js'
 import { boardVisible, createCostBoard } from './board.js'
 import { HUB_CENTER, HUB_RADIUS, RING_LEVEL_MAX, createHub, ringDepth, workingKeys } from './hub.js'
@@ -14,7 +14,7 @@ import { INTERNET_RADIUS, createInternet } from './internet.js'
 import { createLabels } from './labels.js'
 import { SMALL_TOP } from './ring.js'
 import { BROWSER_RADIUS, BROWSER_TRACE_SECONDS, MCP_NODE_RADIUS, MCP_TRACE_SECONDS, createSatellites } from './satellites.js'
-import { agentStar, createStars, speedRate, starRoute, touchLabelPoint } from './stars.js'
+import { STAR_POOL, agentStar, createStars, speedRate, starRoute, touchLabelPoint } from './stars.js'
 import { GREEN, RED, WEB, WHITE, cssColor, disposeStill, glowTexture, still } from './sprites.js'
 import { createStrings } from './strings.js'
 import { CHIP_REACH, chipSideFromScreen, createTerminals } from './terminals.js'
@@ -28,6 +28,12 @@ const HOVER_CHECK_MS = 100
 export const FAULT_SOUND_GAP_MS = 600
 const FRAME_DELTA_CAP = 0.1
 const FRAME_ELAPSED_CAP_MS = 1000
+const DELETE_MARKER_LIMIT = 512
+
+function initialLensSpan(size, fallback) {
+  if (positiveDimension(size)) return Math.max(1, size)
+  return positiveDimension(fallback) ? Math.max(1, fallback) : 1
+}
 
 export function frameTimes(previous, now) {
   const elapsed = Math.min(Math.max(now - previous, 0), FRAME_ELAPSED_CAP_MS)
@@ -278,13 +284,22 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   const cssScene = new THREE.Scene()
   const calloutScene = new THREE.Scene()
 
-  let width = surface.clientWidth || window.innerWidth || 1
-  let height = surface.clientHeight || window.innerHeight || 1
+  let width = initialLensSpan(surface.clientWidth, window.innerWidth)
+  let height = initialLensSpan(surface.clientHeight, window.innerHeight)
   const camera = new THREE.PerspectiveCamera(FOV, width / height, 1, 60000)
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+  const preferredRatio = positiveDimension(window.devicePixelRatio) ? Math.min(window.devicePixelRatio, 1.5) : 1
+  let renderRatio = 1
+  function sizeRenderer() {
+    const ratio = Math.min(width, height) * preferredRatio < 1 ? 1 : preferredRatio
+    if (ratio !== renderRatio) {
+      renderRatio = ratio
+      renderer.setPixelRatio(ratio)
+    }
+    renderer.setSize(width, height)
+  }
   renderer.setClearColor(0x000000, 0)
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))
-  renderer.setSize(width, height)
+  sizeRenderer()
   gl.appendChild(renderer.domElement)
   const cssRenderer = new CSS3DRenderer()
   cssRenderer.setSize(width, height)
@@ -310,12 +325,15 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   const hub = createHub(scene, roster)
   const whirs = new Set()
   const deletedFiles = new Set()
+  const chipSides = new Map()
   let knownFiles
   let soundFileVersion
+  let deleteMarkerVersion
   let faultSoundAt = -Infinity
   const agentSet = createAgents(scene, roster, cssScene, {
     calloutScene,
     onRemove: (key) => {
+      chipSides.delete(key)
       stopWhir(key)
       dropAgentSatellites(key)
       dropFlyingTouches((item) => item.agent === key)
@@ -432,7 +450,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
 
   function agentAt(event) {
     const rect = gl.getBoundingClientRect()
-    if (!rect.width || !rect.height) return null
+    if (!positiveDimension(rect.width) || !positiveDimension(rect.height)) return null
     pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
     raycaster.setFromCamera(pointer, camera)
     const hit = raycaster
@@ -443,7 +461,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
 
   function internetAt(event) {
     const rect = gl.getBoundingClientRect()
-    if (!rect.width || !rect.height) return false
+    if (!positiveDimension(rect.width) || !positiveDimension(rect.height)) return false
     pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
     raycaster.setFromCamera(pointer, camera)
     return raycaster.intersectObject(internet.group, true).length > 0
@@ -452,7 +470,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   function gitAt(event) {
     if (!gitTree.ready()) return false
     const rect = gl.getBoundingClientRect()
-    if (!rect.width || !rect.height) return false
+    if (!positiveDimension(rect.width) || !positiveDimension(rect.height)) return false
     pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
     raycaster.setFromCamera(pointer, camera)
     return raycaster.intersectObject(gitTree.hitBox, false).length > 0
@@ -593,6 +611,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     stars.reset()
     for (const key of whirs) stopWhir(key)
     deletedFiles.clear()
+    deleteMarkerVersion = state.fileVersion
     knownFiles = new WeakSet()
     for (const file of state.files.values()) {
       if (file.exists !== false) knownFiles.add(file)
@@ -1206,6 +1225,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   }
 
   function queueTouchStar(activity, touch, removes = false) {
+    if (pendingTouches.length >= STAR_POOL) releaseTouchHold(pendingTouches.shift())
     const dir = touch.kind === 'file' ? dirname(touch.path) : touch.path
     const isCreate = touch.soundKind === 'created' || (touch.kind === 'dir' && touch.mode !== 'read' && touch.mode !== 'list' && !removes)
     let traceKind = null
@@ -1232,10 +1252,6 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
       const item = pendingTouches[index]
       if (!test(item)) continue
       pendingTouches.splice(index, 1)
-      if (item.traceKind === 'folder') {
-        const dir = item.touch.kind === 'file' ? dirname(item.touch.path) : item.touch.path
-        pendingFolderTraces.delete(dir)
-      }
       releaseTouchHold(item)
       if (land) showTouch(item.touch)
       else if (record) recordTouchTarget(item.touch)
@@ -1393,6 +1409,12 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     pendingSpawns.length = 0
   }
 
+  function pruneDeleteMarkers(state) {
+    if (state.fileVersion === deleteMarkerVersion) return
+    deleteMarkerVersion = state.fileVersion
+    for (const path of deletedFiles) if (!state.files.has(path)) deletedFiles.delete(path)
+  }
+
   function onActivity(activity) {
     const descriptor = activity.agentDescriptor
     if (descriptor && descriptor.key === activity.agent && !seenDescriptors.has(descriptor)) {
@@ -1457,6 +1479,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
 
     if (activity.type === 'tool.start') {
       const state = getState()
+      pruneDeleteMarkers(state)
       const removes = isDeleteCommand(activity.label)
       for (const touch of activity.touches ?? []) {
         if (touch.kind === 'file') {
@@ -1470,6 +1493,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
           file && file.exists !== false &&
           (state.fileVersion === soundFileVersion || knownFiles.has(file) || file.writes > 1)
         ))
+        if (deletedFiles.size > DELETE_MARKER_LIMIT) deletedFiles.delete(deletedFiles.values().next().value)
         if (file && file.exists !== false && soundKind !== 'deleted') knownFiles.add(file)
         queueTouchStar(activity, soundKind ? { ...touch, soundKind } : touch, removes)
       }
@@ -1559,14 +1583,14 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   }
 
   function onResize() {
-    const nextWidth = surface.clientWidth || window.innerWidth
-    const nextHeight = surface.clientHeight || window.innerHeight
-    if (!nextWidth || !nextHeight) return
-    width = nextWidth
-    height = nextHeight
+    const nextWidth = surface.clientWidth
+    const nextHeight = surface.clientHeight
+    if (!positiveDimension(nextWidth) || !positiveDimension(nextHeight)) return
+    width = Math.max(1, nextWidth)
+    height = Math.max(1, nextHeight)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
-    renderer.setSize(width, height)
+    sizeRenderer()
     cssRenderer.setSize(width, height)
     calloutRenderer.setSize(width, height)
     bloom?.resize(width, height)
@@ -1586,7 +1610,6 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   let last = performance.now()
   let frameId = 0
   const anchorOf = (key) => agentSet.views.get(key)?.group.position
-  const chipSides = new Map()
   let hubScreenX = NaN
 
   function chipSideOf(key) {
@@ -1609,6 +1632,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     beforeFrame(times.elapsed)
 
     const state = getState()
+    pruneDeleteMarkers(state)
     if (Number.isFinite(state.depthLimit)) {
       const next = ringDepth(state.depthLimit, RING_LEVEL_MAX)
       if (next !== roomDepth) {

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { ROW_H, createCards, rowOffset, rowWindow } from '../src/engine/cards.js'
+import { ROW_H, createCards, rowOffset, rowWindow, viewInput } from '../src/engine/cards.js'
+import { planFolderView } from '../src/model/folderView.js'
 import { makeTree } from '../src/model/paths.js'
 import { createState } from '../src/model/state.js'
 
@@ -232,6 +233,24 @@ describe('a view the card already holds', () => {
     expect(rowNames(card)).toEqual(names)
     expect(card.rowIndex).toBeNull()
     cards.dispose()
+  })
+
+  it('rebuilds both module caches after the cards are disposed', () => {
+    const { cards, state } = setup(80)
+    const input = viewInput(state)
+    const planInput = { ...input, alwaysDepth: 1, limitItems: false }
+    const oldView = planFolderView(planInput).find(({ path }) => path === 'src')
+    expect(viewInput(state).files).toBe(input.files)
+    expect(planFolderView(planInput).find(({ path }) => path === 'src')).toBe(oldView)
+
+    cards.dispose()
+
+    const newView = planFolderView(planInput).find(({ path }) => path === 'src')
+    const newFiles = viewInput(state).files
+    expect(newView).toEqual(oldView)
+    expect(newView).not.toBe(oldView)
+    expect(newFiles).toEqual(input.files)
+    expect(newFiles).not.toBe(input.files)
   })
 })
 

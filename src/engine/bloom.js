@@ -2,21 +2,23 @@ import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { CopyShader } from 'three/addons/shaders/CopyShader.js'
+import { positiveDimension } from './camera.js'
 
 export const BLOOM_STRENGTH_DEFAULT = 0.4
 export const BLOOM_THRESHOLD = 0.15
 export const BLOOM_RADIUS = 0.4
 export const BLOOM_SCALE = 0.5
 
-function lensRatio(pixelRatio) {
-  return Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1
+function pixelSpan(size, scale) {
+  const pixels = size * scale
+  return positiveDimension(size) && positiveDimension(pixels) ? Math.max(1, Math.round(pixels)) : 1
 }
 
 export function bloomPixels(width, height, pixelRatio) {
-  const ratio = lensRatio(pixelRatio)
+  const scale = (positiveDimension(pixelRatio) ? pixelRatio : 1) * BLOOM_SCALE
   return {
-    width: Math.max(1, Math.round(width * ratio * BLOOM_SCALE)),
-    height: Math.max(1, Math.round(height * ratio * BLOOM_SCALE)),
+    width: pixelSpan(width, scale),
+    height: pixelSpan(height, scale),
   }
 }
 
@@ -50,51 +52,56 @@ export function createBloomLayer({
   strength = BLOOM_STRENGTH_DEFAULT,
   createRenderer = null,
 }) {
-  let spanWidth = Math.max(1, Math.round(width))
-  let spanHeight = Math.max(1, Math.round(height))
   let disposed = false
-  const pixels = bloomPixels(spanWidth, spanHeight, pixelRatio)
+  const registrations = new Map()
+  const events = THREE.EventDispatcher.prototype
+  let renderer
+  let target
+  let pass
+  let material
+  let quad
 
-  const renderer = createRenderer
-    ? createRenderer({ alpha: true, antialias: false })
-    : new THREE.WebGLRenderer({ alpha: true, antialias: false, powerPreference: 'high-performance' })
-  renderer.setClearColor(0x000000, 0)
-  renderer.setPixelRatio(1)
-  renderer.setSize(pixels.width, pixels.height, false)
-  renderer.domElement.className = 'screen-bloom'
-  container.appendChild(renderer.domElement)
-
-  const target = new THREE.WebGLRenderTarget(pixels.width, pixels.height, {
-    type: THREE.HalfFloatType,
-    depthBuffer: true,
-    stencilBuffer: false,
-  })
-  const pass = new UnrealBloomPass(
-    new THREE.Vector2(pixels.width, pixels.height),
-    strength,
-    BLOOM_RADIUS,
-    BLOOM_THRESHOLD
-  )
-  const material = copyMaterial()
-  const quad = new FullScreenQuad(material)
+  function forget(event) {
+    registrations.delete(event.target)
+    event.target.removeEventListener('dispose', forget)
+  }
 
   function render() {
     if (disposed) return
-    renderer.setRenderTarget(target)
-    renderer.clear()
-    renderer.render(scene, camera)
-    pass.render(renderer, null, target, 0, false)
-    material.uniforms.tDiffuse.value = pass.renderTargetsHorizontal[0].texture
-    renderer.setRenderTarget(null)
-    renderer.clear()
-    quad.render(renderer)
+    const add = events.addEventListener
+    /*
+     * Three.js keeps renderer callbacks on shared resources after renderer.dispose().
+     * Capture only registrations made during this synchronous Bloom draw.
+     */
+    events.addEventListener = function (type, listener) {
+      if (type === 'dispose' && !this.hasEventListener(type, listener)) {
+        let listeners = registrations.get(this)
+        if (!listeners) {
+          listeners = new Set()
+          registrations.set(this, listeners)
+          add.call(this, type, forget)
+        }
+        listeners.add(listener)
+      }
+      add.call(this, type, listener)
+    }
+    try {
+      renderer.setRenderTarget(target)
+      renderer.clear()
+      renderer.render(scene, camera)
+      pass.render(renderer, null, target, 0, false)
+      material.uniforms.tDiffuse.value = pass.renderTargetsHorizontal[0].texture
+      renderer.setRenderTarget(null)
+      renderer.clear()
+      quad.render(renderer)
+    } finally {
+      events.addEventListener = add
+    }
   }
 
   function resize(nextWidth, nextHeight) {
-    if (disposed) return
-    spanWidth = Math.max(1, Math.round(Number(nextWidth) || 1))
-    spanHeight = Math.max(1, Math.round(Number(nextHeight) || 1))
-    const next = bloomPixels(spanWidth, spanHeight, pixelRatio)
+    if (disposed || !positiveDimension(nextWidth) || !positiveDimension(nextHeight)) return
+    const next = bloomPixels(pixelSpan(nextWidth, 1), pixelSpan(nextHeight, 1), pixelRatio)
     renderer.setSize(next.width, next.height, false)
     target.setSize(next.width, next.height)
     pass.setSize(next.width, next.height)
@@ -108,13 +115,47 @@ export function createBloomLayer({
   function dispose() {
     if (disposed) return
     disposed = true
-    pass.dispose()
-    target.dispose()
-    material.dispose()
-    quad.dispose()
+    pass?.dispose()
+    target?.dispose()
+    material?.dispose()
+    quad?.dispose()
+    for (const [resource, listeners] of registrations) {
+      for (const listener of listeners) resource.removeEventListener('dispose', listener)
+      resource.removeEventListener('dispose', forget)
+    }
+    registrations.clear()
+    if (!renderer) return
     renderer.dispose()
     renderer.forceContextLoss?.()
-    container.removeChild(renderer.domElement)
+    if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement)
+  }
+
+  try {
+    const pixels = bloomPixels(pixelSpan(width, 1), pixelSpan(height, 1), pixelRatio)
+    renderer = createRenderer
+      ? createRenderer({ alpha: true, antialias: false })
+      : new THREE.WebGLRenderer({ alpha: true, antialias: false, powerPreference: 'high-performance' })
+    renderer.setClearColor(0x000000, 0)
+    renderer.setPixelRatio(1)
+    renderer.setSize(pixels.width, pixels.height, false)
+    target = new THREE.WebGLRenderTarget(pixels.width, pixels.height, {
+      type: THREE.HalfFloatType,
+      depthBuffer: true,
+      stencilBuffer: false,
+    })
+    pass = new UnrealBloomPass(
+      new THREE.Vector2(pixels.width, pixels.height),
+      strength,
+      BLOOM_RADIUS,
+      BLOOM_THRESHOLD
+    )
+    material = copyMaterial()
+    quad = new FullScreenQuad(material)
+    renderer.domElement.className = 'screen-bloom'
+    container.appendChild(renderer.domElement)
+  } catch {
+    dispose()
+    return null
   }
 
   return {
