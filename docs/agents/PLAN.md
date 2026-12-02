@@ -1,5 +1,14 @@
 # Plan
 
+## Next, as of 2026-12-02 soft-stop (wifi)
+
+Batch 4 (`P789`, `P788`) and all 4 December deep audits (`P793`, `P790`, `P791`, `P792`) are merged cleanly on `main` at `62d0f294`. Zero lanes are running and all 6 worktrees (`claude`, `claude2`, `claude3`, `codex`, `codex2`, `codex3`) are clean and detached while waiting for wifi connectivity to stabilize. Nothing is pushed yet.
+
+Next when wifi is back:
+
+1. Run Review 83 on `claude` Opus covering `ccd7b5a5..HEAD`, pass the full push gate (`node scripts/test.mjs`, `npm run build`, `npm run pack-check`, `npm run history-audit -- --from origin/main`), push `main` to `origin`, and verify CI.
+2. Triage, brief, and dispatch fixes from the 4 December deep audits across all 6 Claude + GPT lanes (starting with the 3 Highs: Windows lock-check freeze in `server/lanes-source.js`, worktree top-level validation in `scripts/run-lane.mjs`, and `merge-lane --finish` changelog-only staging in `scripts/merge-lane.mjs`, plus `P794`–`P796` flake/dead-code fixes).
+
 ## Next, as of 2026-12-02 afternoon
 
 Review 82 (`P787`, `claude` Opus) landed at `904bca65` (0 High, 0 Medium, 4 Low). Owner restored both Claude (`claude`, `claude2`, `claude3`) and GPT (`codex`, `codex2`, `codex3`) with restarted usage and no timer restrictions. Briefed a 6-lane parallel wave (`P788` `claude2`, `P789` `claude3` for Review 82 findings 1 to 4; `P790` `claude`, `P791` `codex`, `P792` `codex3`, `P793` `codex2` for a 4-way December deep audit). Nothing is pushed yet; standing push permission after full push gate.
