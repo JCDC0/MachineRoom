@@ -12,6 +12,7 @@ const LOOKBACK_BYTES = 512 * 1024
 const LOOKBACK_CHILDREN = 5
 const RESULT_LIMIT = 2000
 const HELD_LIMIT = 200
+const PATH_DECISION_LIMIT = 20
 const FULL_READ_MS = 60 * 1000
 const DEFAULT_QUIET_MS = 30000
 const RUNNING_QUIET_MS = 30 * 60 * 1000
@@ -395,8 +396,9 @@ export function createAgySessionsReader(options = {}) {
     }
   }
 
-  function hasProjectMajority(root) {
-    return root.projectPaths >= 2 && root.projectPaths * 2 > root.pathCount
+  function projectDecision(root) {
+    if (root.projectPaths >= 2 && root.projectPaths * 2 > root.pathCount) return 'inside'
+    return root.pathCount >= PATH_DECISION_LIMIT ? 'outside' : 'unknown'
   }
 
   function countTailPaths(root, stream) {
@@ -456,11 +458,19 @@ export function createAgySessionsReader(options = {}) {
           if (child.status !== IDLE_STATUS) countTailPaths(root, child.stream)
         }
       }
-      if (hasProjectMajority(root)) root.decision = 'inside'
+      root.decision = projectDecision(root)
     }
   }
 
   function hold(entry, json) {
+    if (typeof json.content !== 'string') {
+      delete json.content
+    } else if (json.content.length > RESULT_LIMIT) {
+      /*
+       * Copy the slice so it does not keep the full result in memory.
+       */
+      json.content = Buffer.from(json.content.slice(0, RESULT_LIMIT), 'utf16le').toString('utf16le')
+    }
     if (entry.held.length >= HELD_LIMIT) entry.held.shift()
     entry.held.push(json)
   }
@@ -475,7 +485,8 @@ export function createAgySessionsReader(options = {}) {
     }
   }
 
-  function handleLine(entry, line) {
+  function handleLine(entry, root, line) {
+    if (root.decision === 'outside') return
     let json
     try {
       json = JSON.parse(line)
@@ -484,15 +495,15 @@ export function createAgySessionsReader(options = {}) {
     }
     if (!json || typeof json !== 'object') return
     if (!LINE_TYPES.has(json.type)) return
-    const root = rootOf(entry)
-    if (!root) return
     if (root.decision === 'unknown') {
       countPaths(root, json)
-      hold(entry, json)
-      if (hasProjectMajority(root)) {
-        root.decision = 'inside'
-        flushTree(root)
+      root.decision = projectDecision(root)
+      if (root.decision === 'outside') {
+        for (const member of treeOf(root)) member.held = []
+        return
       }
+      hold(entry, json)
+      if (root.decision === 'inside') flushTree(root)
       return
     }
     if (entry.parentId && !entry.linked) {
@@ -730,9 +741,9 @@ export function createAgySessionsReader(options = {}) {
       for (const entry of entries) {
         if (entry.skipped) continue
         const root = rootOf(entry)
-        if (!root || root.skipped) continue
+        if (!root || root.skipped || root.decision === 'outside') continue
         if (!entry.changed && entry.status === IDLE_STATUS) continue
-        if (readStream(entry.stream, (line) => handleLine(entry, line))) {
+        if (readStream(entry.stream, (line) => handleLine(entry, root, line))) {
           if (root.run?.open) root.run.lastGrowth = now()
         }
       }

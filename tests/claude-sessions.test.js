@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { claudeProjectSlug, createClaudeSessionsReader } from '../server/claude-sessions.js'
 import { SESSION_HARNESSES, harnessByAdapter, harnessByKey } from '../server/harnesses/index.js'
 import { createBridge } from '../server/index.js'
@@ -31,10 +31,6 @@ function tempDir(prefix = 'mr-claude-session-') {
   const dir = makeTempDir(prefix)
   cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
   return dir
-}
-
-function sleep(ms) {
-  return new Promise((resolveWait) => setTimeout(resolveWait, ms))
 }
 
 function setup() {
@@ -472,7 +468,7 @@ describe('claude sessions reader', () => {
     expect(chunks(frames)[0].message.content[0].id).toBe('in-1')
   })
 
-  it('reads a session started in a subfolder of the project', async () => {
+  it('reads a session started in a subfolder of the project', () => {
     const { projectRoot, home, runs } = setup()
     const frames = []
     const reader = makeReader({ projectRoot, home, runs, frames })
@@ -486,19 +482,35 @@ describe('claude sessions reader', () => {
       sessionLine('user', { role: 'user', content: 'Build the page.' }, { cwd: packageFolder, sessionId: 'sess-sub' }, projectRoot),
       sessionLine('assistant', { role: 'assistant', content: [readUse('sub-1', join(packageFolder, 'src', 'page.js'))] }, { cwd: packageFolder, sessionId: 'sess-sub' }, projectRoot),
     ]))
-    await waitFor(
-      () => {
-        reader.tick()
-        return logFrames(frames).length === 1
-      },
-      { timeoutMs: 45000, what: 'the reader to see the subfolder session' }
-    )
+    const later = new Date(Date.now() + 60000)
+    utimesSync(join(home, '.claude', 'projects'), later, later)
+    reader.tick()
 
     expect(logFrames(frames)).toHaveLength(1)
     expect(chunks(frames)[0].message.content[0].id).toBe('sub-1')
     expect(statusFrames(frames)[0].payload.session).toBe('sess-sub')
     expect(reader.sessions().get('sess-sub')).toMatchObject({ skipped: false })
-  }, 90000)
+  })
+
+  it.skipIf(process.platform !== 'win32')('matches root and subfolder slugs with different case on Windows', () => {
+    const { projectRoot, home, runs, sessionsFolder } = setup()
+    const packageFolder = join(projectRoot, 'packages', 'web')
+    const packageSessions = join(home, '.claude', 'projects', claudeProjectSlug(packageFolder))
+    mkdirSync(packageSessions, { recursive: true })
+    const frames = []
+    const reader = makeReader({ projectRoot: projectRoot.toUpperCase(), home, runs, frames })
+    reader.tick()
+
+    writeFileSync(join(sessionsFolder, 'sess-root.jsonl'), jsonLines([
+      sessionLine('assistant', { content: [readUse('root-read', join(projectRoot, 'root.js'))] }, {}, projectRoot),
+    ]))
+    writeFileSync(join(packageSessions, 'sess-sub.jsonl'), jsonLines([
+      sessionLine('assistant', { content: [readUse('sub-read', join(packageFolder, 'page.js'))] }, { cwd: packageFolder }, projectRoot),
+    ]))
+    reader.tick()
+
+    expect(chunks(frames).map((chunk) => chunk.message.content[0].id).sort()).toEqual(['root-read', 'sub-read'])
+  })
 
   it('shows the root session and not a sibling whose slug starts with the root slug', () => {
     const { base, projectRoot, home, runs, sessionsFolder } = setup()
@@ -565,11 +577,68 @@ describe('claude sessions reader', () => {
     writeFileSync(join(sessionsFolder, 'sess-1.jsonl'), jsonLines([
       sessionLine('user', { role: 'user', content: 'Go.' }, {}, projectRoot),
       sessionLine('assistant', { role: 'assistant', content: [readUse('t1', join(projectRoot, 'src', 'math.js'))] }, {}, projectRoot),
+      sessionLine('user', { role: 'user', content: [result('t1', 'ok')] }, {}, projectRoot),
     ]))
     reader.tick()
     expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running'])
 
     time += 1000
+    reader.tick()
+    expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running', 'succeeded'])
+  })
+
+  it('keeps one run open until results arrive for all its calls', () => {
+    const { projectRoot, home, runs, sessionsFolder } = setup()
+    let time = 1000000
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames, now: () => time })
+    reader.tick()
+
+    const path = join(sessionsFolder, 'sess-1.jsonl')
+    writeFileSync(path, jsonLines([
+      sessionLine('assistant', { content: [
+        readUse('first', join(projectRoot, 'first.js')),
+        readUse('second', join(projectRoot, 'second.js')),
+      ] }, {}, projectRoot),
+    ]))
+    reader.tick()
+    time += 60000
+    reader.tick()
+    expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running'])
+
+    appendFileSync(path, jsonLines([
+      sessionLine('user', { content: [result('first'), result('first'), result('unmatched')] }, {}, projectRoot),
+    ]))
+    reader.tick()
+    time += 60000
+    reader.tick()
+    expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running'])
+
+    appendFileSync(path, jsonLines([sessionLine('user', { content: [result('second')] }, {}, projectRoot)]))
+    reader.tick()
+    time += 30000
+    reader.tick()
+
+    expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running', 'succeeded'])
+    expect(new Set(frames.map((frame) => frame.payload.runId)).size).toBe(1)
+  })
+
+  it('ends a run with an unanswered call after thirty quiet minutes', () => {
+    const { projectRoot, home, runs, sessionsFolder } = setup()
+    let time = 1000000
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames, now: () => time })
+    reader.tick()
+
+    writeFileSync(join(sessionsFolder, 'sess-1.jsonl'), jsonLines([
+      sessionLine('assistant', { content: [readUse('unfinished', join(projectRoot, 'src.js'))] }, {}, projectRoot),
+    ]))
+    reader.tick()
+    time += 30 * 60 * 1000 - 1
+    reader.tick()
+    expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running'])
+
+    time += 1
     reader.tick()
     expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running', 'succeeded'])
   })
@@ -656,7 +725,7 @@ describe('sessions source', () => {
     expect(calls).toBe(1)
   })
 
-  it('starts on a timer and stops it', async () => {
+  it('starts on a timer and stops it', () => {
     let calls = 0
     const source = createSessionsSource({
       projectRoot: '',
@@ -664,14 +733,20 @@ describe('sessions source', () => {
       pollMs: 5,
       readers: [{ agent: agentFor('one'), tick: () => { calls += 1 } }],
     })
-    cleanups.push(() => source.stop())
-    source.start()
-    await waitFor(() => calls > 1, { what: 'the session timer to tick twice' })
-    const seen = calls
-    expect(seen).toBeGreaterThan(1)
-    source.stop()
-    await sleep(30)
-    expect(calls).toBe(seen)
+    vi.useFakeTimers()
+    try {
+      source.start()
+      expect(calls).toBe(1)
+      vi.advanceTimersByTime(10)
+      expect(calls).toBe(3)
+      source.stop()
+      vi.advanceTimersByTime(30)
+      expect(calls).toBe(3)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      source.stop()
+      vi.useRealTimers()
+    }
   })
 
   it('adds the session agents to the bridge answer and sets the health field', async () => {
