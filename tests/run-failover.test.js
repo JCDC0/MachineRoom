@@ -36,6 +36,8 @@ function gitIn(folder, args) {
 function makeRepo(folder, script = '') {
   mkdirSync(folder, { recursive: true })
   gitIn(folder, ['init', '-q', '-b', 'main'])
+  gitIn(folder, ['config', '--local', 'user.name', GIT_IDENTITY.GIT_AUTHOR_NAME])
+  gitIn(folder, ['config', '--local', 'user.email', GIT_IDENTITY.GIT_AUTHOR_EMAIL])
   writeFileSync(join(folder, 'readme.txt'), 'start\n')
   if (script !== '') writeFileSync(join(folder, 'run'), script)
   gitIn(folder, ['add', '-A'])
@@ -780,10 +782,7 @@ function runLane(args, env = {}) {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...process.env,
-        GIT_AUTHOR_NAME: 'MachineRoom Test',
-        GIT_AUTHOR_EMAIL: 'test@example.invalid',
-        GIT_COMMITTER_NAME: 'MachineRoom Test',
-        GIT_COMMITTER_EMAIL: 'test@example.invalid',
+        ...GIT_IDENTITY,
         ...env,
       },
     })
