@@ -517,6 +517,13 @@ export function finishMerge({
     idsList = Array.isArray(record?.briefs) ? record.briefs.map(String) : []
   }
 
+  const unstagedRes = git(root, ['diff', '--name-only', '-z'])
+  if (!unstagedRes.ok) return { ok: false, error: `Could not check for unstaged changes: ${unstagedRes.stderr}` }
+  const unstaged = (unstagedRes.stdout ?? '').split('\0').filter(Boolean)
+  if (unstaged.length > 0) {
+    return { ok: false, error: `Tracked files have unstaged changes: ${unstaged.join(', ')}. Stage or discard them before finishing.` }
+  }
+
   const clFile = changelogPath ?? join(root, 'docs', 'agents', 'CHANGELOG.md')
   const clPath = relative(root, clFile).split(sep).join('/')
   const clStatus = git(root, ['--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', clPath])

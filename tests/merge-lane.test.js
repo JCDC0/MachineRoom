@@ -439,7 +439,7 @@ describe('runChecks', () => {
 })
 
 describe('--finish command', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
-  it.each([false, true])('preserves staged and unstaged edits when skipping the changelog line is %s', (skipLine) => {
+  it.each([false, true])('commits staged edits and leaves untracked files when skipping the changelog line is %s', (skipLine) => {
     const { mainDir, laneDir, runsDir } = setupFixture()
     const line = skipLine ? 'Older line.' : 'New merge line.'
     write(laneDir, 'src/index.js', 'lane change\n')
@@ -449,10 +449,7 @@ describe('--finish command', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
     const tasks = 'docs/agents/TASKS.md'
     write(mainDir, tasks, 'Reviewed fix\n')
     gitCmd(mainDir, ['add', '--', tasks])
-    write(mainDir, tasks, 'Unstaged task edit\n')
-    write(mainDir, 'src/index.js', 'Unstaged source edit\n')
     write(mainDir, 'docs/agents/note.md', 'Untracked note\n')
-    write(mainDir, 'package.json', PACKAGE_JSON.replace('0.1.401', '9.0.0'))
 
     const git = vi.fn(defaultGitRunner)
     expect(finishMerge({
@@ -463,9 +460,23 @@ describe('--finish command', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
     expect(stages).toEqual(skipLine ? [] : [['--literal-pathspecs', 'add', '--', 'docs/agents/CHANGELOG.md']])
     expect(gitCmd(mainDir, ['show', `HEAD:${tasks}`])).toBe('Reviewed fix')
     expect(gitCmd(mainDir, ['show', 'HEAD:src/index.js'])).toBe('lane change')
-    expect(gitCmd(mainDir, ['status', '--porcelain']).split(/\r?\n/)).toEqual([
-      'M docs/agents/TASKS.md', ' M package.json', ' M src/index.js', '?? docs/agents/note.md',
-    ])
+    expect(gitCmd(mainDir, ['status', '--porcelain'])).toBe('?? docs/agents/note.md')
+  })
+
+  it('refuses a tracked file edited after prepare and makes no commit', () => {
+    const { mainDir, laneDir, runsDir } = setupFixture()
+    write(laneDir, 'src/index.js', 'lane change\n')
+    commitAll(laneDir, 'Add feature')
+    expect(prepareMerge({ root: mainDir, lane: 'hermes', runsDir }).ok).toBe(true)
+    write(mainDir, 'src/index.js', 'Unstaged source edit\n')
+    const headBefore = gitCmd(mainDir, ['rev-parse', 'HEAD'])
+
+    expect(finishMerge({
+      root: mainDir, lane: 'hermes', subject: 'Add feature', line: 'New merge line.', grade: 'A', fixes: '0',
+      runsDir, runsPath: join(runsDir, 'runs.jsonl'), outcomesPath: join(runsDir, 'outcomes.jsonl'),
+    })).toMatchObject({ ok: false, error: expect.stringContaining('src/index.js') })
+    expect(gitCmd(mainDir, ['rev-parse', 'HEAD'])).toBe(headBefore)
+    expect(defaultGitRunner(mainDir, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).ok).toBe(true)
   })
 
   it('refuses an unstaged changelog edit and reports a failed changelog stage', () => {
