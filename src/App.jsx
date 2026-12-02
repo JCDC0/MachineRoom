@@ -61,7 +61,7 @@ function describeFailure(error, connection) {
 export function modeQuery(search, mode) {
   const params = new URLSearchParams(search)
   if (mode === 'replay') params.set('replay', '')
-  else for (const key of ['replay', 'recording', 'tour', 'scale']) params.delete(key)
+  else for (const key of ['replay', 'recording', 'fixture', 'tour', 'scale']) params.delete(key)
   params.delete('connect')
   return params.toString().replace(/\b(replay|live)=(?=&|$)/g, '$1')
 }
