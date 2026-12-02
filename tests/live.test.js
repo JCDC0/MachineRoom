@@ -432,6 +432,80 @@ describe('incremental pipeline', () => {
     expect(pipeline.remembered()).toMatchObject({ runs: 0, parsers: 0 })
   })
 
+  describe('open runs that go quiet', () => {
+    const agent = { id: 'a', key: 'claude', parser: 'claude' }
+    const at = (ms) => new Date(ms).toISOString()
+    const read = (id) => `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: 'a.txt' } }] } })}
+`
+    const make = (agents = [agent]) => createPipeline({ agents, tree: makeTree({ root: 'demo', files: [] }) })
+    const running = (pipeline, runId, ms = 0, agentId = 'a') => pipeline.push({ id: `s-${runId}`, type: 'heartbeat.run.status', createdAt: at(ms), payload: { agentId, runId, status: 'running' } })
+    const log = (id, runId, ms, seq, chunk, agentId = 'a') => ({ id, type: 'heartbeat.run.log', createdAt: at(ms), payload: { agentId, runId, stream: 'stdout', seq, chunk } })
+    const QUIET = 4 * RUN_IDLE_MS + 5
+
+    it('parses a stdout log that returns after four idle windows without expiring its own run', () => {
+      const pipeline = make()
+      running(pipeline, 'open')
+      const out = pipeline.push(log('l1', 'open', QUIET, 1, read('late')))
+      expect(out.some((activity) => activity.type === 'run.end')).toBe(false)
+      expect(out).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'tool.start', id: 'late' })]))
+    })
+
+    it('resumes a run that an intervening frame expired, while a real end still drops late logs', () => {
+      const pipeline = make()
+      running(pipeline, 'open')
+      const expired = pipeline.push({ type: 'other', createdAt: at(QUIET) })
+      expect(expired).toEqual([expect.objectContaining({ type: 'run.end', runId: 'open', ok: false })])
+      const out = pipeline.push(log('l1', 'open', QUIET + 10, 1, read('back')))
+      expect(out).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'tool.start', id: 'back' })]))
+      expect(pipeline.push({ type: 'other', createdAt: at(QUIET + 20) })).toEqual([])
+      pipeline.push({ id: 'e', type: 'heartbeat.run.status', createdAt: at(QUIET + 30), payload: { agentId: 'a', runId: 'open', status: 'succeeded' } })
+      expect(pipeline.push(log('l2', 'open', QUIET + 40, 2, read('dropped')))).toEqual([])
+    })
+
+    it('ends a start-only open run on expiry so the live player leaves working', () => {
+      const pipeline = make()
+      const player = createLivePlayer({ agents: [agent], tree: makeTree({ root: 'demo', files: [] }) })
+      player.push(running(pipeline, 'quiet'))
+      expect(agentStateWord(player.state.agents.get('claude')).word).toBe('thinking')
+      const expired = pipeline.push({ type: 'other', createdAt: at(QUIET) })
+      expect(expired).toEqual([expect.objectContaining({ type: 'run.end', runId: 'quiet', ok: false, error: 'Run expired after inactivity.' })])
+      player.push(expired)
+      expect(agentStateWord(player.state.agents.get('claude')).word).not.toBe('thinking')
+    })
+
+    it('flushes the parser on expiry so an open call ends as failed', () => {
+      const copilot = { id: 'c', key: 'copilot', parser: 'copilot' }
+      const pipeline = make([copilot])
+      running(pipeline, 'cp', 0, 'c')
+      pipeline.push(log('l1', 'cp', 1, 1, `${JSON.stringify({ type: 'tool_call', id: 'open-call', name: 'read', arguments: { path: 'a.txt' } })}
+`, 'c'))
+      const expired = pipeline.push({ type: 'other', createdAt: at(QUIET) })
+      expect(expired).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'tool.end', id: 'open-call', ok: false }),
+        expect.objectContaining({ type: 'run.end', runId: 'cp', ok: false }),
+      ]))
+    })
+
+    it('caps the ended and expired sets at 1000 entries', () => {
+      const pipeline = make()
+      for (let n = 0; n < 1005; n += 1) {
+        running(pipeline, `end-${n}`)
+        pipeline.push({ id: `x-${n}`, type: 'heartbeat.run.status', createdAt: at(1), payload: { agentId: 'a', runId: `end-${n}`, status: 'succeeded' } })
+      }
+      expect(pipeline.push(log('old', 'end-0', 2, 1, read('r0')))).toContainEqual(expect.objectContaining({ type: 'tool.start' }))
+      expect(pipeline.push(log('new', 'end-1004', 2, 1, read('r1')))).toEqual([])
+      for (let n = 0; n < 1005; n += 1) running(pipeline, `exp-${n}`, 3)
+      pipeline.push({ type: 'other', createdAt: at(QUIET + 3) })
+      const quiet = (id, runId, ms) => pipeline.push(log(id, runId, ms, 1, `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } })}
+`))
+      quiet('first', 'exp-0', QUIET + 4)
+      quiet('last', 'exp-1004', QUIET + 5)
+      const ends = pipeline.push({ type: 'other', createdAt: at(3 * QUIET) }).filter((activity) => activity.type === 'run.end').map((activity) => activity.runId)
+      expect(ends).toContain('exp-1004')
+      expect(ends).not.toContain('exp-0')
+    })
+  })
+
   it('closes visible calls when evicting a run inferred from logs', () => {
     const agent = { id: 'a', key: 'claude', parser: 'claude' }
     const tree = makeTree({ root: 'demo', files: [] })

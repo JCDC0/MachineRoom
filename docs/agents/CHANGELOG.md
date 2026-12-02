@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Prevent arriving stdout logs from self-expiring quiet open runs, allow expired open runs to resume on returning logs while keeping real ends dropped, flush parsers and emit failed run.end for start-only open runs on expiry, and cap ended and expired run sets at 1000 (task P812).
 - Add review 85 of P807 to P810 with orchestrator corrections (task P811).
 - Delete the fixture query parameter in modeQuery when switching to Live and cover it in tests/startup.test.js (task P810).
 - Disable pointer events on card items at opacity zero, drop scrolled rows whose centre leaves the card, exclude .lens-failures from room hover, allow same-pointer camera restart after a lost pointerup, and fix the room overlay hover test (task P809).

@@ -43,7 +43,8 @@ export function createPipeline({ agents, tree }) {
   const byId = new Map(agents.map((agent) => [agent.id, agent]))
   const parsers = new Map()
   const lastRunTime = new Map()
-  const openRuns = new Set()
+  const openRuns = new Map()
+  const expiredOpenRuns = new Set()
   const seen = new Set()
   const ended = new Set()
   const firstRunByAgent = new Map()
@@ -55,23 +56,29 @@ export function createPipeline({ agents, tree }) {
     out.push({ ...activity, ...entry.agentDescriptor, agent: activity.agent ?? entry.agent.key, runId: entry.runId, order: (order += 1) })
   }
 
+  function capAdd(set, runId) {
+    set.add(runId)
+    if (set.size > ENDED_LIMIT) set.delete(set.values().next().value)
+  }
+
   function sweep(time, out, keepRunId) {
     if (!Number.isFinite(time)) return
     if (time > feedTime) feedTime = time
     const from = feedTime - RUN_IDLE_MS
     for (const [runId, last] of lastRunTime) {
       if (last >= from || runId === keepRunId) continue
-      const open = openRuns.has(runId)
-      if (open && last >= feedTime - OPEN_RUN_EXPIRE_MS) continue
+      const openOrigin = openRuns.get(runId)
+      if (openOrigin && last >= feedTime - OPEN_RUN_EXPIRE_MS) continue
       const entry = parsers.get(runId)
-      if (entry?.hasWork) {
-        emitFor(out, entry, { time, type: 'run.end', ok: false, error: 'Run expired after inactivity.' })
+      if (entry) entry.parser.flush(time, 'timed_out').forEach((activity) => emitFor(out, entry, activity))
+      if (openOrigin || entry?.hasWork) {
+        emitFor(out, entry ?? openOrigin, { time, type: 'run.end', ok: false, error: 'Run expired after inactivity.' })
       }
       lastRunTime.delete(runId)
       parsers.delete(runId)
-      if (open) {
+      if (openOrigin) {
         openRuns.delete(runId)
-        ended.add(runId)
+        capAdd(expiredOpenRuns, runId)
       }
     }
   }
@@ -103,7 +110,12 @@ export function createPipeline({ agents, tree }) {
     const runId = payload?.runId ?? null
     const out = []
     const status = frame.type === 'heartbeat.run.status' ? payload?.status : null
-    sweep(time, out, status === 'running' || RUN_END.has(status) ? runId : undefined)
+    const knownAgent = byId.has(payload?.agentId) || (payload?.agent?.id === payload?.agentId &&
+      typeof payload?.agent?.key === 'string' && payload.agent.key !== '' && typeof payload?.agent?.name === 'string')
+    const freshLog = frame.type === 'heartbeat.run.log' && payload?.stream === 'stdout' && runId !== null &&
+      !ended.has(runId) && knownAgent &&
+      !(payload.seq !== undefined && payload.seq !== null && seen.has(`${runId}:log:${payload.seq}`))
+    sweep(time, out, status === 'running' || RUN_END.has(status) || freshLog ? runId : undefined)
 
     if (frame.type === 'orchestrator.message') {
       const from = typeof payload?.from === 'string' ? payload.from.trim() : ''
@@ -152,8 +164,9 @@ export function createPipeline({ agents, tree }) {
         return finalise(out)
       }
       lastRunTime.set(runId, time)
+      expiredOpenRuns.delete(runId)
       if (running) {
-        openRuns.add(runId)
+        openRuns.set(runId, origin)
         if (startedBy) once(`${runId}:starter`)
         const session = textOf(payload.session)
         emit({ time, type: 'run.start', ...(startedBy ? { startedBy } : {}), ...(session ? { session } : {}) })
@@ -165,8 +178,7 @@ export function createPipeline({ agents, tree }) {
         }
         lastRunTime.delete(runId)
         openRuns.delete(runId)
-        ended.add(runId)
-        if (ended.size > ENDED_LIMIT) ended.delete(ended.values().next().value)
+        capAdd(ended, runId)
         const ok = payload.status === 'succeeded'
         emit({ time, type: 'run.end', ok, error: ok ? null : shorten(payload.error ?? payload.errorCode ?? payload.status, 120) })
       }
@@ -175,6 +187,7 @@ export function createPipeline({ agents, tree }) {
         if (!once(`${runId}:log:${payload.seq}`)) return finalise(out)
       }
       if (ended.has(runId)) return finalise(out)
+      if (expiredOpenRuns.delete(runId)) openRuns.set(runId, origin)
       let entry = parsers.get(runId)
       if (!entry) {
         const worktree = textOf(agent.worktree)
@@ -215,6 +228,7 @@ export function createPipeline({ agents, tree }) {
   function reset() {
     seen.clear()
     ended.clear()
+    expiredOpenRuns.clear()
     parsers.clear()
     lastRunTime.clear()
     openRuns.clear()
