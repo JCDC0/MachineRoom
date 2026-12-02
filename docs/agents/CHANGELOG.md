@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add December 2026 deep backend audit across server routes, lanes, sessions and orchestrators (task P790).
 - Add December 2026 test flake and dead code audit covering mtime cache flakes, lane-send cleanup and unused helpers (task P793).
 - Treat a newline after a directory change like semicolon and tag shell launch candidates by call so sibling candidates clear on first claim (task P788).
 - Apply the 5 percent label hold across tiers in shownLabels and collapse crowded callouts on window pointerout with null relatedTarget (task P789).
