@@ -36,6 +36,7 @@ function textOf(value) {
 export const SEEN_LIMIT = 20000
 const ENDED_LIMIT = 1000
 export const RUN_IDLE_MS = 30 * 60000
+const OPEN_RUN_EXPIRE_MS = 4 * RUN_IDLE_MS
 
 export function createPipeline({ agents, tree }) {
   const ctx = makeContext({ ...tree, files: [...tree.files], dirs: [...(tree.dirs ?? [])] })
@@ -59,13 +60,19 @@ export function createPipeline({ agents, tree }) {
     if (time > feedTime) feedTime = time
     const from = feedTime - RUN_IDLE_MS
     for (const [runId, last] of lastRunTime) {
-      if (last >= from || openRuns.has(runId) || runId === keepRunId) continue
+      if (last >= from || runId === keepRunId) continue
+      const open = openRuns.has(runId)
+      if (open && last >= feedTime - OPEN_RUN_EXPIRE_MS) continue
       const entry = parsers.get(runId)
       if (entry?.hasWork) {
         emitFor(out, entry, { time, type: 'run.end', ok: false, error: 'Run expired after inactivity.' })
       }
       lastRunTime.delete(runId)
       parsers.delete(runId)
+      if (open) {
+        openRuns.delete(runId)
+        ended.add(runId)
+      }
     }
   }
 
