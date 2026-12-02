@@ -42,6 +42,7 @@ export function createPipeline({ agents, tree }) {
   const byId = new Map(agents.map((agent) => [agent.id, agent]))
   const parsers = new Map()
   const lastRunTime = new Map()
+  const openRuns = new Set()
   const seen = new Set()
   const ended = new Set()
   const firstRunByAgent = new Map()
@@ -49,12 +50,20 @@ export function createPipeline({ agents, tree }) {
   let lastTime = 0
   let feedTime = 0
 
-  function sweep(time) {
+  function emitFor(out, entry, activity) {
+    out.push({ ...activity, ...entry.agentDescriptor, agent: activity.agent ?? entry.agent.key, runId: entry.runId, order: (order += 1) })
+  }
+
+  function sweep(time, out, keepRunId) {
     if (!Number.isFinite(time)) return
     if (time > feedTime) feedTime = time
     const from = feedTime - RUN_IDLE_MS
     for (const [runId, last] of lastRunTime) {
-      if (last >= from) continue
+      if (last >= from || openRuns.has(runId) || runId === keepRunId) continue
+      const entry = parsers.get(runId)
+      if (entry?.hasWork) {
+        emitFor(out, entry, { time, type: 'run.end', ok: false, error: 'Run expired after inactivity.' })
+      }
       lastRunTime.delete(runId)
       parsers.delete(runId)
     }
@@ -82,17 +91,22 @@ export function createPipeline({ agents, tree }) {
     if (frame.id !== undefined && frame.id !== null) {
       if (!once(`frame:${frame.id}`)) return []
     }
-    sweep(Date.parse(frame.createdAt))
-
     const payload = frame.payload
+    const time = Date.parse(frame.createdAt)
+    const runId = payload?.runId ?? null
+    const out = []
+    const status = frame.type === 'heartbeat.run.status' ? payload?.status : null
+    sweep(time, out, status === 'running' || RUN_END.has(status) ? runId : undefined)
+
     if (frame.type === 'orchestrator.message') {
       const from = typeof payload?.from === 'string' ? payload.from.trim() : ''
       const to = typeof payload?.to === 'string' ? payload.to.trim() : ''
       const kind = typeof payload?.kind === 'string' ? payload.kind.trim() : ''
-      if (!from || !to || !MESSAGE_KINDS.has(kind)) return []
+      if (!from || !to || !MESSAGE_KINDS.has(kind)) return finalise(out)
       const parsed = typeof payload.ts === 'string' ? Date.parse(payload.ts) : payload.ts
       const ts = typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : Date.parse(frame.createdAt)
-      return finalise([{ time: ts, type: 'agent.message', agent: from, runId: null, to, kind, order: (order += 1) }])
+      out.push({ time: ts, type: 'agent.message', agent: from, runId: null, to, kind, order: (order += 1) })
+      return finalise(out)
     }
     let agent = byId.get(payload?.agentId)
     const descriptor = payload?.agent
@@ -102,16 +116,11 @@ export function createPipeline({ agents, tree }) {
       addAgents([descriptor])
       agent = byId.get(payload.agentId)
     }
-    if (!agent) return []
-    const runId = payload.runId ?? null
-    const time = Date.parse(frame.createdAt)
-    const out = []
+    if (!agent) return finalise(out)
     const source = validDescriptor && descriptor.key === agent.key ? descriptor : null
     const agentDescriptor = source || agent.discovered ? { agentDescriptor: source ?? agent } : null
-
-    function emit(activity) {
-      out.push({ ...activity, ...agentDescriptor, agent: activity.agent ?? agent.key, runId, order: (order += 1) })
-    }
+    const origin = { agent, agentDescriptor, runId }
+    const emit = (activity) => emitFor(out, origin, activity)
 
     if (frame.type === 'heartbeat.run.queued') {
       lastRunTime.set(runId, time)
@@ -137,6 +146,7 @@ export function createPipeline({ agents, tree }) {
       }
       lastRunTime.set(runId, time)
       if (running) {
+        openRuns.add(runId)
         if (startedBy) once(`${runId}:starter`)
         const session = textOf(payload.session)
         emit({ time, type: 'run.start', ...(startedBy ? { startedBy } : {}), ...(session ? { session } : {}) })
@@ -147,6 +157,7 @@ export function createPipeline({ agents, tree }) {
           parsers.delete(runId)
         }
         lastRunTime.delete(runId)
+        openRuns.delete(runId)
         ended.add(runId)
         if (ended.size > ENDED_LIMIT) ended.delete(ended.values().next().value)
         const ok = payload.status === 'succeeded'
@@ -154,27 +165,29 @@ export function createPipeline({ agents, tree }) {
       }
     } else if (frame.type === 'heartbeat.run.log' && payload.stream === 'stdout') {
       if (payload.seq !== undefined && payload.seq !== null) {
-        if (!once(`${runId}:log:${payload.seq}`)) return []
+        if (!once(`${runId}:log:${payload.seq}`)) return finalise(out)
       }
-      if (ended.has(runId)) return []
+      if (ended.has(runId)) return finalise(out)
       let entry = parsers.get(runId)
       if (!entry) {
         const worktree = textOf(agent.worktree)
         if (!firstRunByAgent.has(agent.key)) firstRunByAgent.set(agent.key, runId)
         const runToken = firstRunByAgent.get(agent.key) === runId ? '' : `r:${runId}`
         entry = {
-          parser: createParser({ ...agent, parser: textOf(payload.parser) || agent.parser }, { ...ctx, agentKey: agent.key, runToken, ...(worktree ? { worktree } : {}) }),
-          agent,
-          agentDescriptor,
-          runId,
+          parser: createParser({ ...agent, parser: textOf(payload.parser) || agent.parser }, { ...ctx, agentKey: agent.key, runToken, outerRunLifecycle: true, ...(worktree ? { worktree } : {}) }),
+          ...origin,
+          hasWork: false,
         }
         parsers.set(runId, entry)
       }
       const chunkTime = Date.parse(payload.ts ?? frame.createdAt)
-      lastRunTime.set(runId, chunkTime)
-      entry.parser.push(payload.chunk, chunkTime).forEach(emit)
+      lastRunTime.set(runId, Number.isFinite(chunkTime) ? chunkTime : (lastRunTime.get(runId) ?? feedTime))
+      for (const activity of entry.parser.push(payload.chunk, chunkTime)) {
+        if (activity.type === 'tool.start' || activity.type === 'agent.spawn') entry.hasWork = true
+        emit(activity)
+      }
     } else if (frame.type === 'heartbeat.run.event' && payload.level === 'error') {
-      if (!once(`${runId}:error:${payload.seq}`)) return []
+      if (!once(`${runId}:error:${payload.seq}`)) return finalise(out)
       if (lastRunTime.has(runId)) lastRunTime.set(runId, time)
       emit({ time, type: 'error', text: shorten(payload.message ?? 'error', 120) })
     }
@@ -186,9 +199,7 @@ export function createPipeline({ agents, tree }) {
     const out = []
     for (const [runId, entry] of parsers) {
       const time = lastRunTime.get(runId) ?? lastTime
-      entry.parser.flush(time).forEach((activity) => {
-        out.push({ ...activity, ...entry.agentDescriptor, agent: activity.agent ?? entry.agent.key, runId, order: (order += 1) })
-      })
+      entry.parser.flush(time).forEach((activity) => emitFor(out, entry, activity))
     }
     parsers.clear()
     return finalise(out)
@@ -199,6 +210,8 @@ export function createPipeline({ agents, tree }) {
     ended.clear()
     parsers.clear()
     lastRunTime.clear()
+    openRuns.clear()
+    feedTime = 0
   }
 
   function learn(paths) {
@@ -235,7 +248,12 @@ export function buildActivities(frames, { agents, tree }) {
   const pipeline = createPipeline({ agents, tree })
   const out = []
   for (const frame of frames) {
-    out.push(...pipeline.push(frame))
+    const items = pipeline.push(frame)
+    for (const item of items) {
+      if (item.type !== 'tool.start' || !Array.isArray(item.touches)) continue
+      pipeline.learn(item.touches.filter((touch) => touch?.kind === 'file' && typeof touch.path === 'string').map((touch) => touch.path))
+    }
+    out.push(...items)
   }
   out.push(...pipeline.flush())
   return out

@@ -363,6 +363,29 @@ describe('failing check aborts merge', { timeout: SLOW_TEST_TIMEOUT_MS }, () => 
 })
 
 describe('runChecks', () => {
+  it('runs only the build for a successful empty staged diff', async () => {
+    const { mainDir, laneDir, runsDir } = setupFixture()
+    gitCmd(laneDir, ['commit', '--allow-empty', '-m', 'Empty change'])
+    const prep = prepareMerge({ root: mainDir, lane: 'hermes', runsDir })
+    expect(prep).toMatchObject({ ok: true, changedFiles: [] })
+
+    const runCommand = vi.fn(async () => ({ ok: true, output: '' }))
+    const results = await runChecks({ root: mainDir, changedFiles: prep.changedFiles, runCommand })
+    expect(results).toEqual([{ name: 'build', ok: true, output: '' }])
+    expect(runCommand).toHaveBeenCalledOnce()
+  })
+
+  it('aborts when git cannot list the staged changes', () => {
+    const { mainDir, laneDir, runsDir } = setupFixture()
+    gitCmd(laneDir, ['commit', '--allow-empty', '-m', 'Empty change'])
+    const git = (cwd, args) => args[0] === 'diff' && args.includes('--cached')
+      ? { ok: false, stderr: 'diff failed' }
+      : defaultGitRunner(cwd, args)
+
+    expect(prepareMerge({ root: mainDir, lane: 'hermes', runsDir, git })).toMatchObject({ ok: false, error: expect.stringContaining('diff failed') })
+    expect(defaultGitRunner(mainDir, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).ok).toBe(false)
+  })
+
   it('passes the changed files to vitest related with no double dash', async () => {
     const executed = []
     await runChecks({
@@ -416,6 +439,64 @@ describe('runChecks', () => {
 })
 
 describe('--finish command', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
+  it.each([false, true])('preserves staged and unstaged edits when skipping the changelog line is %s', (skipLine) => {
+    const { mainDir, laneDir, runsDir } = setupFixture()
+    const line = skipLine ? 'Older line.' : 'New merge line.'
+    write(laneDir, 'src/index.js', 'lane change\n')
+    commitAll(laneDir, 'Add feature')
+    expect(prepareMerge({ root: mainDir, lane: 'hermes', runsDir }).ok).toBe(true)
+
+    const tasks = 'docs/agents/TASKS.md'
+    write(mainDir, tasks, 'Reviewed fix\n')
+    gitCmd(mainDir, ['add', '--', tasks])
+    write(mainDir, tasks, 'Unstaged task edit\n')
+    write(mainDir, 'src/index.js', 'Unstaged source edit\n')
+    write(mainDir, 'docs/agents/note.md', 'Untracked note\n')
+    write(mainDir, 'package.json', PACKAGE_JSON.replace('0.1.401', '9.0.0'))
+
+    const git = vi.fn(defaultGitRunner)
+    expect(finishMerge({
+      root: mainDir, lane: 'hermes', subject: 'Add feature', line, grade: 'A', fixes: '0', git,
+      runsDir, runsPath: join(runsDir, 'runs.jsonl'), outcomesPath: join(runsDir, 'outcomes.jsonl'),
+    })).toMatchObject({ ok: true, isClean: false, skippedChangelogLine: skipLine, commitSubject: '0.1.401: Merge Add feature' })
+    const stages = git.mock.calls.map(([, args]) => args).filter((args) => args.includes('add'))
+    expect(stages).toEqual(skipLine ? [] : [['--literal-pathspecs', 'add', '--', 'docs/agents/CHANGELOG.md']])
+    expect(gitCmd(mainDir, ['show', `HEAD:${tasks}`])).toBe('Reviewed fix')
+    expect(gitCmd(mainDir, ['show', 'HEAD:src/index.js'])).toBe('lane change')
+    expect(gitCmd(mainDir, ['status', '--porcelain']).split(/\r?\n/)).toEqual([
+      'M docs/agents/TASKS.md', ' M package.json', ' M src/index.js', '?? docs/agents/note.md',
+    ])
+  })
+
+  it('refuses an unstaged changelog edit and reports a failed changelog stage', () => {
+    const { mainDir, laneDir, runsDir } = setupFixture()
+    const path = 'docs/agents/CHANGELOG.md'
+    const line = 'New merge line.'
+    const laneChangelog = insertUnreleasedLine(CHANGELOG_CRLF, 'Lane entry.')
+    write(laneDir, path, laneChangelog)
+    commitAll(laneDir, 'Log the change')
+    expect(prepareMerge({ root: mainDir, lane: 'hermes', runsDir }).ok).toBe(true)
+    const options = {
+      root: mainDir, lane: 'hermes', subject: 'Log the change', line, grade: 'A', fixes: '0',
+      runsDir, runsPath: join(runsDir, 'runs.jsonl'), outcomesPath: join(runsDir, 'outcomes.jsonl'),
+    }
+
+    const unstaged = insertUnreleasedLine(laneChangelog, line)
+    write(mainDir, path, unstaged)
+    expect(finishMerge(options)).toMatchObject({ ok: false, error: expect.stringContaining('unstaged') })
+    expect(readFileSync(join(mainDir, path), 'utf8')).toBe(unstaged)
+    const indexBefore = gitCmd(mainDir, ['diff', '--cached'])
+    write(mainDir, path, laneChangelog)
+
+    const git = (cwd, args) => args.includes('add') && args.includes(path)
+      ? { ok: false, stderr: 'index is locked' }
+      : defaultGitRunner(cwd, args)
+    expect(finishMerge({ ...options, git })).toMatchObject({ ok: false, error: expect.stringContaining('index is locked') })
+    expect(gitCmd(mainDir, ['diff', '--cached'])).toBe(indexBefore)
+    expect(readFileSync(join(mainDir, path), 'utf8')).toBe(laneChangelog)
+    expect(defaultGitRunner(mainDir, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).ok).toBe(true)
+  })
+
   it('refuses when no merge is in progress', () => {
     const { mainDir, runsDir } = setupFixture()
     const result = finishMerge({

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Stage only the written changelog in merge-lane --finish, skip vitest related on empty staged diffs, scope calls and writes per runId in state, keep open run parsers during sweep, learn created paths during replay, and flush Copilot with outer run status (task P797).
 - Raycast agent hover over the empty lens surface, unify card scroll geometry with off-window fallback and zero-opacity hit-test disable, pause star audio at speed zero, stop room audio on dispose, harden camera pointer drag, and dispose gitTree geometries before clearing (task P799).
 - Verify linked worktree top level before reuse, preserve signal and commit-failure exit status, bound tree-kill cleanup waits, resolve Windows npm .cmd shims, and retry unfinished worktree setup (task P796).
 - Throttle quiet-lane lock checks to every 30 seconds and refresh lastGrowth when alive, cache null git timeouts, prune unseen waitingMeta entries, cache Codex rollout paths, read exact stat.size bytes on full records reread, and use explicit ticks in partial-line test (task P795).

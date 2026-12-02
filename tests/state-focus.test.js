@@ -4,7 +4,7 @@ import { CALL_LIMIT, RECENT_KEEP_MS, RECENT_LIMIT, apply, createState, freshRece
 
 const tree = makeTree({ root: 'demo', files: ['src/a.js', 'src/b.js', 'docs/notes.md'] })
 const agents = [{ key: 'hermes', name: 'Hermes' }, { key: 'agy', name: 'agy' }]
-const call = (agent, id, touches, time = 1) => ({ type: 'tool.start', agent, runId: 'r1', time, order: time, id, tool: 'read', label: 'read', touches })
+const call = (agent, id, touches, time = 1, runId = 'r1') => ({ type: 'tool.start', agent, runId, time, order: time, id, tool: 'read', label: 'read', touches })
 const touch = (path, kind = 'file', mode = 'read') => ({ path, kind, mode })
 
 describe('agent focus and recent paths', () => {
@@ -63,7 +63,7 @@ describe('agent focus and recent paths', () => {
     expect(hermes.openCalls.size).toBe(0)
     expect(hermes.focus).toEqual([])
 
-    apply(state, call('hermes', 'e1', [touch('src/a.js')], 9))
+    apply(state, call('hermes', 'e1', [touch('src/a.js')], 9, 'r2'))
     expect(hermes.openCalls.size).toBe(1)
     expect(hermes.focus).toEqual(['src/a.js'])
     apply(state, { type: 'error', agent: 'hermes', runId: 'r2', time: 10, order: 10, text: 'boom' })

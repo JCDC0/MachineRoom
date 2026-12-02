@@ -176,7 +176,7 @@ describe('scenario D: a tool error', () => {
       "shell | $ Get-ChildItem -Force | Select-Object Mode,Name; if (Test-Path src) { Ge~ | list dir ., list dir src | ok=true",
       "shell | $ Get-ChildItem -Force src | Select-Object Mode,Name; '---'; Test-Path sr~ | list dir src, list dir . | ok=true",
       "read | read src/does-not-exist.js | read file src/does-not-exist.js | ok=false",
-      "shell | $ git status --porcelain; '--- log ---'; git log --oneline -5 -- src/does~ | list dir . | ok=true",
+      "shell | $ git status --porcelain; '--- log ---'; git log --oneline -5 -- src/does~ | read file src/does-not-exist.js, list dir . | ok=true",
       "shell | $ 'TASK_ID set: ' + [bool]$env:PAPERCLIP_TASK_ID; 'API_URL set: ' + [bool~ | no touches | ok=true",
       "shell | $ $base = $env:PAPERCLIP_API_URL -replace '/api/?$','' ; $base = $base -r~ | no touches | ok=true",
     ])

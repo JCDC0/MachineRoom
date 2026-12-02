@@ -25,7 +25,7 @@ const OTHER_FIXTURES = {
     layouts: '8b82ce2ca88b43de',
   },
   'fixtures/scenario-d': {
-    activities: 'b5b12e98ea6c1c52',
+    activities: '8f4020fa21b593e1',
     plans: '895e32dddf24ede1',
     layouts: '446fd15116748813',
   },
