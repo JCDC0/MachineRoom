@@ -281,16 +281,20 @@ function sseMessages(text) {
   return messages
 }
 
-function closeChild(child) {
+function terminateChild(child) {
+  try {
+    if (!killTree(child)) child.kill?.()
+  } catch {}
+}
+
+function closeChild(child, signal) {
   if (!child) return
+  if (signal?.aborted) return
   try {
     child.stdin?.end()
   } catch {}
-  const timer = setTimeout(() => {
-    try {
-      if (!killTree(child)) child.kill?.()
-    } catch {}
-  }, CHILD_KILL_DELAY_MS)
+  if (child.exitCode != null || child.signalCode != null) return
+  const timer = setTimeout(() => terminateChild(child), CHILD_KILL_DELAY_MS)
   timer.unref?.()
   child.once?.('exit', () => clearTimeout(timer))
 }
@@ -305,7 +309,7 @@ function isProgress(message, tokens) {
   )
 }
 
-function stdioSession(server, timeoutMs, ceilingMs, spawnImpl, work) {
+function stdioSession(server, { timeoutMs, ceilingMs, spawnImpl = spawn, cwd = process.cwd(), signal, children }, work) {
   return new Promise((resolveSession) => {
     let child = null
     let settled = false
@@ -324,12 +328,15 @@ function stdioSession(server, timeoutMs, ceilingMs, spawnImpl, work) {
         timer = null
       }
       clearTimeout(ceilingTimer)
+      for (const { reject } of pending.values()) reject(new McpError(MCP_STOPPED_PROBLEM))
       pending.clear()
-      closeChild(child)
+      signal?.removeEventListener('abort', stop)
+      closeChild(child, signal)
       resolveSession(value)
     }
 
     const fail = (problem) => finish({ ok: false, problem })
+    const stop = () => fail(MCP_STOPPED_PROBLEM)
 
     const readLine = (line) => {
       if (settled) return
@@ -350,7 +357,7 @@ function stdioSession(server, timeoutMs, ceilingMs, spawnImpl, work) {
       const answer = pending.get(message.id)
       if (!answer) return
       pending.delete(message.id)
-      answer(message)
+      answer.receive(message)
     }
 
     const write = (message) => {
@@ -370,12 +377,15 @@ function stdioSession(server, timeoutMs, ceilingMs, spawnImpl, work) {
         nextId += 1
         const id = nextId
         if (params?._meta?.progressToken !== undefined) tokens.add(params._meta.progressToken)
-        pending.set(id, (message) => {
-          if (message.error) {
-            rejectRequest(new McpError(`${MCP_RPC_PROBLEM} ${rpcDetail(message.error)}`))
-            return
-          }
-          resolveRequest(message.result ?? null)
+        pending.set(id, {
+          reject: rejectRequest,
+          receive(message) {
+            if (message.error) {
+              rejectRequest(new McpError(`${MCP_RPC_PROBLEM} ${rpcDetail(message.error)}`))
+              return
+            }
+            resolveRequest(message.result ?? null)
+          },
         })
         write({ jsonrpc: '2.0', id, method, params })
       })
@@ -386,6 +396,8 @@ function stdioSession(server, timeoutMs, ceilingMs, spawnImpl, work) {
 
     try {
       child = spawnImpl(server.command, server.args, {
+        cwd,
+        detached: process.platform !== 'win32',
         env: { ...process.env, ...server.env },
         stdio: ['pipe', 'pipe', 'pipe'],
         shell: false,
@@ -396,7 +408,13 @@ function stdioSession(server, timeoutMs, ceilingMs, spawnImpl, work) {
       return
     }
 
-    if (!child || !child.stdin || !child.stdout) {
+    if (child && children) {
+      children.add(child)
+      child.once?.('close', () => children.delete(child))
+    }
+    child?.stdin?.on?.('error', () => fail(MCP_START_PROBLEM))
+    child?.on?.('error', () => fail(MCP_START_PROBLEM))
+    if (!child?.stdin || !child.stdout) {
       fail(MCP_START_PROBLEM)
       return
     }
@@ -414,10 +432,10 @@ function stdioSession(server, timeoutMs, ceilingMs, spawnImpl, work) {
       }
     })
     child.stderr?.on('data', () => {})
-    child.on?.('error', () => fail(MCP_START_PROBLEM))
     child.on?.('exit', () => {
-      if (!settled && pending.size > 0) fail(MCP_STOPPED_PROBLEM)
+      if (!settled && pending.size > 0) stop()
     })
+    signal?.addEventListener('abort', stop, { once: true })
 
     timer = setTimeout(() => fail(MCP_TIMEOUT_PROBLEM), timeoutMs)
     if (ceilingMs) ceilingTimer = setTimeout(() => fail(MCP_CEILING_PROBLEM), ceilingMs)
@@ -439,11 +457,14 @@ function stdioSession(server, timeoutMs, ceilingMs, spawnImpl, work) {
   })
 }
 
-async function httpSession(server, timeoutMs, ceilingMs, fetchImpl, work) {
+async function httpSession(server, { timeoutMs, ceilingMs, fetchImpl = fetch, signal: stopSignal }, work) {
   let deadline = Date.now() + timeoutMs
   const ceilingAt = ceilingMs ? Date.now() + ceilingMs : Infinity
   const tokens = new Set()
-  const expired = () => (Date.now() >= ceilingAt ? new McpError(MCP_CEILING_PROBLEM) : timeoutProblem())
+  const expired = () => {
+    if (stopSignal?.aborted) return new McpError(MCP_STOPPED_PROBLEM)
+    return Date.now() >= ceilingAt ? new McpError(MCP_CEILING_PROBLEM) : timeoutProblem()
+  }
   const idle = () => {
     deadline = Date.now() + timeoutMs
   }
@@ -451,7 +472,7 @@ async function httpSession(server, timeoutMs, ceilingMs, fetchImpl, work) {
   let sessionId = ''
 
   const post = async (message, { reply = true } = {}) => {
-    if (Math.min(deadline, ceilingAt) - Date.now() <= 0) throw expired()
+    if (stopSignal?.aborted || Math.min(deadline, ceilingAt) - Date.now() <= 0) throw expired()
     const headers = {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
@@ -465,7 +486,8 @@ async function httpSession(server, timeoutMs, ceilingMs, fetchImpl, work) {
     }
     arm()
     try {
-      return await exchange(message, headers, controller.signal, reply, arm)
+      const signal = stopSignal ? AbortSignal.any([stopSignal, controller.signal]) : controller.signal
+      return await exchange(message, headers, signal, reply, arm)
     } finally {
       clearTimeout(abortTimer)
     }
@@ -476,6 +498,7 @@ async function httpSession(server, timeoutMs, ceilingMs, fetchImpl, work) {
     try {
       response = await fetchImpl(server.url, {
         method: 'POST',
+        redirect: 'error',
         headers,
         body: JSON.stringify(message),
         signal,
@@ -562,13 +585,14 @@ async function httpSession(server, timeoutMs, ceilingMs, fetchImpl, work) {
   return work({ request, notify })
 }
 
-async function runSession(serverConfig, { timeoutMs, ceilingMs, spawnImpl, fetchImpl }, work) {
+async function runSession(serverConfig, options, work) {
+  if (options.signal?.aborted) return { ok: false, problem: MCP_STOPPED_PROBLEM }
   const problem = mcpServerProblem(serverConfig)
   if (problem !== null) return { ok: false, problem }
   const server = cleanMcpServer(serverConfig)
   try {
-    if (server.transport === 'http') return await httpSession(server, timeoutMs, ceilingMs, fetchImpl ?? fetch, work)
-    return await stdioSession(server, timeoutMs, ceilingMs, spawnImpl ?? spawn, work)
+    if (server.transport === 'http') return await httpSession(server, options, work)
+    return await stdioSession(server, options, work)
   } catch (error) {
     return { ok: false, problem: error instanceof McpError ? error.message : MCP_STOPPED_PROBLEM }
   }
@@ -592,7 +616,7 @@ function readToolList(result) {
 
 export async function listMcpServerTools(serverConfig, options = {}) {
   const timeoutMs = timeoutValue(options.timeoutMs, MCP_LIST_TIMEOUT_MS)
-  return runSession(serverConfig, { timeoutMs, spawnImpl: options.spawnImpl, fetchImpl: options.fetchImpl }, async (session) => {
+  return runSession(serverConfig, { ...options, timeoutMs }, async (session) => {
     const result = await session.request('tools/list', {})
     return { ok: true, tools: readToolList(result) }
   })
@@ -606,7 +630,7 @@ export async function callMcpServerTool(serverConfig, toolName, toolArgs = {}, o
   const timeoutMs = timeoutValue(options.timeoutMs, MCP_CALL_TIMEOUT_MS)
   const ceilingMs = timeoutValue(options.ceilingMs, MCP_CALL_CEILING_MS)
   const progressToken = `mr-${randomUUID()}`
-  return runSession(serverConfig, { timeoutMs, ceilingMs, spawnImpl: options.spawnImpl, fetchImpl: options.fetchImpl }, async (session) => {
+  return runSession(serverConfig, { ...options, timeoutMs, ceilingMs }, async (session) => {
     const result = await session.request('tools/call', { name, arguments: args, _meta: { progressToken } })
     return { ok: true, result: result ?? null }
   })
@@ -617,7 +641,7 @@ export async function listAllMcpTools(runsDir, options = {}) {
   const answers = await Promise.all(
     enabled.map(async (server) => ({
       server,
-      answer: await cachedToolList(runsDir, server, () => listMcpServerTools(server, options)),
+      answer: await cachedToolList(runsDir, server, options.cwd, () => listMcpServerTools(server, options)),
     }))
   )
   const tools = []
@@ -642,13 +666,13 @@ function sortedKeys(_key, value) {
   return Object.fromEntries(Object.keys(value).sort().map((name) => [name, value[name]]))
 }
 
-function toolListKey(runsDir, server) {
+function toolListKey(runsDir, server, cwd) {
   const digest = createHash('sha256').update(JSON.stringify(server, sortedKeys)).digest('hex')
-  return JSON.stringify([runsDir, server.name, digest])
+  return JSON.stringify([runsDir, server.name, cwd, digest])
 }
 
-function cachedToolList(runsDir, server, load) {
-  const key = toolListKey(runsDir, server)
+function cachedToolList(runsDir, server, cwd, load) {
+  const key = toolListKey(runsDir, server, cwd)
   const now = Date.now()
   for (const [held, entry] of toolListCache) {
     if (entry.expiresAt <= now) toolListCache.delete(held)
@@ -690,6 +714,17 @@ export function createMcpApi(options = {}) {
   const sendJson = options.sendJson
   const readJsonBody = options.readJsonBody
   const notify = options.notify
+  const controller = new AbortController()
+  const children = new Set()
+  const sessionOptions = { cwd: options.projectRoot, signal: controller.signal, children }
+
+  function stop() {
+    controller.abort()
+    for (const child of children) {
+      if (child.exitCode == null && child.signalCode == null) terminateChild(child)
+    }
+    children.clear()
+  }
 
   async function handle(req, res, url) {
     const path = url.pathname
@@ -767,7 +802,7 @@ export function createMcpApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      sendJson(req, res, 200, maskPublic(await listAllMcpTools(runsDir)))
+      sendJson(req, res, 200, maskPublic(await listAllMcpTools(runsDir, sessionOptions)))
       return true
     }
 
@@ -782,7 +817,7 @@ export function createMcpApi(options = {}) {
         sendJson(req, res, 400, { error: MCP_CALL_CONFIRM_PROBLEM })
         return true
       }
-      const answer = await callMcpTool(runsDir, body)
+      const answer = await callMcpTool(runsDir, body, sessionOptions)
       sendJson(req, res, 200, maskPublic({ ok: answer.ok === true, result: answer.result ?? null, problem: answer.problem ?? null }))
       return true
     }
@@ -790,5 +825,5 @@ export function createMcpApi(options = {}) {
     return false
   }
 
-  return { handle }
+  return { handle, stop }
 }

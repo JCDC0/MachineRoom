@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { keyFromFile, writeKey } from './family.js'
+import { decodePathPart, keyFromFile, writeKey } from './family.js'
 
 export const MAX_ENDPOINTS = 20
 export const MAX_ENDPOINT_MODELS = 1000
@@ -633,7 +633,8 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      const name = decodeURIComponent(modelsMatch[1])
+      const name = decodePathPart(modelsMatch[1], req, res, sendJson)
+      if (name === null) return true
       const endpoint = resolveEndpoint(runsDir, name)
       if (!endpoint) {
         sendJson(req, res, 404, { error: ENDPOINT_NOT_FOUND_PROBLEM })
@@ -666,7 +667,8 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 403, { error: DELETE_ORIGIN_PROBLEM })
         return true
       }
-      const name = decodeURIComponent(deleteMatch[1])
+      const name = decodePathPart(deleteMatch[1], req, res, sendJson)
+      if (name === null) return true
       const endpoints = readEndpoints(runsDir)
       const index = endpoints.findIndex((entry) => entry.name === name)
       if (index === -1) {

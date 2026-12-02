@@ -273,6 +273,25 @@ describe('model details', () => {
 })
 
 describe('/api/endpoints', () => {
+  it('answers 400 for malformed encoding in endpoint, key and proposal routes', async () => {
+    const projectRoot = makeTempDir('mr-bad-path-project-')
+    const runsDir = makeTempDir('mr-bad-path-runs-')
+    cleanups.push(() => removeTempDir(projectRoot), () => removeTempDir(runsDir))
+    const { url, stop } = await startLaneBridge({ projectRoot, runsDir })
+    cleanups.push(stop)
+    const answers = await Promise.all([
+      get(url, '/api/endpoints/%ZZ/models'),
+      post(url, '/api/endpoints/%ZZ/delete', { confirmed: true }),
+      post(url, '/api/keys/%E0%A4/delete', { confirmed: true }),
+      post(url, '/api/family/proposals/%ZZ/approve', { confirmed: true }),
+      post(url, '/api/family/proposals/%ZZ/decline', { confirmed: true }),
+    ])
+    for (const answer of answers) {
+      expect(answer.status).toBe(400)
+      expect(answer.body).toEqual({ error: 'The path has invalid encoding.' })
+    }
+  })
+
   it('answers the providers and an empty list', async () => {
     const { url } = await startLaneBridge()
     const providers = await get(url, '/api/providers')

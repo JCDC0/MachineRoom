@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -922,6 +923,46 @@ describe('projects api', () => {
     const file = join(env.runs, 'projects.json')
     const stored = readProjectsFile(file)
     expect(stored.recent[0].path).toBe(resolve(env.siblingGit))
+  })
+
+  it('reserves a project switch before the reply finishes and releases it after failure', async () => {
+    const env = createEnvironment()
+    const answers = []
+    const opened = []
+    const pending = Promise.withResolvers()
+    const api = createProjectsApi({
+      projectRoot: env.root,
+      runsFolder: env.runs,
+      onOpenProject: (path) => {
+        opened.push(path)
+        if (path === env.siblingGit) return pending.promise
+      },
+      sendJson: (_req, _res, status) => answers.push(status),
+      readJsonBody: async (req) => ({ path: req.path, confirmed: true }),
+    })
+    const open = (path, res = { writableFinished: true }) => api.handle(
+      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' }, path },
+      res,
+      new URL('http://127.0.0.1/api/projects/open'),
+    )
+
+    const first = new EventEmitter()
+    await open(env.siblingGit, first)
+    await open(env.siblingPlain)
+    expect(answers).toEqual([200, 409])
+    expect(opened).toEqual([])
+    first.emit('finish')
+    await waitFor(() => opened.length === 1, { what: 'the first project switch' })
+    await open(env.siblingPlain)
+    expect(answers).toEqual([200, 409, 409])
+
+    pending.reject(new Error('The test project failed to start.'))
+    await new Promise(setImmediate)
+    await open(env.siblingPlain)
+    expect(answers).toEqual([200, 409, 409, 200])
+    await waitFor(() => opened.length === 2, { what: 'the next project switch' })
+    expect(opened).toEqual([env.siblingGit, env.siblingPlain])
+    expect(readProjectsFile(join(env.runs, 'projects.json')).recent.map(({ path }) => path)).toEqual([env.siblingPlain])
   })
 
   it('records projects.json under the test temp root and not under %TEMP%\\machineroom-runs when runsFolder is unset', async () => {

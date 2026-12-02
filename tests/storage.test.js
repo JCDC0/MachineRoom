@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { lstat, readdir, realpath } from 'node:fs/promises'
+import { link, lstat, readdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -116,6 +116,65 @@ async function sequentialWalkBytes(dirPath) {
 }
 
 describe('server/storage', () => {
+  it('skips linked recordings outside the project unless explicitly configured', async () => {
+    const { base, project, recordings, runs } = buildSyntheticFixture()
+    const outside = join(base, 'outside')
+    const name = 'old-run.jsonl'
+    renameSync(recordings, outside)
+    writeAgedFile(join(outside, name), 'recording', OLD_45_MS)
+    symlinkSync(outside, recordings, process.platform === 'win32' ? 'junction' : 'dir')
+    const options = { runsFolder: runs, projectRoot: project, now: () => NOW_MS, files: [name] }
+    expect((await measureStorage(options)).kinds.recordings.count).toBe(0)
+    expect((await previewStorageArchive(options)).files).toEqual([])
+    expect((await applyStorageArchive(options)).count).toBe(0)
+    expect(readFileSync(join(outside, name), 'utf8')).toBe('recording')
+
+    const approved = { ...options, recordingsFolder: recordings }
+    expect((await measureStorage(approved)).kinds.recordings.count).toBe(1)
+    const result = await applyStorageArchive(approved)
+    expect(result.count).toBe(1)
+    expect(readFileSync(result.moved[0].destination, 'utf8')).toBe('recording')
+    expect(existsSync(join(outside, name))).toBe(false)
+  })
+
+  it.each(['before the move', 'before unlinking', 'after replacing the file'])('skips a recording source changed %s', async (when) => {
+    const { base, project, recordings, runs } = buildSyntheticFixture()
+    const name = 'old-run.jsonl'
+    const source = join(recordings, name)
+    const outside = join(base, 'outside')
+    const saved = join(base, 'saved')
+    const replacedFile = join(recordings, 'saved-run.jsonl')
+    writeAgedFile(source, 'original recording', OLD_45_MS)
+    writeAgedFile(join(outside, name), 'outside recording', OLD_45_MS)
+    const swapDir = () => {
+      renameSync(recordings, saved)
+      symlinkSync(outside, recordings, process.platform === 'win32' ? 'junction' : 'dir')
+    }
+    const result = await applyStorageArchive({
+      runsFolder: runs,
+      projectRoot: project,
+      now: () => NOW_MS,
+      files: [name],
+      beforeMove: () => {
+        if (when === 'before the move') swapDir()
+      },
+      linkFn: async (from, to) => {
+        await link(from, to)
+        if (when === 'before unlinking') swapDir()
+        if (when === 'after replacing the file') {
+          renameSync(source, replacedFile)
+          writeAgedFile(source, 'replacement recording', OLD_45_MS)
+        }
+      },
+    })
+    expect(result.moved).toEqual([])
+    expect(result.skipped).toEqual([{ name, reason: NOT_ELIGIBLE_REASON }])
+    expect(readFileSync(join(outside, name), 'utf8')).toBe('outside recording')
+    const original = when === 'after replacing the file' ? replacedFile : join(saved, name)
+    expect(readFileSync(original, 'utf8')).toBe('original recording')
+    expect(existsSync(join(runs, 'archive', '2026-09', name))).toBe(false)
+  })
+
   it('counts missing folders as 0 and measures synthetic runs, recordings, conversations and worktrees by kind', async () => {
     const base = makeTempDir('mr-storage-empty-')
     cleanups.push(() => removeTempDir(base))

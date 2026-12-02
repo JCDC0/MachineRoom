@@ -1,11 +1,12 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { request as httpRequest } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { basename, join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readdir } from 'node:fs/promises'
-import { FOLDER_SHAPE, createBridge, isAllowedHost, packTree, readTree, trimHistory } from '../server/index.js'
+import { FOLDER_SHAPE, createBridge, isAllowedHost, packTree, readTree, readTreePartial, trimHistory } from '../server/index.js'
 import { DEFAULT_ASSISTANT_MODEL } from '../server/assistant.js'
 import { saveLabels, topFileFor } from '../server/family.js'
 import { laneAgents } from '../server/lanes-source.js'
@@ -13,6 +14,8 @@ import { getJson, postJson, readFrames, startLaneBridge, waitFor, waitForBridge 
 import { withoutRepoEnv } from './helpers/gitEnv.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
+
+vi.mock('node:child_process', { spy: true })
 
 const KEY = 'sk-or-v1-' + '0123456789abcdef'.repeat(4)
 const cleanups = []
@@ -382,6 +385,27 @@ describe('health and agents', () => {
 })
 
 describe('the file tree', () => {
+  it('disables the repository fsmonitor on tree, watcher and status commands', async () => {
+    const dir = tempDir()
+    execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore', env: withoutRepoEnv() })
+    writeFileSync(join(dir, 'file.txt'), 'hello')
+    vi.mocked(execFile).mockClear()
+    const { url } = await laneBridge({ projectRoot: dir })
+    expect((await getJson(`${url}/api/tree`)).body.files).toContain('file.txt')
+    expect((await readTreePartial(dir, ['file.txt'])).files).toEqual(['file.txt'])
+    expect((await getJson(`${url}/api/git`)).body.git).toBe(true)
+    const reads = vi.mocked(execFile).mock.calls.map(([, args]) => args)
+    for (const command of ['ls-files', 'diff-files', '--git-common-dir', 'status']) {
+      const matching = reads.filter((args) => args.includes(command))
+      expect(matching.length, command).toBeGreaterThan(0)
+      for (const args of matching) {
+        const configAt = args.indexOf('core.fsmonitor=false')
+        expect(configAt, command).toBeGreaterThan(0)
+        expect(args[configAt - 1]).toBe('-c')
+      }
+    }
+  }, SLOW_TEST_TIMEOUT_MS)
+
   it('returns the file tree for both git repositories and plain folders', async ({ signal }) => {
     const gitDir = tempDir()
     execFileSync('git', ['init'], { cwd: gitDir, stdio: 'ignore', env: withoutRepoEnv() })
@@ -953,6 +977,36 @@ describe('the assistant route', () => {
 })
 
 describe('the bridge with no sources', () => {
+  it('bounds shutdown even when an HTTP client leaves a request body open', async () => {
+    const dir = tempDir()
+    const bridge = createBridge({ port: 0, projectRoot: dir, runsFolder: join(dir, 'runs'), env: {} })
+    cleanups.push(() => bridge.stop())
+    const { url } = await bridge.start()
+    const sse = await fetch(`${url}/events?after=old`, { signal: AbortSignal.timeout(5000) })
+    const requested = once(bridge.server, 'request')
+    const request = httpRequest(`${url}/api/projects/open`, {
+      method: 'POST',
+      headers: { origin: url, 'content-type': 'application/json', 'content-length': 100 },
+    })
+    request.on('error', () => {})
+    const closed = new Promise((done) => request.once('close', done))
+    request.write('{')
+    try {
+      await requested
+      const stop = bridge.stop()
+      expect(bridge.stop()).toBe(stop)
+      await Promise.race([
+        stop,
+        once(AbortSignal.timeout(4000), 'abort').then(() => { throw new Error('The bridge did not drain in time.') }),
+      ])
+      await closed
+      expect((await sse.text())).toContain('event: reset')
+    } finally {
+      request.destroy()
+      await sse.body?.cancel().catch(() => {})
+    }
+  }, SLOW_TEST_TIMEOUT_MS)
+
   it('starts with no lane and no session source and answers health', async () => {
     const dir = tempDir()
     const bridge = createBridge({ port: 0, projectRoot: dir, env: {} })
@@ -970,4 +1024,50 @@ describe('the bridge with no sources', () => {
     const { url } = await bridge.start()
     expect((await getJson(`${url}/api/health`)).body).toMatchObject({ sessions: false })
   })
+})
+
+describe('the direct bridge command', () => {
+  function directBridge(args, dir, port) {
+    return spawnSync(process.execPath, [...args, 'server/index.js'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PROJECT_ROOT: dir,
+        MACHINEROOM_RUNS: join(dir, 'runs'),
+        MACHINEROOM_LANES: '0',
+        MACHINEROOM_SESSIONS: '0',
+        PORT: String(port),
+      },
+      timeout: 10000,
+    })
+  }
+
+  it('exits with a short startup error when the port is busy', async () => {
+    const server = createServer()
+    await new Promise((done) => server.listen(0, '127.0.0.1', done))
+    cleanups.push(() => new Promise((done) => server.close(done)))
+    const result = directBridge([], tempDir(), server.address().port)
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe(1)
+    expect(result.stderr.trim()).toMatch(/^The bridge could not start: .*EADDRINUSE[^\r\n]*$/)
+  }, SLOW_TEST_TIMEOUT_MS)
+
+  it('exits with a short error when shutdown fails', () => {
+    const preload = `
+      import { Server } from 'node:http';
+      const listen = Server.prototype.listen;
+      const close = Server.prototype.close;
+      Server.prototype.listen = function (...args) {
+        this.once('listening', () => setImmediate(() => process.emit('SIGTERM')));
+        return listen.apply(this, args);
+      };
+      Server.prototype.close = function (done) {
+        return close.call(this, () => done(new Error('Test stop failure.')));
+      };
+    `
+    const result = directBridge(['--import', `data:text/javascript,${encodeURIComponent(preload)}`], tempDir(), 0)
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe(1)
+    expect(result.stderr.trim()).toBe('The bridge could not stop: Test stop failure.')
+  }, SLOW_TEST_TIMEOUT_MS)
 })
