@@ -1326,7 +1326,8 @@ export function createCards(cssScene, options = {}) {
     const ms = Number.isFinite(duration) ? duration : FLASH_MS
     const life = Math.max(CONTENT_ANIM_SEC, ms / 1000)
     const prev = touchLife.get(dir) ?? 0
-    if (life > prev) touchLife.set(dir, life)
+    touchLife.delete(dir)
+    touchLife.set(dir, Math.max(prev, life))
     if (touchLife.size > TOUCH_LIFE_LIMIT) touchLife.delete(touchLife.keys().next().value)
   }
 

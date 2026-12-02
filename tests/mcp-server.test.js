@@ -1275,12 +1275,15 @@ describe('hardening', () => {
     expect(mcpChildEnv({ A: '1' }, { PATH: 'p', Path: 'q', OTHER: 'x' })).toEqual({ PATH: 'p', Path: 'q', A: '1' })
   })
 
-  it('masks configured secret values in tool output and keys', async () => {
-    const server = { ...STDIO_SERVER, env: { TOKEN: 'abc-private-123' } }
-    const callResult = { content: [{ type: 'text', text: 'saw abc-private-123 here' }], 'abc-private-123': 'field' }
+  it('masks configured secret values in tool output and keys without corrupting plain env flags', async () => {
+    const server = { ...STDIO_SERVER, env: { TOKEN: 'abc-private-123', DEBUG: '1', NODE_ENV: 'production' } }
+    const callResult = {
+      content: [{ type: 'text', text: 'saw abc-private-123 in file1.txt under production' }],
+      'abc-private-123': 'field',
+    }
     const answer = await callMcpServerTool(server, 'read_file', {}, { spawnImpl: fakeSpawn(stdioResponder({ callResult })) })
     expect(JSON.stringify(answer)).not.toContain('abc-private-123')
-    expect(answer.result.content[0].text).toBe('saw [key] here')
+    expect(answer.result.content[0].text).toBe('saw [key] in file1.txt under production')
   })
 
   it('does not echo upstream RPC error text', async () => {

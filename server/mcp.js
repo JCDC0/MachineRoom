@@ -43,7 +43,7 @@ export const MCP_RPC_PROBLEM = 'The MCP server answered with an error:'
 export const MCP_TOOLS_PROBLEM = 'The MCP server tools list was not a list.'
 
 const MCP_RUNTIME_ENV = new Set([
-  'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'APPDATA',
+  'PATH', 'PATHEXT', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'APPDATA',
   'LOCALAPPDATA', 'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'LANG', 'LC_ALL', 'USER', 'USERNAME', 'SHELL', 'TERM',
 ])
 export const MCP_REPLY_LIMIT = 8 * 1024 * 1024
@@ -145,10 +145,18 @@ function maskPublic(value, secrets = []) {
   return value
 }
 
+const SECRET_ENV_NAME = /(?:key|token|secret|password|passwd|auth|cookie|credential)/i
+const MIN_SECRET_VALUE = 4
+
 function secretValues(server) {
   const env = isPlainObject(server?.env) ? server.env : {}
-  return [...new Set(Object.values(env).filter((value) => typeof value === 'string' && value.trim() !== ''))]
-    .sort((a, b) => b.length - a.length)
+  const values = []
+  for (const [name, value] of Object.entries(env)) {
+    if (!SECRET_ENV_NAME.test(name) || typeof value !== 'string') continue
+    if (value.trim().length < MIN_SECRET_VALUE) continue
+    values.push(value)
+  }
+  return [...new Set(values)].sort((a, b) => b.length - a.length)
 }
 
 export function publicMcpServer(server) {
