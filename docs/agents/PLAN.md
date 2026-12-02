@@ -1,5 +1,14 @@
 # Plan
 
+## Next, as of 2026-12-02 evening
+
+Owner confirmed continuing with both Claude (3 lanes: `claude` Opus, `claude2`/`claude3` Sonnet) and GPT (3 lanes: `codex`/`codex3` GPT-6.2 Sol, `codex2` GPT-6.1 Terra), with explicit permission required before any large file downloads. Launched 6-lane parallel wave (`P794` Review 83 on `claude`, `P795` to `P799` fixing all 3 Highs plus core/backend/engine Mediums and flakes).
+
+Next, in order:
+
+1. Land Review 83 (`P794`), then send `Stage.jsx` and `App.jsx` fixes (`P791` findings 3, 5, 8) to `claude` Opus.
+2. Merge `P795` to `P799` as they complete, dispatch the remaining December audit briefs (`P790` Q2/Q4/Q5, `P791` UI, `P792` parsers/CLI, `P793` flakes/deadcode), run Review 84 + full push gate, and push `main` when network permits.
+
 ## Next, as of 2026-12-02 soft-stop (wifi)
 
 Batch 4 (`P789`, `P788`) and all 4 December deep audits (`P793`, `P790`, `P791`, `P792`) are merged cleanly on `main` at `62d0f294`. Zero lanes are running and all 6 worktrees (`claude`, `claude2`, `claude3`, `codex`, `codex2`, `codex3`) are clean and detached while waiting for wifi connectivity to stabilize. Nothing is pushed yet.
