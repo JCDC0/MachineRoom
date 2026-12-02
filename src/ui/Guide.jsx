@@ -64,6 +64,7 @@ export default function Guide({
   const [step, setStep] = useState(() => clampStep(initialStep, steps))
   const cardRef = useRef(null)
   const actionRef = useRef(null)
+  const openerRef = useRef(null)
   const safeIndex = clampStep(step, steps)
   const activeDoc = doc !== undefined ? doc : typeof document !== 'undefined' ? document : null
   const [blocked, setBlocked] = useState(() => guideBlocked(activeDoc))
@@ -149,6 +150,10 @@ export default function Guide({
   }, [activeDoc])
 
   useEffect(() => {
+    openerRef.current ??= activeDoc?.activeElement ?? null
+  }, [])
+
+  useEffect(() => {
     actionRef.current?.focus?.()
   }, [safeIndex])
 
@@ -156,30 +161,30 @@ export default function Guide({
     markGuideSeen()
     if (isTour) clearTourUrl()
     onClose()
+    openerRef.current?.focus?.()
   }, [isTour, onClose])
 
   const handleConnect = useCallback(() => {
-    markGuideSeen()
-    if (isTour) clearTourUrl()
-    onClose()
+    finishClose()
     if (typeof onConnect === 'function') {
       onConnect()
       return
     }
     goToConnect()
-  }, [isTour, onClose, onConnect])
+  }, [finishClose, onConnect])
 
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined
+    if (!activeDoc?.addEventListener) return undefined
     function onKey(event) {
+      const card = cardRef.current
+      if (!card || event.defaultPrevented) return
       if (event.key === 'Escape') {
         event.preventDefault()
+        event.stopPropagation()
         finishClose()
         return
       }
       if (event.key !== 'Tab') return
-      const card = cardRef.current
-      if (!card) return
       const buttons = Array.from(card.querySelectorAll('button'))
       if (buttons.length === 0) return
       const first = buttons[0]
@@ -193,9 +198,9 @@ export default function Guide({
         first.focus()
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [finishClose])
+    activeDoc.addEventListener('keydown', onKey)
+    return () => activeDoc.removeEventListener('keydown', onKey)
+  }, [activeDoc, finishClose])
 
   if (blocked) return null
 

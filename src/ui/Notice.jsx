@@ -25,14 +25,15 @@ export default function Notice({
   const isError = status === 'error'
 
   useEffect(() => {
-    const leave = onLive ?? onConnect ?? onRetry
+    const leave = onLive ?? onConnect
     if (typeof leave !== 'function') return undefined
     const onKeyDown = (event) => {
+      if (event.defaultPrevented) return
       if (event.key === 'Escape') leave()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onLive, onConnect, onRetry])
+  }, [onLive, onConnect])
 
   return (
     <main className="notice" role={isError ? 'alert' : 'status'} aria-live={isError ? 'assertive' : 'polite'}>

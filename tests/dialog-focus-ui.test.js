@@ -24,9 +24,11 @@ const LANES = [
 const ANSWER = { lanes: LANES, max: 2, chosen: false }
 
 async function press(window, key, shiftKey = false) {
+  const event = { type: 'keydown', key, shiftKey, bubbles: true, cancelable: true }
   await act(async () => {
-    window.dispatchEvent({ type: 'keydown', key, shiftKey, bubbles: true, cancelable: true })
+    window.dispatchEvent(event)
   })
+  return event
 }
 
 function openerFor(dom) {
@@ -128,6 +130,36 @@ describe('dialog focus', () => {
       await click(root, later)
       expect(container.querySelector('.mr-setup')).toBeNull()
       expect(dom.document.activeElement).toBe(opener)
+    })
+  })
+
+  it('lets only the topmost dialog trap Tab until it closes', async () => {
+    await withDom(async ({ container, root, dom, window }) => {
+      const renderDialogs = async (innerOpen) => {
+        await act(async () => {
+          root.render(createElement('div', null,
+            createElement(TestDialog, { open: true }, createElement('button', null, 'Outer')),
+            innerOpen && createElement(TestDialog, { open: true },
+              createElement('button', null, 'Inner first'),
+              createElement('button', null, 'Inner last')
+            )
+          ))
+        })
+      }
+      await renderDialogs(false)
+      const outer = container.querySelector('button')
+      await renderDialogs(true)
+      const [, first, last] = container.querySelectorAll('button')
+      expect(dom.document.activeElement).toBe(first)
+      expect((await press(window, 'Tab')).defaultPrevented).toBe(false)
+
+      last.focus()
+      expect((await press(window, 'Tab')).defaultPrevented).toBe(true)
+      expect(dom.document.activeElement).toBe(first)
+
+      await renderDialogs(false)
+      expect(dom.document.activeElement).toBe(outer)
+      expect((await press(window, 'Tab')).defaultPrevented).toBe(true)
     })
   })
 

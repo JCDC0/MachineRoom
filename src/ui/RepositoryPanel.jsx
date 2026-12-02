@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useDialogFocus } from './dialogFocus.js'
 import {
   BRANCH_LIST_LIMIT,
   branchFromProblem,
@@ -34,6 +35,21 @@ export default function RepositoryPanel({ client = null, live = false, project =
   const [filter, setFilter] = useState('')
   const [showAll, setShowAll] = useState(false)
   const requestRef = useRef(0)
+  const confirmRef = useRef(null)
+
+  useDialogFocus(Boolean(confirm), { containerRef: confirmRef, trap: false })
+
+  useEffect(() => {
+    if (!confirm) return undefined
+    function onKey(event) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (busy === '') setConfirm(null)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [confirm, busy])
 
   const refresh = useCallback(async () => {
     if (typeof client?.gitState !== 'function') return
@@ -327,7 +343,7 @@ export default function RepositoryPanel({ client = null, live = false, project =
                   ))}
                 </select>
               </label>
-              {formError ? <p className="mr-repo-error mono">{formError}</p> : null}
+              {formError ? <p className="mr-repo-error mono" role="alert">{formError}</p> : null}
               <div className="mr-repo-form-actions">
                 <button type="submit" className="mr-repo-form-btn is-primary" disabled={busy !== '' || from === ''}>
                   Create
@@ -347,7 +363,7 @@ export default function RepositoryPanel({ client = null, live = false, project =
             </form>
           ) : null}
           {confirm ? (
-            <div className="mr-repo-confirm" role="dialog" aria-label={confirm.label}>
+            <div ref={confirmRef} className="mr-repo-confirm" role="dialog" aria-label={confirm.label}>
               <p className="mr-repo-confirm-text">{busy !== '' ? `${confirm.label}...` : confirm.text}</p>
               <div className="mr-repo-confirm-actions">
                 <button

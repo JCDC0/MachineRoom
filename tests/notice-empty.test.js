@@ -58,4 +58,33 @@ describe('Notice empty state', () => {
       expect(calls).toEqual(['live'])
     })
   })
+
+  it('leaves through Connection settings only on an unhandled Escape', async () => {
+    await withDom(async ({ root, window }) => {
+      const calls = []
+      const prevent = (event) => event.preventDefault()
+      window.addEventListener('keydown', prevent)
+      await act(async () => {
+        root.render(createElement(Notice, { onConnect: () => calls.push('connect') }))
+      })
+      await act(async () => window.dispatchEvent({ type: 'keydown', key: 'Escape' }))
+      expect(calls).toEqual([])
+      window.removeEventListener('keydown', prevent)
+      await act(async () => window.dispatchEvent({ type: 'keydown', key: 'Escape' }))
+      expect(calls).toEqual(['connect'])
+    })
+  })
+
+  it('retries only through the button when retry is the only action', async () => {
+    await withDom(async ({ container, root, window }) => {
+      const calls = []
+      await act(async () => {
+        root.render(createElement(Notice, { status: 'error', onRetry: () => calls.push('retry') }))
+      })
+      await act(async () => window.dispatchEvent({ type: 'keydown', key: 'Escape' }))
+      expect(calls).toEqual([])
+      await act(async () => container.querySelector('button').click())
+      expect(calls).toEqual(['retry'])
+    })
+  })
 })

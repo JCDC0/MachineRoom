@@ -1083,10 +1083,6 @@ summary:focus-visible,
   font-weight: 500;
 }
 
-.hud-status-value.is-live {
-  color: var(--yellow);
-}
-
 .hud-legend {
   list-style: none;
   margin: 0;
@@ -2563,7 +2559,6 @@ label.hud-settings-section {
   justify-content: space-between;
 }
 
-.transport-lanes,
 .transport-spend {
   display: none;
 }
@@ -7666,23 +7661,6 @@ button.ui-icon-btn.mr-composer-send:hover:not(:disabled) {
   font-size: 10px;
 }
 
-.mr-side .hud-strip-settings {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 32px;
-  padding: 0 8px;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: rgb(255 255 255 / 0.75);
-}
-
-.mr-side .hud-strip-settings:hover:not(:disabled) {
-  color: var(--white);
-  background: rgb(255 255 255 / 0.06);
-}
-
 .mr-side-offline {
   display: flex;
   flex-direction: column;
@@ -9806,13 +9784,6 @@ button.mr-family-heading,
   cursor: pointer;
 }
 
-.mr-family-indent {
-  position: relative;
-  flex: 0 0 auto;
-  align-self: stretch;
-  margin-right: calc(-1 * var(--space));
-}
-
 .mr-family-vline,
 .mr-family-hline {
   position: absolute;
@@ -10047,7 +10018,6 @@ button.mr-family-heading,
 }
 
 .endpoints-meta,
-.endpoints-url,
 .endpoints-note,
 .endpoints-error {
   font-size: 11px;
@@ -10546,44 +10516,6 @@ button.mr-family-heading,
   border-bottom: 0;
 }
 
-.mr-ladder .mr-side-head {
-  margin-top: 0;
-  padding: 0;
-}
-
-.mr-side .mr-ladder button {
-  padding: 5px 10px;
-  border: 1px solid rgb(255 255 255 / 0.28);
-  border-radius: 2px;
-  background: transparent;
-  font-family: var(--mono);
-  font-size: 10px;
-}
-
-.mr-side .mr-ladder button:hover:not(:disabled) {
-  border-color: var(--white);
-  background: rgb(255 255 255 / 0.08);
-}
-
-.mr-side .mr-ladder .mr-orch-confirm-btn.is-start {
-  border-color: var(--yellow);
-  color: var(--yellow);
-}
-
-.mr-side .mr-ladder .mr-orch-confirm-btn.is-stop,
-.mr-side .mr-ladder .mr-side-action.is-danger {
-  border-color: var(--red);
-  color: var(--red);
-}
-
-.mr-side .mr-ladder .mr-orch-confirm-btn.is-cancel {
-  color: rgb(255 255 255 / 0.7);
-}
-
-.mr-ladder .mr-orch-confirm {
-  padding: 6px;
-}
-
 /* U46: the lens edges and marks, and the live link tag in the transport row; U101: the edges bow inward */
 .lens-edge.is-top {
   top: 0;
@@ -10759,64 +10691,6 @@ button.mr-family-heading,
   font-size: 9px;
   line-height: 1.35;
   color: var(--red);
-}
-
-.mr-model-pop-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 6px;
-}
-
-.mr-model-search {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 24px;
-  padding: 0 6px;
-  border: 1px solid rgb(255 255 255 / 0.2);
-  border-radius: 3px;
-  background: #1b1b1b;
-  color: var(--white);
-  font-size: 10px;
-}
-
-.mr-model-search:focus {
-  border-color: var(--yellow);
-  outline: none;
-}
-
-.mr-model-group {
-  margin: 6px 0 2px;
-  font-size: 8px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: rgb(255 255 255 / 0.4);
-}
-
-.mr-model-choice {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-}
-
-.mr-model-choice.is-current {
-  color: var(--yellow);
-}
-
-.mr-model-choice-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mr-model-choice-id {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 9px;
-  color: rgb(255 255 255 / 0.45);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 @keyframes mr-model-spin {

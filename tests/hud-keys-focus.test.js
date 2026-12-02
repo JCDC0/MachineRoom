@@ -134,6 +134,43 @@ describe('Hud keys and surfaces', () => {
     })
   })
 
+  it('traps focus in mobile Sessions and restores the visible Sessions button on dismissal', async () => {
+    await withDom(async ({ container, root, window, dom }) => {
+      window.innerWidth = 800
+      window.localStorage.setItem('machineroom.guide', '1')
+      await mountHud(root)
+      const menu = buttonByClass(container, 'hud-menu-toggle')
+      const opener = container.querySelector('[aria-controls="mr-side-overlay"]')
+
+      await click(root, menu)
+      await click(root, opener)
+      const dialog = container.querySelector('#mr-side-overlay')
+      const controls = dialog.querySelectorAll('button').filter((button) => !button.hasAttribute('disabled'))
+      expect(dialog.getAttribute('aria-modal')).toBe('true')
+      expect(dom.document.activeElement).toBe(controls[0])
+      expect(menu.getAttribute('aria-expanded')).toBe('false')
+
+      controls.at(-1).focus()
+      await act(async () => {
+        window.dispatchEvent({ type: 'keydown', key: 'Tab' })
+      })
+      expect(dom.document.activeElement).toBe(controls[0])
+
+      await act(async () => {
+        window.dispatchEvent({ type: 'keydown', key: 'Escape' })
+      })
+      expect(container.querySelector('#mr-side-overlay')).toBeNull()
+      expect(menu.getAttribute('aria-expanded')).toBe('true')
+      expect(dom.document.activeElement).toBe(opener)
+
+      await click(root, opener)
+      await click(root, container.querySelector('.mr-side-overlay-close'))
+      expect(container.querySelector('#mr-side-overlay')).toBeNull()
+      expect(menu.getAttribute('aria-expanded')).toBe('true')
+      expect(dom.document.activeElement).toBe(opener)
+    })
+  })
+
   it('follows new log lines only while the log is at the bottom', async () => {
     await withDom(async ({ container, root, window }) => {
       window.localStorage.setItem('machineroom.guide', '1')

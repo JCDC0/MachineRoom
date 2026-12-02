@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]'
+const openDialogs = []
 
 export function focusableIn(container) {
   if (!container || typeof container.querySelectorAll !== 'function') return []
@@ -20,6 +21,7 @@ export function useDialogFocus(open, { containerRef = null, getInitialFocus = nu
   useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined
     const container = containerRef?.current ?? null
+    if (container) openDialogs.push(container)
     const active = document.activeElement ?? null
     let named = null
     try {
@@ -43,7 +45,7 @@ export function useDialogFocus(open, { containerRef = null, getInitialFocus = nu
     if (target && typeof target.focus === 'function') target.focus()
 
     function onKeyDown(event) {
-      if (!trap || event.key !== 'Tab') return
+      if (!trap || event.key !== 'Tab' || openDialogs.at(-1) !== container) return
       const current = document.activeElement
       if (!container || typeof container.contains !== 'function') return
       const list = focusableIn(container)
@@ -71,6 +73,8 @@ export function useDialogFocus(open, { containerRef = null, getInitialFocus = nu
     window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
+      const index = openDialogs.lastIndexOf(container)
+      if (index !== -1) openDialogs.splice(index, 1)
       const opener = openerRef.current
       openerRef.current = null
       if (opener && typeof opener.focus === 'function') opener.focus()
