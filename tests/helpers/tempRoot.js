@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { threadId } from 'node:worker_threads'
 
 export const TEMP_ROOT = join(tmpdir(), 'machineroom-tests')
@@ -43,5 +43,7 @@ export function removeTempDir(dir) {
   if (!dir) return
   try {
     rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
-  } catch {}
+  } catch (error) {
+    console.warn(`Test cleanup could not remove ${basename(dir)} (${error.code ?? error.name}).`)
+  }
 }

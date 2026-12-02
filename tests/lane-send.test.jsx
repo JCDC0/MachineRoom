@@ -4,13 +4,14 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { act, createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { processAlive } from '../scripts/lane-lock.mjs'
 import { createBridge } from '../server/index.js'
 import { createOrchestrators } from '../server/orchestrators.js'
 import { activeLanesFileFor, writeActiveLanes } from '../server/active-lanes.js'
 import { saveHarnessSettings } from '../server/harness-settings.js'
 import { chatFileFor } from '../server/orchestrator.js'
 import { gitPath } from '../server/programPath.js'
-import { clearRunsCache } from '../server/runs.js'
+import * as runsModule from '../server/runs.js'
 import LaneConversation from '../src/ui/LaneConversation.jsx'
 import { runClock } from '../src/ui/laneConversation.js'
 import { getJson, readJsonLines, waitFor as waitForRaw } from './helpers/bridge.js'
@@ -27,9 +28,11 @@ const GIT_IDENTITY = {
 }
 
 const cleanups = []
+const dirs = []
+const CLI_WAIT_MS = slowMs(30000)
 
 afterEach(async () => {
-  clearRunsCache()
+  runsModule.clearRunsCache()
   const errors = []
   while (cleanups.length > 0) {
     const fn = cleanups.pop()
@@ -40,8 +43,10 @@ afterEach(async () => {
     }
   }
   diagnose = async () => ''
+  const testDirs = dirs.splice(0)
   if (errors.length > 0) throw new AggregateError(errors, `${errors.length} cleanup step(s) failed: ${errors.map((failure) => failure.message).join('; ')}`)
-})
+  for (const dir of testDirs) removeTempDir(dir)
+}, slowMs(40000))
 
 let diagnose = async () => ''
 
@@ -54,34 +59,9 @@ async function waitFor(check, options) {
   }
 }
 
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
-function guardRun(url, callsFile, releaseFile) {
-  const state = async () => {
-    const runs = await getJson(`${url}/api/control/runs`).catch((failure) => ({ body: { error: failure.message } }))
-    return `runs: ${JSON.stringify(runs.body)}\ncalls: ${JSON.stringify(readJsonLines(callsFile))}`
-  }
-  diagnose = state
-  cleanups.push(async () => {
-    writeFileSync(releaseFile, 'go\n')
-    const pids = readJsonLines(callsFile).map((line) => line.pid).filter(Boolean)
-    await waitForRaw(
-      async () => (await getJson(`${url}/api/control/runs`)).body.running.length === 0 && pids.every((pid) => !pidAlive(pid)),
-      { timeoutMs: 5000, what: `the fake runner to exit\n${await state()}` }
-    )
-  })
-}
-
 function tempDir(prefix) {
   const dir = makeTempDir(prefix)
-  cleanups.push(() => removeTempDir(dir))
+  dirs.push(dir)
   return dir
 }
 
@@ -140,12 +120,11 @@ function lanePost(url, path, ticket, body) {
   })
 }
 
-function fakeCliScript({ callsFile, releaseFile, stopAtCall = 0, holdUntilSeenText = '' }) {
+function fakeCliScript({ callsFile, releaseFile, holdUntilSeenText = '' }) {
   return [
     "const { appendFileSync, existsSync, readFileSync } = require('node:fs')",
     `const callsFile = ${JSON.stringify(callsFile)}`,
     `const releaseFile = ${JSON.stringify(releaseFile)}`,
-    `const stopAtCall = ${JSON.stringify(stopAtCall)}`,
     `const holdUntilSeenText = ${JSON.stringify(holdUntilSeenText)}`,
     "const args = process.argv.slice(2)",
     "const prompt = args[args.length - 1] ?? ''",
@@ -154,22 +133,22 @@ function fakeCliScript({ callsFile, releaseFile, stopAtCall = 0, holdUntilSeenTe
     "async function run() {",
     "  const ticket = process.env.MACHINEROOM_LANE_TICKET ?? ''",
     "  const bridge = process.env.MACHINEROOM_BRIDGE ?? ''",
-    "  appendFileSync(callsFile, JSON.stringify({ callNumber, pid: process.pid, prompt, ticket }) + '\\n')",
+    "  appendFileSync(callsFile, JSON.stringify({ callNumber, pid: process.pid, parentPid: process.ppid, prompt, ticket }) + '\\n')",
     "  if (holdUntilSeenText && bridge && ticket) {",
-    "    while (true) {",
-    "      const response = await fetch(`${bridge}/api/orchestrator/messages`, { headers: { 'X-MachineRoom-Lane': ticket } })",
+    "    while (!existsSync(releaseFile)) {",
+    "      const response = await fetch(`${bridge}/api/orchestrator/messages`, { headers: { 'X-MachineRoom-Lane': ticket }, signal: AbortSignal.timeout(5000) })",
     "      const data = await response.json()",
     "      const messages = data.messages ?? []",
     "      if (messages.some((message) => String(message.text).includes(holdUntilSeenText))) {",
     "        appendFileSync(callsFile, JSON.stringify({ seenInInbox: messages, callNumber }) + '\\n')",
     "        break",
     "      }",
-    "      if (existsSync(releaseFile)) break",
     "      await new Promise((done) => setTimeout(done, 25))",
     "    }",
-    "  } else if (stopAtCall === 0 || callNumber < stopAtCall) {",
+    "  } else {",
     "    while (!existsSync(releaseFile)) await new Promise((done) => setTimeout(done, 25))",
     "  }",
+    "  appendFileSync(callsFile, JSON.stringify({ finishedPid: process.pid }) + '\\n')",
     "  console.log('{\"type\":\"step_finish\",\"part\":{\"cost\":0,\"tokens\":{\"input\":1,\"output\":1}}}')",
     "}",
     "run().catch((error) => { console.error(error); process.exit(1) })",
@@ -177,9 +156,37 @@ function fakeCliScript({ callsFile, releaseFile, stopAtCall = 0, holdUntilSeenTe
   ].join('\n')
 }
 
+function stopGatedRunner(base, callsFile, releaseFile) {
+  const runner = join(base, 'stop-gated-runner.mjs')
+  const entry = new URL('../scripts/run-lane.mjs', import.meta.url)
+  const lock = new URL('../scripts/lane-lock.mjs', import.meta.url)
+  writeFileSync(runner, [
+    "import { readFileSync, writeFileSync } from 'node:fs'",
+    "import { fileURLToPath } from 'node:url'",
+    `import { processAlive } from ${JSON.stringify(lock.href)}`,
+    "if (process.argv.includes('--stop')) {",
+    `  const { parentPid } = JSON.parse(readFileSync(${JSON.stringify(callsFile)}, 'utf8').split('\\n')[0])`,
+    `  writeFileSync(${JSON.stringify(releaseFile)}, 'go\\n')`,
+    "  const deadline = Date.now() + 10000",
+    "  while (processAlive(parentPid)) {",
+    "    if (Date.now() >= deadline) throw new Error('The gated runner did not exit.')",
+    "    await new Promise((done) => setTimeout(done, 25))",
+    "  }",
+    "} else {",
+    `  const entry = ${JSON.stringify(entry.href)}`,
+    "  process.argv[1] = fileURLToPath(entry)",
+    "  await import(entry)",
+    "}",
+  ].join('\n'))
+  return runner
+}
+
 async function makeBridgeRig({
   laneReplies = 'next-turn',
-  script = '',
+  callsFile,
+  releaseFile,
+  holdUntilSeenText,
+  gateStop = false,
   harness = 'opencode',
   laneKey = 'opencode',
   extraLanes = {},
@@ -189,7 +196,15 @@ async function makeBridgeRig({
   const project = join(base, 'project')
   mkdirSync(runs, { recursive: true })
   saveHarnessSettings(runs, { programs: {}, off: [], laneReplies })
-  makeRepo(project, script)
+  const script = fakeCliScript({ callsFile, releaseFile, holdUntilSeenText })
+  let runner
+  if (harness === 'machineroom') {
+    runner = join(base, 'native-runner.cjs')
+    writeFileSync(runner, script)
+  } else if (gateStop) {
+    runner = stopGatedRunner(base, callsFile, releaseFile)
+  }
+  makeRepo(project, harness === 'machineroom' ? '' : script)
 
   const promptFile = join(base, 'orchestrator-agent.md')
   writeFileSync(promptFile, 'project={{PROJECT}}\nruns={{RUNS}}\nbridge={{BRIDGE}}\n')
@@ -210,32 +225,71 @@ async function makeBridgeRig({
   writeFileSync(lanesFile, `${JSON.stringify(lanes, null, 2)}\n`)
   writeActiveLanes(activeLanesFileFor(project, runs), [laneKey, ...Object.keys(extraLanes)])
 
-  const bridge = createBridge({
-    projectRoot: project,
-    port: 0,
-    env: {},
-    briefsDir: join(REPO_ROOT, 'docs', 'agents'),
-    lanesFile,
-    runsFolder: runs,
-    orchestratorPrompt: promptFile,
-    lanesSource: { folder: runs, lanes, repoRoot: project, pollMs: 20, quietMs: 60000 },
+  const createRuns = vi.spyOn(runsModule, 'createRunsApi')
+  let bridge
+  let runsApi
+  try {
+    bridge = createBridge({
+      projectRoot: project,
+      port: 0,
+      env: {},
+      briefsDir: join(REPO_ROOT, 'docs', 'agents'),
+      lanesFile,
+      runsFolder: runs,
+      orchestratorPrompt: promptFile,
+      lanesSource: { folder: runs, lanes, repoRoot: project, pollMs: 20, quietMs: 60000 },
+      ...(runner ? { runnerCommand: { file: process.execPath, args: [runner] } } : {}),
+    })
+    runsApi = createRuns.mock.results[0].value
+  } finally {
+    createRuns.mockRestore()
+  }
+  const pending = new Set()
+  const interruptLane = runsApi.interruptLane
+  const interrupt = vi.spyOn(runsApi, 'interruptLane').mockImplementation(async (...args) => {
+    const attempt = interruptLane(...args)
+    pending.add(attempt)
+    try {
+      return await attempt
+    } finally {
+      pending.delete(attempt)
+    }
   })
-  cleanups.push(() => bridge.stop())
+  const startedPids = () => readJsonLines(callsFile).flatMap((row) => row.pid ? [row.pid] : [])
+  diagnose = async () => `Bridge running: ${runsApi.isRunning()}. Pending interrupts: ${pending.size}. Fake runner PIDs: ${startedPids().join(', ')}.`
+  const waitForEnd = async (what) => {
+    /*
+     * Let interrupts queued by the bridge enter before checking for idle.
+     */
+    await new Promise(setImmediate)
+    await waitFor(() => pending.size === 0 && !runsApi.isRunning() && !startedPids().some(processAlive), {
+      timeoutMs: CLI_WAIT_MS,
+      what,
+    })
+  }
+  cleanups.push(async () => {
+    try {
+      writeFileSync(releaseFile, 'go\n')
+      await waitForEnd('all fake runners to exit')
+    } finally {
+      await bridge.stop()
+    }
+  })
   const { url } = await bridge.start()
-  return { base, runs, project, url, bridge }
+  return { url, bridge, interrupt, waitForEnd }
 }
 
 describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
-  const CLI_WAIT_MS = slowMs(30000)
   it('lets the page send to lane:KEY, sets owner as sender, returns an id and answers 409 when idle', async () => {
     const tmp = tempDir('mr-lane-send-owner-')
     const callsFile = join(tmp, 'calls.jsonl')
     const releaseFile = join(tmp, 'release')
     const rig = await makeBridgeRig({
       laneReplies: 'next-turn',
-      script: fakeCliScript({ callsFile, releaseFile, holdUntilSeenText: 'Check the header.' }),
+      callsFile,
+      releaseFile,
+      holdUntilSeenText: 'Check the header.',
     })
-    guardRun(rig.url, callsFile, releaseFile)
 
     const before = await pagePost(rig.url, '/api/orchestrator/messages', {
       to: 'lane:opencode',
@@ -281,10 +335,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       },
     ])
 
-    await waitFor(
-      async () => (await getJson(`${rig.url}/api/control/runs`)).body.running.length === 0,
-      { timeoutMs: CLI_WAIT_MS, what: 'run to end' }
-    )
+    await rig.waitForEnd('run to end')
     const after = await pageGet(rig.url, `/api/orchestrator/messages/status?id=${sent.body.id}`)
     expect(after.status).toBe(200)
     expect(after.body.status).toBe('fetched')
@@ -296,9 +347,10 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     const releaseFile = join(tmp, 'release')
     const rig = await makeBridgeRig({
       laneReplies: 'interrupt',
-      script: fakeCliScript({ callsFile, releaseFile, holdUntilSeenText: 'Stay on this turn.' }),
+      callsFile,
+      releaseFile,
+      holdUntilSeenText: 'Stay on this turn.',
     })
-    guardRun(rig.url, callsFile, releaseFile)
 
     const started = await pagePost(rig.url, '/api/control/runs', {
       lane: 'opencode',
@@ -323,12 +375,10 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       timeoutMs: CLI_WAIT_MS,
       what: 'lane to fetch queued message',
     })
-    await waitFor(
-      async () => (await getJson(`${rig.url}/api/control/runs`)).body.running.length === 0,
-      { timeoutMs: CLI_WAIT_MS, what: 'single run to end' }
-    )
+    await rig.waitForEnd('single run to end')
+    expect(rig.interrupt.mock.calls.length).toBe(0)
 
-    const invocations = readJsonLines(callsFile).filter((line) => line.callNumber && !line.seenInInbox)
+    const invocations = readJsonLines(callsFile).filter((line) => line.pid)
     expect(invocations).toHaveLength(1)
     const status = await pageGet(rig.url, `/api/orchestrator/messages/status?id=${sent.body.id}`)
     expect(status.body.status).toBe('fetched')
@@ -340,9 +390,10 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     const releaseFile = join(tmp, 'release')
     const rig = await makeBridgeRig({
       laneReplies: 'next-turn',
-      script: fakeCliScript({ callsFile, releaseFile, stopAtCall: 2 }),
+      callsFile,
+      releaseFile,
+      gateStop: true,
     })
-    guardRun(rig.url, callsFile, releaseFile)
 
     const started = await pagePost(rig.url, '/api/control/runs', {
       lane: 'opencode',
@@ -369,10 +420,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     })
     expect(second.prompt).toContain('owner: Switch to helper.')
 
-    await waitFor(
-      async () => (await getJson(`${rig.url}/api/control/runs`)).body.running.length === 0,
-      { timeoutMs: CLI_WAIT_MS, what: 'continuation run to end' }
-    )
+    await rig.waitForEnd('continuation run to end')
     const status = await pageGet(rig.url, `/api/orchestrator/messages/status?id=${sent.body.id}`)
     expect(status.body.status).toBe('prompted')
   })
@@ -381,49 +429,12 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     const tmp = tempDir('mr-lane-send-native-')
     const callsFile = join(tmp, 'calls.jsonl')
     const releaseFile = join(tmp, 'release')
-    const base = tempDir('mr-lane-native-rig-')
-    const runs = join(base, 'runs')
-    const project = join(base, 'project')
-    mkdirSync(runs, { recursive: true })
-    saveHarnessSettings(runs, { programs: {}, off: [], laneReplies: 'next-turn' })
-    makeRepo(project)
-    const promptFile = join(base, 'orchestrator-agent.md')
-    writeFileSync(promptFile, 'project={{PROJECT}}\nruns={{RUNS}}\nbridge={{BRIDGE}}\n')
-    writeFileSync(
-      chatFileFor(project, runs, 'orchestrator'),
-      `${JSON.stringify({ project, sessionId: null, state: 'idle', messages: [], pending: [] })}\n`
-    )
-    const runner = join(base, 'native-runner.mjs')
-    writeFileSync(
-      runner,
-      [
-        "import { appendFileSync, existsSync } from 'node:fs'",
-        `appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify({ ticket: process.env.MACHINEROOM_LANE_TICKET ?? '' }) + '\\n')`,
-        `while (!existsSync(${JSON.stringify(releaseFile)})) await new Promise((done) => setTimeout(done, 25))`,
-      ].join('\n')
-    )
-    const lanes = {
-      orchestrator: { name: 'Orchestrator', harness: 'Claude Code', cli: { harness: 'claude', bin: 'claude', model: 'opus' } },
-      native: { name: 'Direct API', harness: 'MachineRoom', cli: { harness: 'machineroom', model: 'test/model' } },
-    }
-    const lanesFile = join(base, 'lanes.json')
-    writeFileSync(lanesFile, `${JSON.stringify(lanes, null, 2)}\n`)
-    writeActiveLanes(activeLanesFileFor(project, runs), ['native'])
-
-    const bridge = createBridge({
-      projectRoot: project,
-      port: 0,
-      env: {},
-      briefsDir: join(REPO_ROOT, 'docs', 'agents'),
-      lanesFile,
-      runsFolder: runs,
-      orchestratorPrompt: promptFile,
-      lanesSource: { folder: runs, lanes, repoRoot: project, pollMs: 20, quietMs: 60000 },
-      runnerCommand: { file: process.execPath, args: [runner] },
+    const { url, interrupt, waitForEnd } = await makeBridgeRig({
+      callsFile,
+      releaseFile,
+      harness: 'machineroom',
+      laneKey: 'native',
     })
-    cleanups.push(() => bridge.stop())
-    const { url } = await bridge.start()
-    guardRun(url, callsFile, releaseFile)
 
     const started = await pagePost(url, '/api/control/runs', {
       lane: 'native',
@@ -439,9 +450,7 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       interrupt: true,
     })
     expect(sent.status).toBe(202)
-    await new Promise((done) => setTimeout(done, 150))
 
-    expect(readJsonLines(callsFile)).toHaveLength(1)
     const statusBefore = await pageGet(url, `/api/orchestrator/messages/status?id=${sent.body.id}`)
     expect(statusBefore.body.status).toBe('queued')
 
@@ -451,10 +460,11 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     expect(inbox.body.messages.map((message) => message.text)).toEqual(['Handle internally.'])
 
     writeFileSync(releaseFile, 'go\n')
-    await waitFor(
-      async () => (await getJson(`${url}/api/control/runs`)).body.running.length === 0,
-      { timeoutMs: CLI_WAIT_MS, what: 'native runner to finish' }
-    )
+    await waitForEnd('native runner to finish')
+    expect(interrupt.mock.calls.length).toBe(0)
+    const calls = readJsonLines(callsFile)
+    expect(calls.filter((line) => line.pid).map((line) => line.pid)).toEqual([call.pid])
+    expect(calls.filter((line) => line.finishedPid).map((line) => line.finishedPid)).toEqual([call.pid])
     const statusAfter = await pageGet(url, `/api/orchestrator/messages/status?id=${sent.body.id}`)
     expect(statusAfter.body.status).toBe('fetched')
   })
@@ -465,7 +475,8 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     const releaseFile = join(tmp, 'release')
     const rig = await makeBridgeRig({
       laneReplies: 'next-turn',
-      script: fakeCliScript({ callsFile, releaseFile }),
+      callsFile,
+      releaseFile,
       extraLanes: {
         opencode2: {
           name: 'OpenCode 2',
@@ -474,7 +485,6 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
         },
       },
     })
-    guardRun(rig.url, callsFile, releaseFile)
 
     const startOne = await pagePost(rig.url, '/api/control/runs', {
       lane: 'opencode',
@@ -516,8 +526,6 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     )
     expect(tokenSent.status).toBe(202)
 
-    await new Promise((done) => setTimeout(done, 300))
-
     const laneInboxOne = await getJson(`${rig.url}/api/orchestrator/messages`, {
       headers: { 'X-MachineRoom-Lane': callOne.ticket },
     })
@@ -529,12 +537,11 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
     expect(laneInboxTwo.body.messages.map((message) => message.text)).toEqual(['From token.'])
 
     writeFileSync(releaseFile, 'go\n')
-    await waitFor(
-      async () => (await getJson(`${rig.url}/api/control/runs`)).body.running.length === 0,
-      { timeoutMs: CLI_WAIT_MS, what: 'both runs to end' }
-    )
-
-    expect(readJsonLines(callsFile).filter((line) => line.callNumber)).toHaveLength(2)
+    await rig.waitForEnd('both runs to end')
+    expect(rig.interrupt.mock.calls.length).toBe(0)
+    const calls = readJsonLines(callsFile)
+    expect(calls.filter((line) => line.pid).map((line) => line.pid)).toEqual([callOne.pid, callTwo.pid])
+    expect(calls.filter((line) => line.finishedPid).map((line) => line.finishedPid).sort()).toEqual([callOne.pid, callTwo.pid].sort())
     const laneStatus = await getJson(`${rig.url}/api/orchestrator/messages/status?id=${laneSent.body.id}`, {
       headers: { 'X-MachineRoom-Lane': callTwo.ticket },
     })

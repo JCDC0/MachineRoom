@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { act, createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { processAlive } from '../scripts/lane-lock.mjs'
 import { createAgentsConfigApi } from '../server/agents-config.js'
 import { readHarnessSettings, saveHarnessSettings } from '../server/harness-settings.js'
 import { killTree } from '../server/processTree.js'
@@ -13,19 +13,29 @@ import { createRunsApi } from '../server/runs.js'
 import { createMockClient } from '../src/control/mock.js'
 import { LaneSettingsFields } from '../src/ui/HarnessesSettings.jsx'
 import { waitFor } from './helpers/bridge.js'
+import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 import { settle, type, withDom } from './helpers/uiDom.js'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/mr-agent.mjs', import.meta.url))
 const dirs = []
 const cleanups = []
 function setup() {
-  const dir = mkdtempSync(join(tmpdir(), 'mr-lane-replies-'))
+  const dir = makeTempDir('mr-lane-replies-')
   dirs.push(dir)
   return dir
 }
 afterEach(async () => {
-  while (cleanups.length > 0) await cleanups.pop()()
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  const errors = []
+  while (cleanups.length > 0) {
+    try {
+      await cleanups.pop()()
+    } catch (error) {
+      errors.push(error)
+    }
+  }
+  const testDirs = dirs.splice(0)
+  if (errors.length > 0) throw new AggregateError(errors, errors.map((error) => error.message).join('\n'))
+  for (const dir of testDirs) removeTempDir(dir)
 })
 
 function api(folder) {
@@ -118,7 +128,7 @@ function startBridge(handler) {
       const record = { method: req.method, url: req.url, headers: req.headers, body: parsed }
       requests.push(record)
       const answer = await handler(req, res, record)
-      if (answer?.hold) return
+      if (answer?.hold || res.destroyed) return
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(answer?.body ?? answer))
     })
@@ -142,18 +152,52 @@ function chatCalls(requests) {
   return requests.filter((record) => record.url === '/v1/chat/completions')
 }
 
-function runAgent({ folder, env = {}, seconds = 20 }) {
+function responseReadSignal(path, method) {
+  return `data:text/javascript,${encodeURIComponent(`
+    import { writeSync } from 'node:fs'
+    const fetchFromNetwork = globalThis.fetch
+    const bodyMethod = ${JSON.stringify(method)}
+    let sent = false
+    globalThis.fetch = async (url, options) => {
+      const response = await fetchFromNetwork(url, options)
+      if (sent || !url.endsWith(${JSON.stringify(path)})) return response
+      const readBody = response[bodyMethod].bind(response)
+      response[bodyMethod] = async () => {
+        const body = await readBody()
+        sent = true
+        /*
+         * Let the agent's promise handlers process the reply before signaling.
+         */
+        setImmediate(() => writeSync(3, 'response read'))
+        return body
+      }
+      return response
+    }
+  `)}`
+}
+
+function runAgent({ folder, env = {}, seconds = 20, responseRead }) {
   return new Promise((done, fail) => {
-    const child = spawn(process.execPath, [SCRIPT, '--model', 'test/model', '--cwd', folder, 'Do the task.'], {
+    const preload = responseRead ? ['--import', responseReadSignal(responseRead.path, responseRead.method)] : []
+    const child = spawn(process.execPath, [...preload, SCRIPT, '--model', 'test/model', '--cwd', folder, 'Do the task.'], {
       cwd: folder,
       env: { ...baseEnvironment(), ...env },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe', ...(responseRead ? ['pipe'] : [])],
       windowsHide: true,
     })
+    child.stdio[3]?.once('data', responseRead.notify)
     let stdout = ''
     let stderr = ''
+    let closed = false
+    const stop = () => {
+      if (child.exitCode === null && child.signalCode === null && !killTree(child)) child.kill()
+    }
+    cleanups.push(async () => {
+      if (!closed) stop()
+      await waitFor(() => closed, { timeoutMs: 5000, what: `mr-agent PID ${child.pid} to close` })
+    })
     const timer = setTimeout(() => {
-      killTree(child)
+      stop()
       fail(new Error(`mr-agent did not exit. stderr: ${stderr}`))
     }, seconds * 1000)
     child.stdout.on('data', (chunk) => {
@@ -167,6 +211,7 @@ function runAgent({ folder, env = {}, seconds = 20 }) {
       fail(error)
     })
     child.once('close', (code) => {
+      closed = true
       clearTimeout(timer)
       done({ code, stdout, stderr })
     })
@@ -238,30 +283,37 @@ describe('the native agent and the reply choice', () => {
   it('carries a reply read while the model call ended into the next call', async () => {
     const folder = setup()
     writeFileSync(join(folder, 'a.txt'), 'hello\n')
-    let inboxRead = null
-    const inboxStarted = new Promise((resolve) => {
-      inboxRead = resolve
-    })
+    const inboxStarted = Promise.withResolvers()
+    const modelRead = Promise.withResolvers()
+    let inboxHeld = false
     const bridge = await startBridge(async (req, res, record) => {
       if (record.url === '/api/orchestrator/messages') {
-        if (chatCalls(bridge.requests).length === 0) return { messages: [] }
-        inboxRead()
-        await new Promise((done) => setTimeout(done, 800))
+        if (inboxHeld || chatCalls(bridge.requests).length === 0) return { messages: [] }
+        inboxHeld = true
+        inboxStarted.resolve()
+        await modelRead.promise
         return { messages: [MESSAGE] }
       }
       if (chatCalls(bridge.requests).length === 1) {
-        await inboxStarted
-        await new Promise((done) => setTimeout(done, 300))
+        await inboxStarted.promise
         return chatAnswer({ calls: [{ name: 'read_file', arguments: { path: 'a.txt' } }] })
       }
       return chatAnswer({ text: 'Done.' })
     })
 
-    const result = await runAgent({ folder, env: agentEnv(bridge, 'interrupt') })
+    const result = await runAgent({
+      folder,
+      env: agentEnv(bridge, 'interrupt'),
+      responseRead: { path: '/chat/completions', method: 'text', notify: modelRead.resolve },
+    }).finally(() => {
+      inboxStarted.resolve()
+      modelRead.resolve()
+    })
 
     expect(result.code).toBe(0)
     const calls = chatCalls(bridge.requests)
-    expect(calls.length).toBeGreaterThanOrEqual(2)
+    expect(calls).toHaveLength(2)
+    expect(calls[1].body.messages.some((message) => message.role === 'tool')).toBe(true)
     const second = JSON.stringify(calls[1].body.messages)
     expect(second).toContain('Messages for you while you work:')
     expect(second).toContain('Stop and read this.')
@@ -271,16 +323,21 @@ describe('the native agent and the reply choice', () => {
   it('waits for the model call to end with next-turn', async () => {
     const folder = setup()
     writeFileSync(join(folder, 'a.txt'), 'hello\n')
+    const inboxRead = Promise.withResolvers()
     const bridge = await startBridge(async (req, res, record) => {
-      if (record.url === '/api/orchestrator/messages') return { messages: chatCalls(bridge.requests).length > 0 ? [MESSAGE] : [] }
+      if (record.url === '/api/orchestrator/messages') return { messages: [MESSAGE] }
       if (chatCalls(bridge.requests).length === 1) {
-        await new Promise((done) => setTimeout(done, 1300))
+        await inboxRead.promise
         return chatAnswer({ calls: [{ name: 'read_file', arguments: { path: 'a.txt' } }] })
       }
       return chatAnswer({ text: 'Done.' })
     })
 
-    const result = await runAgent({ folder, env: agentEnv(bridge, 'next-turn') })
+    const result = await runAgent({
+      folder,
+      env: agentEnv(bridge, 'next-turn'),
+      responseRead: { path: '/api/orchestrator/messages', method: 'json', notify: inboxRead.resolve },
+    }).finally(inboxRead.resolve)
 
     expect(result.code).toBe(0)
     const calls = chatCalls(bridge.requests)
@@ -400,7 +457,10 @@ describe('the reply choice in harness settings', () => {
     writeFileSync(lanesFile, JSON.stringify({ coder: { name: 'Coder', cli: { harness: 'opencode', bin: 'opencode' } } }))
     const out = join(root, 'replies.txt')
     const script = join(root, 'runner.mjs')
-    writeFileSync(script, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(out)}, String(process.env.MACHINEROOM_LANE_REPLIES ?? ''))`)
+    writeFileSync(script, [
+      "import { writeFileSync } from 'node:fs'",
+      `writeFileSync(${JSON.stringify(out)}, JSON.stringify({ pid: process.pid, replies: process.env.MACHINEROOM_LANE_REPLIES }))`,
+    ].join('\n'))
     let body = null
     let answer = null
     const api = createRunsApi({
@@ -415,19 +475,29 @@ describe('the reply choice in harness settings', () => {
         answer = { status, body: result }
       },
     })
-    cleanups.push(() => api.stopAll())
+    cleanups.push(async () => {
+      try {
+        await waitFor(() => !api.isRunning('coder') && (!existsSync(out) || !processAlive(readResult().pid)), {
+          timeoutMs: 5000,
+          what: 'the fake lane runner to exit',
+        })
+      } finally {
+        api.stopAll()
+      }
+    })
+    const readResult = () => JSON.parse(readFileSync(out, 'utf8'))
 
     body = { lane: 'coder', task: 'Work', confirmed: true }
     await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://localhost/api/control/runs'))
     expect(answer.status).toBe(202)
     const saved = await waitFor(() => {
       try {
-        return readFileSync(out, 'utf8')
+        return readResult()
       } catch {
         return ''
       }
     }, { what: 'the lane runner environment' })
-    expect(saved).toBe('interrupt')
+    expect(saved.replies).toBe('interrupt')
     await waitFor(() => !api.isRunning('coder'), { what: 'the run end' })
   })
 })

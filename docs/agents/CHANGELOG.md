@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Track fake runner lifecycles and replace timing sleeps with explicit handshakes in lane-send and lane-replies-setting tests, and warn when temp-dir cleanup exhausts retries (task P831).
 - Restrict stdio MCP child env to minimal runtime vars plus server.env, redact configured MCP secrets and fix public RPC error text, cap MCP and endpoint reply bytes, use exclusive atomic temp files for state writes, safely quote storage cleanup paths, and make project path checks async (task P829).
 - Add review 87A of Wave 3 fixes with orchestrator corrections (task P827).
 - Expire queue-only runs cleanly to release workByRun, cap agent sessions at 200, cap partial-line tails at 1 MiB, and prune/bound Hermes and Claude completed child bookkeeping (task P830).
