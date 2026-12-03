@@ -584,17 +584,18 @@ export function createEndpointsApi(options = {}) {
         return true
       }
       const existing = index === -1 ? null : endpoints[index]
+      const changedOrigin = existing && new URL(existing.baseUrl).origin !== new URL(preset.baseUrl).origin
       const searchSlot = readSearchChoice(runsDir).keyName
       const providerSlot = name
       let keyName = providerSlot
       if (existing && typeof existing.keyName === 'string' && existing.keyName.trim() !== '') {
         const slot = existing.keyName.trim()
         const isSlotShared = searchSlot === slot || endpoints.some((entry) => entry.name !== existing.name && entry.keyName === slot)
-        if (!isSlotShared) {
+        if (!isSlotShared && !changedOrigin) {
           keyName = slot
         }
       }
-      if (searchSlot === keyName || endpoints.some((entry) => entry.name !== name && entry.keyName === keyName)) {
+      if (changedOrigin || searchSlot === keyName || endpoints.some((entry) => entry.name !== name && entry.keyName === keyName)) {
         let keys
         try {
           keys = readKeys(runsDir, { strict: true })
@@ -602,11 +603,13 @@ export function createEndpointsApi(options = {}) {
           sendJson(req, res, 500, { error: QUICK_KEY_SAVE_PROBLEM })
           return true
         }
-        let suffix = 2
-        do {
-          const number = String(suffix++)
-          keyName = `${providerSlot.slice(0, 40 - number.length)}${number}`
-        } while (Object.hasOwn(keys, keyName) || searchSlot === keyName || endpoints.some((entry) => entry.keyName === keyName))
+        if (searchSlot === keyName || endpoints.some((entry) => entry.keyName === keyName) || Object.hasOwn(keys, keyName)) {
+          let suffix = 2
+          do {
+            const number = String(suffix++)
+            keyName = `${providerSlot.slice(0, 40 - number.length)}${number}`
+          } while (Object.hasOwn(keys, keyName) || searchSlot === keyName || endpoints.some((entry) => entry.keyName === keyName))
+        }
       }
       const draft = {
         name,
