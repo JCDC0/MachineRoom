@@ -62,7 +62,7 @@ describe('one event stream a page', () => {
   it('opens exactly one EventSource for the frames and the control notices', () => {
     const room = page()
     expect(room.sources).toHaveLength(1)
-    expect(room.sources[0].url).toBe('http://bridge/events?history=1&tree=folders')
+    expect(room.sources[0].url).toBe('http://bridge/events?history=1&tree=folders&treeFetch=1')
     room.unsubscribe()
     room.link.close()
   })

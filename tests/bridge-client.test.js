@@ -44,7 +44,7 @@ describe('openBridge', () => {
 
   it('opens the event stream of the bridge', () => {
     const { source, seen } = harness()
-    expect(source.url).toBe('http://bridge/events?history=1&tree=folders')
+    expect(source.url).toBe('http://bridge/events?history=1&tree=folders&treeFetch=1')
     expect(seen.statuses).toEqual(['connecting'])
   })
 
@@ -63,7 +63,7 @@ describe('openBridge', () => {
       onTree: () => {},
       onStatus: () => {},
     })
-    expect(FakeSource.last.url).toBe(`${url}/events?history=1&tree=folders&since=0123456789abcdef:12`)
+    expect(FakeSource.last.url).toBe(`${url}/events?history=1&tree=folders&treeFetch=1&since=0123456789abcdef:12`)
     link.close()
   })
 
@@ -94,12 +94,12 @@ describe('openBridge', () => {
       },
       clearTimer: () => {},
     })
-    expect(sources.at(-1).url).toBe(`${url}/events?history=1&tree=folders&since=0123456789abcdef:12`)
+    expect(sources.at(-1).url).toBe(`${url}/events?history=1&tree=folders&treeFetch=1&since=0123456789abcdef:12`)
     rememberTreeVersion(url, 13)
     sources.at(-1).readyState = 2
     sources.at(-1).onerror()
     timers.at(-1).fn()
-    expect(sources.at(-1).url).toBe(`${url}/events?history=1&tree=folders&since=0123456789abcdef:13`)
+    expect(sources.at(-1).url).toBe(`${url}/events?history=1&tree=folders&treeFetch=1&since=0123456789abcdef:13`)
     link.close()
   })
 
@@ -124,12 +124,12 @@ describe('openBridge', () => {
       },
       clearTimer: () => {},
     })
-    expect(sources.at(-1).url).toBe('http://bridge-event-version/events?history=1&tree=folders')
+    expect(sources.at(-1).url).toBe('http://bridge-event-version/events?history=1&tree=folders&treeFetch=1')
     sources.at(-1).emit('tree', JSON.stringify({ root: 'p', files: ['a.js'], removed: [], version: 21, start: 'aaaabbbbccccdddd' }))
     sources.at(-1).readyState = 2
     sources.at(-1).onerror()
     timers.at(-1).fn()
-    expect(sources.at(-1).url).toBe('http://bridge-event-version/events?history=1&tree=folders&since=aaaabbbbccccdddd:21')
+    expect(sources.at(-1).url).toBe('http://bridge-event-version/events?history=1&tree=folders&treeFetch=1&since=aaaabbbbccccdddd:21')
     link.close()
   })
 
@@ -159,7 +159,7 @@ describe('openBridge', () => {
     sources.at(-1).readyState = 2
     sources.at(-1).onerror()
     timers.at(-1).fn()
-    expect(sources.at(-1).url).toBe('http://bridge-restart-version/events?history=1&tree=folders&since=bbbbccccddddeeee:3')
+    expect(sources.at(-1).url).toBe('http://bridge-restart-version/events?history=1&tree=folders&treeFetch=1&since=bbbbccccddddeeee:3')
     link.close()
   })
 
@@ -194,7 +194,7 @@ describe('openBridge', () => {
     sources.at(-1).readyState = 2
     sources.at(-1).onerror()
     timers.at(-1).fn()
-    expect(sources.at(-1).url).toBe(`${url}/events?history=1&tree=folders&since=0123456789abcdef:12`)
+    expect(sources.at(-1).url).toBe(`${url}/events?history=1&tree=folders&treeFetch=1&since=0123456789abcdef:12`)
     link.close()
   })
 
@@ -247,7 +247,7 @@ describe('openBridge', () => {
       giveUp()
     }
     expect(sources).toHaveLength(7)
-    expect(sources.at(-1).url).toBe('http://bridge/events?history=1&tree=folders')
+    expect(sources.at(-1).url).toBe('http://bridge/events?history=1&tree=folders&treeFetch=1')
     expect(timers.map((timer) => timer.ms)).toEqual([1000, 2000, 4000, 8000, REOPEN_LIMIT, REOPEN_LIMIT, REOPEN_LIMIT])
     timers.at(-1).fn()
     sources.at(-1).onopen()
@@ -283,7 +283,7 @@ describe('openBridge', () => {
     sources.at(-1).readyState = 2
     sources.at(-1).onerror()
     timers.at(-1).fn()
-    expect(sources.at(-1).url).toBe('http://bridge/events?after=aaaabbbbccccdddd%3A7&tree=folders')
+    expect(sources.at(-1).url).toBe('http://bridge/events?after=aaaabbbbccccdddd%3A7&tree=folders&treeFetch=1')
     link.close()
   })
 
@@ -316,7 +316,7 @@ describe('openBridge', () => {
     sources.at(-1).readyState = 2
     sources.at(-1).onerror()
     timers.at(-1).fn()
-    expect(sources.at(-1).url).toBe('http://bridge-reset/events?after=bbbbccccddddeeee%3A0&tree=folders')
+    expect(sources.at(-1).url).toBe('http://bridge-reset/events?after=bbbbccccddddeeee%3A0&tree=folders&treeFetch=1')
     link.close()
   })
 

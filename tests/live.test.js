@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { discoverBridge, openBridge } from '../src/live/bridge.js'
 import { createLivePlayer } from '../src/live/livePlayer.js'
 import { diffRoster, loadAgents, parserFor, toAgents } from '../src/live/source.js'
@@ -11,15 +11,9 @@ import { loadRecording } from './helpers.js'
 
 const recording = loadRecording()
 
-it('applies a fetched tree and replaces the native reconnect URL with the latest tree cursor', async () => {
-  const url = 'http://large-tree-bridge'
-  const oldStart = '1234'
-  const newStart = '5678'
-  const reply = (data) => ({ ok: true, json: async () => data })
-  await discoverBridge({
-    url,
-    fetchImpl: async (path) => reply(path.endsWith('/api/agents') ? [] : { files: ['old.js'], version: 30, start: oldStart }),
-  })
+const reply = (data) => ({ ok: true, json: async () => data })
+
+function treeBridge(options) {
   const sources = []
   class Source {
     constructor(target) {
@@ -41,49 +35,201 @@ it('applies a fetched tree and replaces the native reconnect URL with the latest
       this.readyState = 2
     }
   }
-  const calls = []
-  const timers = []
-  const trees = []
-  const player = createLivePlayer({ tree: makeTree({ root: 'project', files: ['old.js'] }), agents: [] })
-  let finishFirst
-  const first = new Promise((resolve) => { finishFirst = resolve })
-  const packed = (name, version) => ({ shape: 'folders', folders: [[0, 'src']], files: [[1, name]], start: newStart, version })
   const link = openBridge({
-    url,
-    EventSourceImpl: Source,
-    fetchImpl: async (path, init) => {
-      calls.push([path, init.headers.Accept])
-      return calls.length === 1 ? first : reply(packed('new.js', 2))
-    },
     onFrame: () => {},
-    onTree(tree) {
-      trees.push(tree)
-      player.replaceFiles(tree.files)
-    },
+    onTree: () => {},
     onStatus: () => {},
-    setTimer: (fn) => timers.push(fn),
-    clearTimer: () => {},
+    ...options,
+    EventSourceImpl: Source,
+  })
+  return { link, sources, source: sources[0] }
+}
+
+it('applies each fetched tree with its following deltas while newer updates keep arriving', async () => {
+  const url = 'http://large-tree-bridge'
+  const oldStart = '1234'
+  const start = '5678'
+  await discoverBridge({
+    url,
+    fetchImpl: async (path) => reply(path.endsWith('/api/agents') ? [] : { files: ['old.js'], version: 30, start: oldStart }),
+  })
+  const player = createLivePlayer({ tree: makeTree({ root: 'project', files: ['old.js'] }), agents: [] })
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const secondStarted = Promise.withResolvers()
+  const packed = (name, version) => ({ shape: 'folders', folders: [[0, 'src']], files: [[1, name]], start, version })
+  const trees = []
+  const fetchImpl = vi.fn()
+    .mockImplementationOnce(() => first.promise)
+    .mockImplementationOnce(() => {
+      secondStarted.resolve()
+      return second.promise
+    })
+    .mockRejectedValue(new Error('Unexpected extra tree request'))
+  vi.useFakeTimers()
+  const { link, sources, source } = treeBridge({
+    url,
+    fetchImpl,
+    onTree(tree) {
+      trees.push([tree.version, tree.full === true])
+      if (tree.full) player.replaceFiles(tree.files)
+      else player.addFiles(tree.files)
+      player.removeFiles(tree.removed ?? [])
+    },
   })
   try {
-    const [source] = sources
     expect(source.url).toContain(`&since=${oldStart}:30`)
-    const loading = source.receive('tree-fetch', { start: newStart, version: 1 })
-    source.receive('tree', { start: newStart, version: 2, removed: ['src/older.js'], files: ['src/new.js'] })
+    const loading = source.receive('tree-fetch', { start, version: 1 })
+    source.receive('tree', { start, version: 2, removed: ['src/older.js'], files: ['src/newer.js'] })
+    source.receive('tree-fetch', { start, version: 3 })
     expect(trees).toEqual([])
-    finishFirst(reply(packed('older.js', 1)))
+    first.resolve(reply(packed('older.js', 1)))
+    await secondStarted.promise
+    expect(trees).toEqual([[1, true], [2, false]])
+    expect([...player.state.files.keys()]).toEqual(['src/newer.js'])
+
+    source.receive('tree', { start, version: 4, removed: ['src/latest.js'], files: ['src/final.js'] })
+    second.resolve(reply(packed('latest.js', 3)))
     await loading
-    expect(calls).toEqual(Array.from({ length: 2 }, () => [`${url}/api/tree`, 'application/json; shape=folders']))
-    expect(trees).toEqual([{ root: '', full: true, version: 2, files: ['src/new.js'] }])
-    expect([...player.state.files.keys()]).toEqual(['src/new.js'])
-    source.receive('frame', { id: 7 }, `${newStart}:7`)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(fetchImpl).toHaveBeenLastCalledWith(`${url}/api/tree`, expect.objectContaining({
+      headers: { Accept: 'application/json; shape=folders' },
+    }))
+    expect(trees).toEqual([[1, true], [2, false], [3, true], [4, false]])
+    expect([...player.state.files.keys()]).toEqual(['src/final.js'])
+    source.receive('frame', { id: 7 }, `${start}:7`)
 
     source.onerror()
     expect(source.readyState).toBe(2)
-    expect(timers).toHaveLength(1)
-    timers[0]()
-    expect(sources[1].url).toBe(`${url}/events?after=${newStart}%3A7&tree=folders&since=${newStart}:2`)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sources[1].url).toBe(`${url}/events?after=${start}%3A7&tree=folders&treeFetch=1&since=${start}:4`)
   } finally {
     link.close()
+    vi.useRealTimers()
+  }
+})
+
+it('times out a stalled tree body and backs off on the live stream while frames arrive', async () => {
+  const start = '1234'
+  const attempts = []
+  const seen = []
+  const statuses = []
+  const readBody = vi.fn(() => new Promise(() => {}))
+  const fetchImpl = vi.fn(async (_, { signal }) => {
+    attempts.push(signal)
+    if (attempts.length === 1) return { ok: true, json: readBody }
+    if (attempts.length === 2) return { ok: false, status: 503 }
+    return reply({ start, version: 1, files: ['new.js'] })
+  })
+  vi.useFakeTimers()
+  const { link, sources, source } = treeBridge({
+    url: 'http://stalled-tree',
+    fetchImpl,
+    onTree: (tree) => seen.push(tree.files[0]),
+    onFrame: (frame) => seen.push(frame.id),
+    onStatus: (status) => statuses.push(status),
+  })
+  try {
+    source.onopen()
+    source.receive('tree-fetch', { start, version: 1 })
+    source.receive('frame', { id: 1 })
+    await vi.advanceTimersByTimeAsync(14999)
+    expect(readBody).toHaveBeenCalledTimes(1)
+    expect(attempts[0].aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(attempts[0].aborted).toBe(true)
+    source.receive('frame', { id: 2 })
+
+    await vi.advanceTimersByTimeAsync(999)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    source.receive('frame', { id: 3 })
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(seen).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+    expect(seen).toEqual(['new.js', 1, 2, 3])
+    expect(sources).toEqual([source])
+    expect(source.readyState).not.toBe(2)
+    expect(statuses).toEqual(['connecting', 'live'])
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    link.close()
+    vi.useRealTimers()
+  }
+})
+
+it('resolves the first basename frame after a tree notice against the fetched tree', async () => {
+  const start = '1234'
+  const tree = makeTree({ root: 'project', files: ['old/math.js'] })
+  const agents = [{ id: 'h1', key: 'hermes', name: 'Hermes', parser: 'hermes' }]
+  const pipeline = createPipeline({ agents, tree })
+  const snapshot = Promise.withResolvers()
+  const activities = []
+  const { link, source } = treeBridge({
+    url: 'http://tree-before-frames',
+    fetchImpl: () => snapshot.promise,
+    onTree: (update) => pipeline.replace(update.files),
+    onFrame: (frame) => activities.push(...pipeline.push(frame)),
+  })
+  try {
+    const base = { agentId: 'h1', runId: 'run-1' }
+    source.receive('frame', { type: 'heartbeat.run.status', createdAt: 0, payload: { ...base, status: 'running' } })
+    const loading = source.receive('tree-fetch', { start, version: 1 })
+    source.receive('frame', {
+      type: 'heartbeat.run.log',
+      createdAt: 1000,
+      payload: {
+        ...base, stream: 'stdout', seq: 1,
+        chunk: '  \u250a \ud83d\udcd6 read      math.js  1.2s\n',
+      },
+    })
+    snapshot.resolve(reply({ start, version: 1, files: ['new/math.js'] }))
+    await loading
+    const call = activities.find((activity) => activity.type === 'tool.start')
+    expect(call?.touches).toEqual([{ path: 'new/math.js', mode: 'read', kind: 'file' }])
+  } finally {
+    link.close()
+  }
+})
+
+it.each([
+  { cap: 'frame count', count: 2000, chunk: '' },
+  { cap: 'UTF-8 bytes', count: 1, chunk: '\u00e9'.repeat(1024 * 1024) },
+])('reopens for a reset when the tree buffer passes its $cap cap', async ({ count, chunk }) => {
+  const start = '1234'
+  const url = 'http://tree-overflow-' + count
+  const seen = []
+  let signal
+  vi.useFakeTimers()
+  const { link, sources, source } = treeBridge({
+    url,
+    fetchImpl: (_, init) => {
+      signal = init.signal
+      return new Promise(() => {})
+    },
+    onFrame: (frame) => seen.push(frame.id),
+    onReset: () => seen.push('reset'),
+  })
+  try {
+    source.receive('tree-fetch', { start, version: 1 })
+    for (let id = 1; id <= count; id += 1) source.receive('frame', { id, chunk })
+    expect(source.readyState).toBe(0)
+    source.receive('frame', { id: count + 1, chunk })
+    expect(source.readyState).toBe(2)
+    expect(signal.aborted).toBe(true)
+    expect(seen).toEqual([])
+    await vi.advanceTimersByTimeAsync(1000)
+    const resumed = sources[1]
+    expect(resumed.url).toBe(url + '/events?after=reset&tree=folders&treeFetch=1&since=0')
+    resumed.receive('reset', { start })
+    resumed.receive('frame', { id: count + 2 })
+    expect(seen).toEqual(['reset', count + 2])
+  } finally {
+    link.close()
+    vi.useRealTimers()
   }
 })
 
