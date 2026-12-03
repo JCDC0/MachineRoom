@@ -1296,6 +1296,35 @@ describe('the SSE pending limit', () => {
     expect(page.ended).toBe(false)
   })
 
+  it.each(['resume', 'reset'])('sends the latest tree after a legacy %s without a tree cursor', async (mode) => {
+    const { url, send, changeTree } = await changingTreeBridge({ root: 'project', files: ['old.js'], created: [] })
+    const watch = await openSse(url, {}, '?tree=1&since=0')
+    cleanups.push(() => watch.close())
+    await watch.next()
+    send(sessionFrame('test.cursor', {}))
+    const cursor = await watch.next()
+    changeTree(['latest.js'])
+    await watch.next((event) => event.event === 'tree')
+    send(sessionFrame('test.missed', {}))
+    const missed = await watch.next((event) => event.event === 'frame')
+    watch.close()
+
+    const lastId = mode === 'resume' ? cursor.id : 'ffffffffffffffff:1'
+    const page = await openSse(url, { 'Last-Event-ID': lastId }, '?tree=1')
+    cleanups.push(() => page.close())
+    if (mode === 'reset') {
+      expect((await page.next()).event).toBe('reset')
+      expect((await page.next()).id).toBe(cursor.id)
+    }
+    expect((await page.next()).id).toBe(missed.id)
+    const tree = await page.next(() => true, 1000)
+    expect(tree.event).toBe('tree')
+    expect(frameOf(tree)).toMatchObject({ full: true, files: ['latest.js'] })
+    send(sessionFrame('test.live', {}))
+    expect(frameOf(await page.next()).type).toBe('test.live')
+    expect(page.events).toEqual([])
+  })
+
   it('serializes and encodes each tree shape once across clients on the same version', async () => {
     const tree = { root: 'project', files: ['src/a.js'], created: [] }
     const { url } = await sourceBridge(SESSION_AGENT, { initialTree: tree, readTree: async () => tree })
