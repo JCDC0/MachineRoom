@@ -6,6 +6,7 @@ import Sidebar from '../src/ui/Sidebar.jsx'
 import { FamilyTeams, FamilyTree } from '../src/ui/FamilyTree.jsx'
 import { DIRECT_KEY_PROBLEM } from '../src/ui/family.js'
 import { runClock } from '../src/ui/laneConversation.js'
+import { RECONNECT_TOPICS } from '../src/live/bridge.js'
 import { buttonWithText, classesOf, click, settle, type, withDom } from './helpers/uiDom.js'
 
 const NODES = [
@@ -211,6 +212,28 @@ function laneSwitch(container, label) {
 }
 
 describe('FamilyTree rows', () => {
+  it('batches each roster, task and session read on a reconnect burst', async () => {
+    const { client } = makeClient()
+    const listeners = new Set()
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    client.agents = vi.fn().mockResolvedValue([])
+    client.issues = vi.fn().mockResolvedValue([])
+    client.liveRuns = vi.fn().mockResolvedValue([])
+    client.runs = vi.fn().mockResolvedValue({ recent: [] })
+    for (const key of ['family', 'lanes', 'harnesses', 'orchestrators']) client[key] = vi.fn(client[key])
+    client.laneBackups = vi.fn().mockResolvedValue({})
+    await withDom(async ({ root }) => {
+      await mount(root, client)
+      for (const key of ['family', 'lanes', 'harnesses', 'orchestrators', 'laneBackups', 'agents', 'issues', 'liveRuns', 'runs']) client[key].mockClear()
+      await act(async () => {
+        for (const topic of RECONNECT_TOPICS) listeners.forEach((fn) => fn({ topic }))
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      })
+      for (const key of ['family', 'lanes', 'harnesses', 'orchestrators', 'laneBackups', 'issues', 'runs']) expect(client[key]).toHaveBeenCalledTimes(1)
+      expect(client.agents).toHaveBeenCalledTimes(2)
+      expect(client.liveRuns).toHaveBeenCalledTimes(2)
+    })
+  })
   it('shows one muted note below Agents when the family and lane reads fail', async () => {
     const { client } = makeClient()
     client.family = async () => {
@@ -241,13 +264,13 @@ describe('FamilyTree rows', () => {
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       client.lanes = () => { throw new Error('not found') }
-      await act(async () => notify())
+      await act(async () => { notify(); await new Promise((resolve) => setTimeout(resolve, 120)) })
       const body = container.querySelector('.mr-family-body')
       expect(body.querySelector('.mr-side-note').textContent).toBe('Could not read the lanes.')
       expect(container.querySelector('.mr-side-error')).toBeNull()
       expect(container.querySelector('.mr-side-count').textContent).toBe('1 of 5 working')
       client.lanes = readLanes
-      await act(async () => notify())
+      await act(async () => { notify(); await new Promise((resolve) => setTimeout(resolve, 120)) })
       expect(body.querySelector('.mr-side-note')).toBeNull()
     })
   })
@@ -1106,7 +1129,7 @@ describe('FamilyTeams', () => {
       rows = [{ name: 'Weekend', lanes: ['opencode'] }, { name: 'Night', lanes: ['opencode'] }]
       await act(async () => {
         listener({ topic: 'family' })
-        await Promise.resolve()
+        await new Promise((resolve) => setTimeout(resolve, 120))
       })
       await act(async () => {})
       const options = container.querySelector('select[aria-label="Saved team"]').querySelectorAll('option')
@@ -1124,6 +1147,21 @@ describe('FamilyTeams', () => {
 })
 
 describe('FamilyTeam', () => {
+  it('batches the team reads on a reconnect burst', async () => {
+    const { client } = makeClient()
+    const listeners = new Set()
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    for (const key of ['lanes', 'harnesses', 'orchestrators']) client[key] = vi.fn(client[key])
+    await withDom(async ({ root }) => {
+      await act(async () => root.render(createElement(FamilyTeam, { client })))
+      for (const key of ['lanes', 'harnesses', 'orchestrators']) client[key].mockClear()
+      await act(async () => {
+        for (const topic of RECONNECT_TOPICS) listeners.forEach((fn) => fn({ topic }))
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      })
+      for (const key of ['lanes', 'harnesses', 'orchestrators']) expect(client[key]).toHaveBeenCalledTimes(1)
+    })
+  })
   it('previews Team 1 with the first free lane and saves the ladder and its label', async () => {
     const { client, calls } = makeClient()
     const labels = []

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { createClient } from '../src/control/client.js'
 import { createNoticeRelay, openBridge } from '../src/live/bridge.js'
+import { act, createElement } from 'react'
+import LaneConversation from '../src/ui/LaneConversation.jsx'
+import { withDom } from './helpers/uiDom.js'
 
 function page(url = 'http://bridge') {
   const sources = []
@@ -59,6 +62,26 @@ function page(url = 'http://bridge') {
 }
 
 describe('one event stream a page', () => {
+  it('shows a run that finished while the stream was away in the run picker', async () => {
+    const room = page()
+    const startedAt = '2026-11-18T11:20:16Z'
+    let recent = []
+    room.client.runs = async () => ({ running: [], recent })
+    room.client.runConversation = async () => ({ running: false, entries: [] })
+    await withDom(async ({ container, root }) => {
+      await act(async () => root.render(createElement(LaneConversation, { client: room.client, lane: 'opencode', laneName: 'OpenCode' })))
+      expect(container.querySelector('[aria-label="Run"]').textContent).toContain('No runs')
+      room.sources[0].onopen()
+      room.sources[0].readyState = 2
+      room.sources[0].onerror()
+      recent = [{ lane: 'opencode', startedAt, exitCode: 0 }]
+      room.timers.at(-1).fn()
+      await act(async () => { room.sources[1].onopen(); await Promise.resolve() })
+      expect(container.querySelector('[aria-label="Run"]').querySelector('option').getAttribute('value')).toBe(startedAt)
+    })
+    room.unsubscribe()
+    room.link.close()
+  })
   it('opens exactly one EventSource for the frames and the control notices', () => {
     const room = page()
     expect(room.sources).toHaveLength(1)

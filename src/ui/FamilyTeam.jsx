@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDialogFocus } from './dialogFocus.js'
+import { subscribeToNotices } from './panels/notices.js'
 import {
   DIRECT_HARNESS,
   NO_READY_HARNESS,
@@ -123,11 +124,7 @@ function FamilyTeam({ client = null }) {
   }
 
   useEffect(() => {
-    if (typeof client?.subscribe !== 'function') return undefined
-    return client.subscribe((notice) => {
-      if (!notice || (notice.topic !== 'family' && notice.topic !== 'agents' && notice.topic !== 'harnesses')) return
-      refresh()
-    })
+    return subscribeToNotices(client, ['family', 'agents', 'harnesses'], refresh)
   }, [client])
 
   useEffect(() => {
