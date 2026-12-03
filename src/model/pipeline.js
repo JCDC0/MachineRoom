@@ -37,9 +37,26 @@ const LEARNED_PATH_LIMIT = 2000
 export const RUN_IDLE_MS = 30 * 60000
 const OPEN_RUN_EXPIRE_MS = 4 * RUN_IDLE_MS
 
+function makeSnapshot(files, dirs) {
+  const uses = new Map()
+  for (const dir of new Set(dirs)) {
+    if (dir) {
+      const parent = dir.slice(0, Math.max(0, dir.lastIndexOf('/')))
+      uses.set(parent, (uses.get(parent) ?? 0) + 1)
+    }
+  }
+  for (const file of new Set(files)) {
+    const parent = file.slice(0, Math.max(0, file.lastIndexOf('/')))
+    uses.set(parent, (uses.get(parent) ?? 0) + 1)
+  }
+  const emptyDirs = new Set(dirs.filter((dir) => !uses.has(dir)))
+  emptyDirs.add('')
+  return { files, dirs, uses, emptyDirs }
+}
+
 export function createPipeline({ agents, tree }) {
   const ctx = makeContext(tree)
-  let snapshot = { files: [...tree.files], dirs: [...(tree.dirs ?? [])] }
+  let snapshot = makeSnapshot([...tree.files], [...(tree.dirs ?? [])])
   let paths
   const learned = new Set()
   const byId = new Map(agents.map((agent) => [agent.id, agent]))
@@ -260,51 +277,43 @@ export function createPipeline({ agents, tree }) {
     if (paths) return paths
     const files = new IndexedPaths(snapshot.files)
     const dirs = new IndexedPaths(snapshot.dirs)
-    paths = { files, dirs, uses: new Map(), initialDirs: snapshot.dirs }
+    paths = { files, dirs, uses: snapshot.uses, emptyDirs: snapshot.emptyDirs }
     snapshot = null
     return paths
-  }
-
-  function countUses(sets) {
-    const counts = new Map()
-    for (const path of sets.files) {
-      for (const dir of ancestors(path)) counts.set(dir, (counts.get(dir) ?? 0) + 1)
-    }
-    for (const dir of new Set(sets.initialDirs)) {
-      const count = counts.get(dir) ?? 0
-      const addedCount = sets.uses.get(dir) ?? 0
-      if (dir === '' || count === addedCount) counts.set(dir, count + 1)
-    }
-    sets.uses = counts
-    sets.initialDirs = null
   }
 
   function addPath(path) {
     const { files, dirs, uses } = pathSets()
     if (files.has(path)) return false
     files.add(path)
-    for (const dir of ancestors(path)) {
-      dirs.add(dir)
-      uses.set(dir, (uses.get(dir) ?? 0) + 1)
+    const parents = ancestors(path)
+    for (let i = 1; i < parents.length; i += 1) {
+      if (!dirs.has(parents[i])) {
+        dirs.add(parents[i])
+        const parent = parents[i - 1]
+        uses.set(parent, (uses.get(parent) ?? 0) + 1)
+      }
     }
+    const parent = parents.at(-1)
+    uses.set(parent, (uses.get(parent) ?? 0) + 1)
     return true
   }
 
   function removePath(path) {
-    const wasLearned = learned.delete(path)
-    const sets = pathSets()
-    if (!sets.files.has(path)) return
+    learned.delete(path)
+    const { files, dirs, uses, emptyDirs } = pathSets()
+    if (!files.delete(path)) return
     const parents = ancestors(path)
-    if (sets.initialDirs && (!wasLearned || parents.some((dir) => sets.uses.get(dir) <= 1))) countUses(sets)
-    const { files, dirs, uses } = sets
-    files.delete(path)
-    for (const dir of parents) {
+    for (let i = parents.length - 1; i >= 0; i -= 1) {
+      const dir = parents[i]
       const count = uses.get(dir) - 1
-      if (count > 0) uses.set(dir, count)
-      else {
-        uses.delete(dir)
-        dirs.delete(dir)
+      if (count > 0) {
+        uses.set(dir, count)
+        break
       }
+      uses.delete(dir)
+      if (emptyDirs.has(dir)) break
+      dirs.delete(dir)
     }
   }
 
@@ -323,7 +332,8 @@ export function createPipeline({ agents, tree }) {
   }
 
   function replace(files) {
-    snapshot = makeTree({ files })
+    const tree = makeTree({ files })
+    snapshot = makeSnapshot(tree.files, tree.dirs)
     paths = undefined
     learned.clear()
   }

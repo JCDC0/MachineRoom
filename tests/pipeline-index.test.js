@@ -123,7 +123,7 @@ it('evicts one learned path in under 20 ms with 40000 tree files', () => {
   const base = Array.from({ length: 40000 }, (_, index) => `base/dir-${index}/file-${index}.js`)
   const pipeline = createPipeline({ agents: [agent], tree: makeTree({ root: 'demo', files: base }) })
   pipeline.warm()
-  pipeline.learn(Array.from({ length: 2000 }, (_, index) => `draft/file-${index}.txt`))
+  pipeline.learn(Array.from({ length: 2000 }, (_, index) => `draft-${index}/file-${index}.txt`))
 
   const started = performance.now()
   pipeline.learn(['draft/new.txt'])
@@ -133,4 +133,33 @@ it('evicts one learned path in under 20 ms with 40000 tree files', () => {
   expect(read(pipeline, 1, 'file-0.txt')?.label).toBe('read file-0.txt')
   expect(read(pipeline, 2, 'new.txt')?.label).toBe('read draft/new.txt')
   expect(read(pipeline, 3, 'file-0.js')?.label).toBe(`read ${base[0]}`)
+  expect(pipeline.context.dirs).not.toContain('draft-0')
+  expect(pipeline.context.dirs).toContain('draft-1')
+})
+
+it('removes a base file in a shared folder in under 20 ms with 40000 tree files', () => {
+  const base = Array.from({ length: 40000 }, (_, index) => `base/dir-${index}/file-${index}.js`)
+  base.push('base/dir-0/other.js')
+  const tree = makeTree({ root: 'demo', files: base })
+  tree.dirs.push('empty')
+  const pipeline = createPipeline({ agents: [agent], tree })
+  pipeline.warm()
+
+  const started = performance.now()
+  pipeline.applyDelta([], [base[0]])
+  const elapsed = performance.now() - started
+
+  expect(elapsed).toBeLessThan(20)
+  expect(pipeline.context.files).not.toContain(base[0])
+  expect(pipeline.context.files).toContain('base/dir-0/other.js')
+  expect(pipeline.context.dirs).toContain('base/dir-0')
+  expect(pipeline.context.dirs).toContain('empty')
+})
+
+it('credits a top-level folder to the root, not to a folder named like its prefix', () => {
+  const pipeline = createPipeline({ agents: [], tree: { rootName: 'demo', files: ['sr/x.js', 'src/a.js'], dirs: ['', 'sr', 'src'] } })
+  pipeline.applyDelta([], ['sr/x.js'])
+  expect(pipeline.context.dirs).not.toContain('sr')
+  expect(pipeline.context.dirs).toContain('src')
+  expect(pipeline.context.dirs).toContain('')
 })
