@@ -548,19 +548,27 @@ export function eventResetNeeded(history, lastEventId, start, latestSeq) {
 
 export const SSE_PENDING_LIMIT = 8 * 1024 * 1024
 
-export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null, reset = '' } = {}) {
+export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null } = {}) {
   const dropped = new WeakSet()
   const states = new WeakMap()
+
+  function clearQueue(state) {
+    state.queue.length = 0
+    state.bytes = 0
+  }
 
   function drop(res) {
     if (!res || dropped.has(res)) return
     dropped.add(res)
-    states.delete(res)
+    const state = states.get(res)
+    clearQueue(state)
     if (typeof onDrop === 'function') onDrop(res)
     try {
-      res.end(typeof reset === 'function' ? reset() : reset)
-      setTimeout(() => res.destroy?.(), SOCKET_DRAIN_MS).unref?.()
+      state.destroyTimer = setTimeout(() => res.destroy?.(), SOCKET_DRAIN_MS)
+      state.destroyTimer.unref?.()
+      res.end()
     } catch {
+      clearTimeout(state.destroyTimer)
       res.destroy?.()
     }
   }
@@ -580,9 +588,15 @@ export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null, rese
     if (!res || dropped.has(res)) return false
     let state = states.get(res)
     if (!state) {
-      state = { queue: [], bytes: 0, blocked: false }
+      state = { queue: [], bytes: 0, blocked: false, destroyTimer: null }
       states.set(res, state)
       res.on?.('drain', () => flush(res, state))
+      res.once?.('close', () => {
+        dropped.add(res)
+        clearQueue(state)
+        clearTimeout(state.destroyTimer)
+        states.delete(res)
+      })
     }
     const bytes = Buffer.byteLength(text)
     if ((res.writableLength ?? 0) + state.bytes + bytes > limit) { drop(res); return false }
@@ -594,10 +608,14 @@ export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null, rese
     try { state.blocked = !res.write(text); return !state.blocked } catch { drop(res); return false }
   }
 
-  return { write, drop, isDropped: (res) => !res || dropped.has(res) }
+  return { write, isDropped: (res) => !res || dropped.has(res) }
 }
 
-export function trimHistory(history, now = Date.now) {
+function historyItemBytes(item) {
+  return item.bytes ??= Buffer.byteLength(item.data ?? '')
+}
+
+export function trimHistory(history, now = Date.now, bytes = history.reduce((total, item) => total + historyItemBytes(item), 0)) {
   const currentTime = typeof now === 'function' ? now() : Number(now ?? Date.now())
   const lastFrameAt = new Map()
   for (const item of history) {
@@ -616,11 +634,10 @@ export function trimHistory(history, now = Date.now) {
     }
   }
   const removed = []
-  let bytes = history.reduce((total, item) => total + Buffer.byteLength(item.data ?? ''), 0)
   while (history.length > HISTORY_LIMIT || bytes > HISTORY_BYTE_LIMIT) {
     const index = history.findIndex((item) => !item.pinned)
     const [item] = history.splice(index < 0 ? 0 : index, 1)
-    bytes -= Buffer.byteLength(item.data ?? '')
+    bytes -= historyItemBytes(item)
     removed.push(item)
   }
   const descriptors = new Map()
@@ -637,11 +654,14 @@ export function trimHistory(history, now = Date.now) {
     if (!frame.payload?.agent && frame.payload?.agentId === agent.id) {
       seen.add(item.runId)
       frame.payload.agent = agent
+      bytes -= historyItemBytes(item)
       item.data = JSON.stringify(frame)
+      item.bytes = Buffer.byteLength(item.data)
+      bytes += item.bytes
       item.visibleLane = agent.visible === true ? agent.key : null
     }
   }
-  if (history.reduce((total, item) => total + Buffer.byteLength(item.data ?? ''), 0) > HISTORY_BYTE_LIMIT) trimHistory(history, currentTime)
+  return bytes > HISTORY_BYTE_LIMIT ? trimHistory(history, currentTime, bytes) : bytes
 }
 
 export function createBridge(options = {}) {
@@ -1058,7 +1078,6 @@ export function createBridge(options = {}) {
   const folderClients = new WeakSet()
   const treeClients = new WeakSet()
   const sseWriter = createSseWriter({
-    reset: () => `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`,
     onDrop: (res) => {
       clients.delete(res)
       treeClients.delete(res)
@@ -1066,6 +1085,7 @@ export function createBridge(options = {}) {
     },
   })
   const history = []
+  let historyBytes = 0
   let nextId = 0
   let stopped = false
   let watcher = null
@@ -1198,9 +1218,16 @@ export function createBridge(options = {}) {
     return build
   }
 
-  function writeWholeTree(client, tree) {
-    sseWriter.write(client, treeEvent(tree, null, folderClients.has(client) ? FOLDER_SHAPE : null, treeVersion, treeStart))
+  function writeTree(client, text) {
+    if (Buffer.byteLength(text) > SSE_PENDING_LIMIT) {
+      text = `event: tree-fetch\ndata: ${JSON.stringify({ start: treeStart, version: treeVersion })}\n\n`
+    }
+    sseWriter.write(client, text)
     treeClientVersion.set(client, treeVersion)
+  }
+
+  function writeWholeTree(client, tree) {
+    writeTree(client, treeEvent(tree, null, folderClients.has(client) ? FOLDER_SHAPE : null, treeVersion, treeStart))
   }
 
   function publishTree(current) {
@@ -1233,7 +1260,7 @@ export function createBridge(options = {}) {
       }
       treeClientVersion.set(client, treeVersion)
       if (changesSince.added.length > 0 || changesSince.removed.length > 0) {
-        sseWriter.write(client, treeDeltaEvent(current.root, changesSince.added, changesSince.removed, treeVersion, treeStart))
+        writeTree(client, treeDeltaEvent(current.root, changesSince.added, changesSince.removed, treeVersion, treeStart))
       }
     }
     return true
@@ -1785,13 +1812,14 @@ export function createBridge(options = {}) {
     const endsRun = parsed?.type === 'heartbeat.run.status' && RUN_END_STATUSES.has(parsed.payload?.status)
     const at = typeof now === 'function' ? now() : Date.now()
     const entry = { id, seq, data, runId, pinned: holdsRunStart(parsed), at, visibleLane: agent?.visible === true ? agent.key : null }
+    historyBytes += historyItemBytes(entry)
     history.push(entry)
     if (runId !== undefined && runId !== null && endsRun) {
       for (const item of history) {
         if (item.runId === runId) item.pinned = false
       }
     }
-    trimHistory(history, at)
+    historyBytes = trimHistory(history, at, historyBytes)
     if (endsRun) gitApi.invalidateCache()
     const notices = changeEvents(parsed)
     if (endsRun) notices.push({ topic: 'git' })
@@ -2150,20 +2178,14 @@ export function createBridge(options = {}) {
         const sinceText = url.searchParams.get('since')
         if (sinceText !== null) {
           const sinceVersion = treeSinceVersion(sinceText, treeStart)
-          if (sinceVersion !== null) {
-            const changes = treeFilesSince(sinceVersion)
-            if (changes !== null) {
-              treeClientVersion.set(res, treeVersion)
-              if ((changes.added.length > 0 || changes.removed.length > 0) && lastTree) {
-                sseWriter.write(res, treeDeltaEvent(lastTree.root, changes.added, changes.removed, treeVersion, treeStart))
-              }
-            } else if (lastTree) {
-              sseWriter.write(res, treeEvent(lastTree, null, folderClients.has(res) ? FOLDER_SHAPE : null, treeVersion, treeStart))
-              treeClientVersion.set(res, treeVersion)
-            }
-          } else if (lastTree) {
-            sseWriter.write(res, treeEvent(lastTree, null, folderClients.has(res) ? FOLDER_SHAPE : null, treeVersion, treeStart))
+          const changes = sinceVersion === null ? null : treeFilesSince(sinceVersion)
+          if (changes === null) {
+            if (lastTree) writeWholeTree(res, lastTree)
+          } else {
             treeClientVersion.set(res, treeVersion)
+            if ((changes.added.length > 0 || changes.removed.length > 0) && lastTree) {
+              writeTree(res, treeDeltaEvent(lastTree.root, changes.added, changes.removed, treeVersion, treeStart))
+            }
           }
         }
       }
