@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { decodePathPart, keyFromFile, readKeys, writeFileAtomic, writeKey } from './family.js'
+import { readSearchChoice } from './search.js'
 
 export const MAX_ENDPOINTS = 20
 export const MAX_ENDPOINT_MODELS = 1000
@@ -50,7 +51,7 @@ const QUICK_KEY_PROBLEM = 'The key must be 1 to 500 characters.'
 const QUICK_KEY_SAVE_PROBLEM = 'The Direct API key could not be saved.'
 const REPLACE_KEY_PROVIDER_PROBLEM = 'The key can only be replaced on the endpoint it belongs to.'
 const REPLACE_KEY_SLOT_PROBLEM = 'This endpoint has no key slot to replace.'
-const REPLACE_KEY_SHARED_PROBLEM = 'That key slot is shared with another endpoint.'
+const REPLACE_KEY_SHARED_PROBLEM = 'That key slot is shared with another endpoint or web search.'
 export const PIN_PROBLEM = 'A pin is a model name of at most 200 characters.'
 export const PIN_ORIGIN_PROBLEM = 'A change to the model pins needs a page Origin.'
 
@@ -550,7 +551,7 @@ export function createEndpointsApi(options = {}) {
           sendJson(req, res, 400, { error: REPLACE_KEY_SLOT_PROBLEM })
           return true
         }
-        if (endpoints.some((entry) => entry.name !== existing.name && entry.keyName === keyName)) {
+        if (readSearchChoice(runsDir).keyName === keyName || endpoints.some((entry) => entry.name !== existing.name && entry.keyName === keyName)) {
           sendJson(req, res, 400, { error: REPLACE_KEY_SHARED_PROBLEM })
           return true
         }
@@ -583,16 +584,17 @@ export function createEndpointsApi(options = {}) {
         return true
       }
       const existing = index === -1 ? null : endpoints[index]
+      const searchSlot = readSearchChoice(runsDir).keyName
       const providerSlot = name
       let keyName = providerSlot
       if (existing && typeof existing.keyName === 'string' && existing.keyName.trim() !== '') {
         const slot = existing.keyName.trim()
-        const isSlotShared = endpoints.some((entry) => entry.name !== existing.name && entry.keyName === slot)
+        const isSlotShared = searchSlot === slot || endpoints.some((entry) => entry.name !== existing.name && entry.keyName === slot)
         if (!isSlotShared) {
           keyName = slot
         }
       }
-      if (endpoints.some((entry) => entry.name !== name && entry.keyName === keyName)) {
+      if (searchSlot === keyName || endpoints.some((entry) => entry.name !== name && entry.keyName === keyName)) {
         let keys
         try {
           keys = readKeys(runsDir, { strict: true })
@@ -604,7 +606,7 @@ export function createEndpointsApi(options = {}) {
         do {
           const number = String(suffix++)
           keyName = `${providerSlot.slice(0, 40 - number.length)}${number}`
-        } while (Object.hasOwn(keys, keyName) || endpoints.some((entry) => entry.keyName === keyName))
+        } while (Object.hasOwn(keys, keyName) || searchSlot === keyName || endpoints.some((entry) => entry.keyName === keyName))
       }
       const draft = {
         name,

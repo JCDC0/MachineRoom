@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -841,6 +841,33 @@ describe('mr-agent', () => {
     expect(api.calls).toHaveLength(1)
     expect(api.calls[0].headers.authorization).toBe('Bearer slot-secret-value')
     expect(api.calls[0].body.model).toBe('test/model')
+  })
+
+  it('sends a slot key only to its approved origin', async () => {
+    const folder = tempDir()
+    const runs = tempDir('mr-agent-origin-')
+    const api = await startFakeApi(() => chatAnswer({ text: 'Done.' }))
+    const key = ['local', 'credential'].join('-')
+    const endpoint = { name: 'Local', provider: 'Custom', baseUrl: api.url, keyName: 'local', approvedOrigin: new URL(api.url).origin, models: ['test/model'] }
+    writeFileSync(join(runs, 'endpoints.json'), JSON.stringify({ endpoints: [endpoint] }))
+    writeFileSync(join(runs, 'keys.json'), JSON.stringify({ local: key }))
+    const options = { folder, model: 'Local/test/model', endpoint: 'Local', env: { MACHINEROOM_RUNS: runs } }
+    const allowed = await runAgent(options)
+    expect(allowed.code).toBe(0)
+    expect(api.calls).toHaveLength(1)
+    expect(api.calls[0].headers.authorization).toBe(`Bearer ${key}`)
+    const changedApi = await startFakeApi(() => chatAnswer({ text: 'Done.' }))
+    endpoint.baseUrl = changedApi.url
+    writeFileSync(join(runs, 'endpoints.json'), JSON.stringify({ endpoints: [endpoint] }))
+    const refused = await runAgent(options)
+    expect(refused.code).toBe(1)
+    expect(refused.stderr).toContain('not approved')
+    expect(api.calls).toHaveLength(1)
+    expect(changedApi.calls).toHaveLength(0)
+    unlinkSync(join(runs, 'keys.json'))
+    const withoutKeyFile = await runAgent(options)
+    expect(withoutKeyFile.stderr).toContain('not approved')
+    expect(changedApi.calls).toHaveLength(0)
   })
 
   it('uses the saved endpoint its model names when no endpoint is given', async () => {

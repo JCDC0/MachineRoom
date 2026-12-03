@@ -1543,6 +1543,20 @@ async function main() {
     }
     url = String(endpoint.baseUrl ?? '').replace(/\/+$/, '')
     if (typeof endpoint.keyName === 'string' && endpoint.keyName.trim() !== '') {
+      let origin
+      try {
+        origin = new URL(url).origin
+      } catch {
+        process.stderr.write('The endpoint address is invalid.\n')
+        process.exitCode = 1
+        return
+      }
+      const approvedOrigin = typeof endpoint.approvedOrigin === 'string' ? endpoint.approvedOrigin : origin
+      if (approvedOrigin !== origin) {
+        process.stderr.write('The endpoint address is not approved for its key slot.\n')
+        process.exitCode = 1
+        return
+      }
       key = await keyForSlot(runsFolder, endpoint.keyName)
       if (key.trim() === '') {
         process.stderr.write(`The key slot ${endpoint.keyName} has no key.\n`)

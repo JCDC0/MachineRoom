@@ -750,6 +750,56 @@ describe('POST /api/endpoints/quick', () => {
     expect(seen.find((entry) => entry.origin === 'https://team.example')).toEqual({ origin: 'https://team.example', old: true, fresh: false })
   })
 
+  it('keeps Custom and empty search reservations when choosing a slot', async () => {
+    const runsDir = makeTempDir('mr-quick-reserved-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    const oldKey = ['old', 'value'].join('-')
+    const newKey = ['new', 'value'].join('-')
+    saveEndpoints(runsDir, [
+      { name: 'OpenRouter', provider: 'Custom', baseUrl: 'https://custom.example/v1', keyName: 'shared', models: [] },
+      { name: 'Other', provider: 'Custom', baseUrl: 'https://other.example/v1', keyName: 'shared', models: [] },
+    ])
+    saveKeys(runsDir, { shared: oldKey })
+    writeFileSync(join(runsDir, 'search.json'), JSON.stringify({ provider: 'tavily', keyName: 'OpenRouter2' }))
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
+      fetchImpl: async () => ({ ok: true, json: async () => ({ data: [] }) }),
+    })
+    const request = () => api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    await request()
+    expect(answers[0].status).toBe(200)
+    expect(answers[0].body.endpoint.keyName).toBe('OpenRouter')
+    expect(readKeys(runsDir).shared).toBe(oldKey)
+    saveEndpoints(runsDir, [{ name: 'Other', provider: 'Custom', baseUrl: 'https://other.example/v1', keyName: 'OpenRouter', models: [] }])
+    await request()
+    expect(answers[1].status).toBe(200)
+    expect(answers[1].body.endpoint.keyName).toBe('OpenRouter3')
+    expect(readKeys(runsDir).OpenRouter).toBe(newKey)
+    expect(readKeys(runsDir).OpenRouter2).toBeUndefined()
+  })
+
+  it('refuses named replacement when search reserves the slot', async () => {
+    const runsDir = makeTempDir('mr-replace-search-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    const oldKey = ['old', 'search'].join('-')
+    const newKey = ['new', 'search'].join('-')
+    saveEndpoints(runsDir, [{ name: 'Work', provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', keyName: 'shared', models: [] }])
+    saveKeys(runsDir, { shared: oldKey })
+    writeFileSync(join(runsDir, 'search.json'), JSON.stringify({ provider: 'tavily', keyName: 'shared' }))
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status) => answers.push(status),
+      readJsonBody: async () => ({ name: 'Work', provider: 'OpenRouter', keyName: 'shared', key: newKey, confirmed: true }),
+    })
+    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    expect(answers).toEqual([400])
+    expect(readKeys(runsDir).shared).toBe(oldKey)
+  })
+
   it('reuses the existing endpoint slot when no other endpoint names that slot', async () => {
     const runsDir = makeTempDir('mr-quick-reuse-')
     cleanups.push(async () => removeTempDir(runsDir))
@@ -888,7 +938,7 @@ describe('POST /api/endpoints/quick', () => {
     )
     expect(answers).toHaveLength(1)
     expect(answers[0].status).toBe(400)
-    expect(answers[0].body.error).toBe('That key slot is shared with another endpoint.')
+    expect(answers[0].body.error).toBe('That key slot is shared with another endpoint or web search.')
     expect(readKeys(runsDir)).toEqual({ shared: 'old-shared-value' })
   })
 
