@@ -47,6 +47,14 @@ function learn(held, path, at) {
 }
 
 export class IndexedPaths extends Set {
+  constructor(paths) {
+    super()
+    indexes.set(this, createEntry())
+    if (paths != null) {
+      for (const path of paths) this.add(path)
+    }
+  }
+
   add(path) {
     if (this.has(path)) return this
     super.add(path)
