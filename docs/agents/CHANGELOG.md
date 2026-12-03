@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Rebuild run state from replayed activities without counting file reads and writes twice (review 91 Finding 5; task P851).
+- After a reset, Stage marks each frame at or before the last stream position it applied as replayed: it rebuilds run state but adds nothing to the recording, the failure tray or the live log; after a reconnect `openBridge` sends one notice per stream topic so the dock, roster and run lists read again (review 91 Finding 5, review 90 Finding 4).
 - Count folder children during path index warmup instead of room setup and full tree replacement (review 91 Finding 8; task P850).
 - Keep Quick setup off slots reserved by search and check the approved origin before Direct API reads a key (review 91 Findings 1 and 2; task P848).
 - Read large trees at the version named in the stream, finish a tree read when the frame hold fills, and leave room for history when choosing how to send the tree (review 91 Findings 3, 4, 6 and 7, P849).

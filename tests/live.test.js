@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { discoverBridge, openBridge } from '../src/live/bridge.js'
+import { RECONNECT_TOPICS, discoverBridge, openBridge } from '../src/live/bridge.js'
 import { createLivePlayer } from '../src/live/livePlayer.js'
 import { diffRoster, loadAgents, parserFor, toAgents } from '../src/live/source.js'
 import { makeTree } from '../src/model/paths.js'
@@ -1196,4 +1196,30 @@ describe('model run and session bookkeeping limits', () => {
     expect(sessions.has('s0')).toBe(false)
     expect(sessions.has(`s${SESSION_LIMIT + 49}`)).toBe(true)
   })
+})
+
+it('passes each frame its event id and asks every stream topic again after a reconnect', async () => {
+  vi.useFakeTimers()
+  const frames = []
+  const notices = []
+  const { link, sources, source } = treeBridge({
+    url: 'http://reconnect-topics',
+    onFrame: (frame, eventId) => frames.push(eventId),
+    onNotice: (notice) => notices.push(notice.topic),
+  })
+  try {
+    source.onopen()
+    source.receive('frame', { id: 'a' }, 'abc:1')
+    expect(frames).toEqual(['abc:1'])
+    expect(notices).toEqual([])
+    source.readyState = 2
+    source.onerror()
+    await vi.advanceTimersByTimeAsync(1000)
+    sources[1].onopen()
+    expect(notices).toEqual(RECONNECT_TOPICS)
+    expect(RECONNECT_TOPICS).toContain('liveRuns')
+  } finally {
+    link.close()
+    vi.useRealTimers()
+  }
 })

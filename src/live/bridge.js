@@ -53,6 +53,8 @@ const TREE_FETCH_TIMEOUT = 15000
 const TREE_BUFFER_FRAMES = 2000
 const TREE_BUFFER_BYTES = 4 * 1024 * 1024
 
+export const RECONNECT_TOPICS = ['agents', 'issues', 'liveRuns', 'runs', 'family', 'orchestrator', 'harnesses', 'git', 'costs', 'network', 'keys', 'comments', 'approvals']
+
 export function createNoticeRelay() {
   const listeners = new Set()
   return {
@@ -78,6 +80,7 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
   let bridgeStart = treeStartFor(url)
   let pendingTree = null
   let resetNeeded = false
+  let wasLive = false
   const byteEncoder = new TextEncoder()
 
   function treeCursor() {
@@ -127,8 +130,9 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
       return
     }
     const id = typeof event.lastEventId === 'string' && event.lastEventId !== '' ? event.lastEventId : frame?.id
-    if (typeof id === 'string' || typeof id === 'number') lastId = String(id)
-    onFrame(frame)
+    const known = typeof id === 'string' || typeof id === 'number'
+    if (known) lastId = String(id)
+    onFrame(frame, known ? String(id) : null)
   }
 
   function deliverTree(event) {
@@ -239,6 +243,8 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
       if (source !== current) return
       opened = true
       onStatus('live')
+      if (wasLive) for (const topic of RECONNECT_TOPICS) onNotice({ topic })
+      wasLive = true
     }
     current.onerror = () => {
       if (closed || timer !== null || source !== current) return

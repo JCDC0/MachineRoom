@@ -473,6 +473,20 @@ export function resetRunState(state) {
   }
 }
 
+export function replayedFrames() {
+  let start = null
+  let seq = 0
+  return (eventId) => {
+    const match = /^([0-9a-f]+):(\d+)$/.exec(String(eventId ?? ''))
+    if (!match) return false
+    const next = Number(match[2])
+    if (match[1] === start && next <= seq) return true
+    start = match[1]
+    seq = next
+    return false
+  }
+}
+
 export function resetLive(pipeline, player, room) {
   pipeline.reset()
   resetRunState(player.state)
@@ -1298,18 +1312,22 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
     const learned = (paths) => {
       if (paths.length > 0) pipeline.learn(paths)
     }
+    const seenBefore = replayedFrames()
     const handlers = {
       onStatus: (status) => player.setStatus(status),
       onReset: () => resetLive(pipeline, player, roomRef.current),
-      onFrame: (frame) => {
-        recorder?.push(frame)
+      onFrame: (frame, eventId) => {
+        const replayed = seenBefore(eventId)
+        if (!replayed) recorder?.push(frame)
         const activities = pipeline.push(frame)
+        if (replayed) for (const activity of activities) activity.replayed = true
         const paths = touchedFiles(activities)
         player.push(activities)
+        learned(paths)
+        if (replayed) return
         if (activities.length > 0) {
           setFailures((current) => addFailureActivities(current, activities))
         }
-        learned(paths)
         const added = activities
           .map((activity) => {
             const entry = entryFor(activity)
