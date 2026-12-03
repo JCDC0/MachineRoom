@@ -5,6 +5,7 @@
 - Keep Family Tree orchestrator rows and source read errors current (review 94 Findings 7 and 8; task P864).
 
 - Send the latest tree after legacy resumes and resets without a tree cursor (review 94 Finding 6; task P863).
+- Keep Quick setup credentials safe during failed saves and concurrent writes, and keep older endpoint rows intact (review 94 Findings 1 to 5 and 9, P862).
 
 - Limit Family Tree reads to changed topics and keep newer results on screen (review 93 Finding 4; task P860).
 

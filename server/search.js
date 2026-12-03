@@ -1,7 +1,8 @@
 import { lookup as dnsLookup } from 'node:dns/promises'
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { dirname, join } from 'node:path'
+import { withCredentialStoreLock } from './family.js'
 
 const SEARCH_PROVIDERS = ['searxng', 'tavily', 'brave', 'duckduckgo']
 export const SEARCH_OFF = 'Web search is off. Pick a provider in Settings.'
@@ -51,29 +52,37 @@ function searchChoice(value) {
   }
 }
 
-export function readSearchChoice(runsFolder) {
+export function readSearchChoice(runsFolder, { strict = false } = {}) {
   try {
-    return searchChoice(JSON.parse(readFileSync(searchFileFor(runsFolder), 'utf8')))
-  } catch {
+    const raw = JSON.parse(readFileSync(searchFileFor(runsFolder), 'utf8'))
+    if (strict && (
+      !raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.provider !== 'string' ||
+      (Object.hasOwn(raw, 'url') && typeof raw.url !== 'string') ||
+      (Object.hasOwn(raw, 'keyName') && typeof raw.keyName !== 'string') || cleanSearchChoice(raw).problem
+    )) throw new Error('Invalid web search choice')
+    return searchChoice(raw)
+  } catch (error) {
+    if (strict && error.code !== 'ENOENT') throw error
     return { provider: '', url: '', keyName: '' }
   }
 }
 
 export function writeSearchChoice(runsFolder, choice, { rename = renameSync } = {}) {
   const file = searchFileFor(runsFolder)
-  mkdirSync(dirname(file), { recursive: true })
-  const content = `${JSON.stringify(choice, null, 2)}\n`
-  const temporary = `${file}.tmp`
-  writeFileSync(temporary, content, 'utf8')
-  try {
-    rename(temporary, file)
-  } catch {
-    writeFileSync(file, content, 'utf8')
-  } finally {
+  withCredentialStoreLock(dirname(file), () => {
+    const content = `${JSON.stringify(choice, null, 2)}\n`
+    const temporary = `${file}.tmp`
+    writeFileSync(temporary, content, 'utf8')
     try {
-      unlinkSync(temporary)
-    } catch {}
-  }
+      rename(temporary, file)
+    } catch {
+      writeFileSync(file, content, 'utf8')
+    } finally {
+      try {
+        unlinkSync(temporary)
+      } catch {}
+    }
+  })
 }
 
 function httpAddress(value) {
