@@ -180,7 +180,7 @@ function ensureFile(state, path) {
   return file
 }
 
-function applyTouch(state, agent, runWrites, touch) {
+function applyTouch(state, agent, runWrites, touch, replayed) {
   if (touch.kind === 'dir') {
     const dir = state.dirs.get(touch.path)
     if (!dir) return
@@ -198,9 +198,9 @@ function applyTouch(state, agent, runWrites, touch) {
   })
   if (agent) agent.target = dirname(touch.path)
   if (touch.mode === 'read') {
-    file.reads += 1
+    if (!replayed) file.reads += 1
   } else {
-    file.writes += 1
+    if (!replayed) file.writes += 1
     if (!file.exists) {
       file.exists = true
       state.missingFiles -= 1
@@ -361,7 +361,7 @@ export function apply(state, activity) {
         agent.focus = focusFromOpenCalls(agent)
       }
       say(agent, activity.label)
-      touches.forEach((touch) => applyTouch(state, selected ? agent : null, work.runWrites, touch))
+      touches.forEach((touch) => applyTouch(state, selected ? agent : null, work.runWrites, touch, activity.replayed === true))
       rememberOutsidePath(agent, activity)
       if (touches.length > 0) {
         remember(state, touches.map((touch) => touch.path), activity.time)
