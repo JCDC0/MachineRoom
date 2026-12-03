@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Limit Family Tree reads to changed topics and keep newer results on screen (review 93 Finding 4; task P860).
+
 - Keep Quick setup keys and endpoint saves in agreement when reads or writes fail (review 93 Findings 1, 2 and 6; task P858).
 - Keep legacy streams on the latest tree during replay and cap retained older tree answers at 16 MiB (review 93 Findings 3 and 5, P859).
 
