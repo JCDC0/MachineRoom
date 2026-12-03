@@ -163,3 +163,15 @@ it('credits a top-level folder to the root, not to a folder named like its prefi
   expect(pipeline.context.dirs).toContain('src')
   expect(pipeline.context.dirs).toContain('')
 })
+
+it('counts duplicate snapshot entries once when removal starts before warmup', () => {
+  const tree = { rootName: 'demo', files: ['src/a.js', 'src/a.js'], dirs: ['', 'src', 'src', 'empty'] }
+  const pipeline = createPipeline({ agents: [], tree })
+  pipeline.applyDelta([], ['src/a.js'])
+  expect(pipeline.context.dirs).toEqual(['', 'empty'])
+
+  pipeline.replace(['src/a.js', 'src/b.js'])
+  pipeline.applyDelta([], ['src/a.js'])
+  expect(pipeline.context.files).toEqual(['src/b.js'])
+  expect(pipeline.context.dirs).toEqual(['', 'src'])
+})

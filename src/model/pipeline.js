@@ -37,26 +37,9 @@ const LEARNED_PATH_LIMIT = 2000
 export const RUN_IDLE_MS = 30 * 60000
 const OPEN_RUN_EXPIRE_MS = 4 * RUN_IDLE_MS
 
-function makeSnapshot(files, dirs) {
-  const uses = new Map()
-  for (const dir of new Set(dirs)) {
-    if (dir) {
-      const parent = dir.slice(0, Math.max(0, dir.lastIndexOf('/')))
-      uses.set(parent, (uses.get(parent) ?? 0) + 1)
-    }
-  }
-  for (const file of new Set(files)) {
-    const parent = file.slice(0, Math.max(0, file.lastIndexOf('/')))
-    uses.set(parent, (uses.get(parent) ?? 0) + 1)
-  }
-  const emptyDirs = new Set(dirs.filter((dir) => !uses.has(dir)))
-  emptyDirs.add('')
-  return { files, dirs, uses, emptyDirs }
-}
-
 export function createPipeline({ agents, tree }) {
   const ctx = makeContext(tree)
-  let snapshot = makeSnapshot([...tree.files], [...(tree.dirs ?? [])])
+  let snapshot = { files: [...tree.files], dirs: [...(tree.dirs ?? [])] }
   let paths
   const learned = new Set()
   const byId = new Map(agents.map((agent) => [agent.id, agent]))
@@ -275,9 +258,26 @@ export function createPipeline({ agents, tree }) {
 
   function pathSets() {
     if (paths) return paths
-    const files = new IndexedPaths(snapshot.files)
-    const dirs = new IndexedPaths(snapshot.dirs)
-    paths = { files, dirs, uses: snapshot.uses, emptyDirs: snapshot.emptyDirs }
+    const files = new IndexedPaths()
+    const dirs = new IndexedPaths()
+    const uses = new Map()
+    const count = (path) => {
+      const parent = path.slice(0, Math.max(0, path.lastIndexOf('/')))
+      uses.set(parent, (uses.get(parent) ?? 0) + 1)
+    }
+    for (const dir of snapshot.dirs) {
+      if (dirs.has(dir)) continue
+      dirs.add(dir)
+      if (dir) count(dir)
+    }
+    for (const file of snapshot.files) {
+      if (files.has(file)) continue
+      files.add(file)
+      count(file)
+    }
+    const emptyDirs = new Set([...dirs].filter((dir) => !uses.has(dir)))
+    emptyDirs.add('')
+    paths = { files, dirs, uses, emptyDirs }
     snapshot = null
     return paths
   }
@@ -333,7 +333,7 @@ export function createPipeline({ agents, tree }) {
 
   function replace(files) {
     const tree = makeTree({ files })
-    snapshot = makeSnapshot(tree.files, tree.dirs)
+    snapshot = tree
     paths = undefined
     learned.clear()
   }

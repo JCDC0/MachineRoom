@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Count folder children during path index warmup instead of room setup and full tree replacement (review 91 Finding 8; task P850).
 - Keep Quick setup off slots reserved by search and check the approved origin before Direct API reads a key (review 91 Findings 1 and 2; task P848).
 - A large tree read from `/api/tree` now has a deadline and retries, the page holds frames that arrive meanwhile and applies them after the tree, tree events are encoded once per version, and only pages that ask `treeFetch=1` get `tree-fetch` (review 90 Findings 2, 3, 5 and 9; task P845b).
 - Each folder in the parser's list keeps a count of its direct children, so evicting a learned path or removing a file walks only its own parents instead of the whole tree (review 90 Finding 8; task P846).
