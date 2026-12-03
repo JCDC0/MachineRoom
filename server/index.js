@@ -557,7 +557,12 @@ export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null, rese
     dropped.add(res)
     states.delete(res)
     if (typeof onDrop === 'function') onDrop(res)
-    try { res.end(typeof reset === 'function' ? reset() : reset) } catch { res.destroy() }
+    try {
+      res.end(typeof reset === 'function' ? reset() : reset)
+      setTimeout(() => res.destroy?.(), SOCKET_DRAIN_MS).unref?.()
+    } catch {
+      res.destroy?.()
+    }
   }
 
   function flush(res, state) {
@@ -1106,7 +1111,7 @@ export function createBridge(options = {}) {
   let maskTimer = null
   let parserByAgentId = new Map()
 
-  function writeSseFrame(res, entry, options, data = entry.data) {
+  function writeSseFrame(res, entry, data = entry.data) {
     sseWriter.write(res, `id: ${entry.id}\nevent: frame\ndata: ${data}\n\n`, options)
   }
 
@@ -2118,11 +2123,11 @@ export function createBridge(options = {}) {
             data = JSON.stringify(frame)
           }
         }
-        writeSseFrame(res, entry, { connect: true }, data)
+        writeSseFrame(res, entry, data)
       }
       if (lastEventId) {
         if (eventResetNeeded(history, lastEventId, treeStart, nextId)) {
-          sseWriter.write(res, `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`, { connect: true })
+          sseWriter.write(res, `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`)
           for (const entry of history) writeHistoryFrame(entry)
         } else {
           const seq = readEventCursor(lastEventId, treeStart)
@@ -2150,14 +2155,14 @@ export function createBridge(options = {}) {
             if (changes !== null) {
               treeClientVersion.set(res, treeVersion)
               if ((changes.added.length > 0 || changes.removed.length > 0) && lastTree) {
-                sseWriter.write(res, treeDeltaEvent(lastTree.root, changes.added, changes.removed, treeVersion, treeStart), { connect: true })
+                sseWriter.write(res, treeDeltaEvent(lastTree.root, changes.added, changes.removed, treeVersion, treeStart))
               }
             } else if (lastTree) {
-              sseWriter.write(res, treeEvent(lastTree, null, folderClients.has(res) ? FOLDER_SHAPE : null, treeVersion, treeStart), { connect: true })
+              sseWriter.write(res, treeEvent(lastTree, null, folderClients.has(res) ? FOLDER_SHAPE : null, treeVersion, treeStart))
               treeClientVersion.set(res, treeVersion)
             }
           } else if (lastTree) {
-            sseWriter.write(res, treeEvent(lastTree, null, folderClients.has(res) ? FOLDER_SHAPE : null, treeVersion, treeStart), { connect: true })
+            sseWriter.write(res, treeEvent(lastTree, null, folderClients.has(res) ? FOLDER_SHAPE : null, treeVersion, treeStart))
             treeClientVersion.set(res, treeVersion)
           }
         }
