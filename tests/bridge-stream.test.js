@@ -881,14 +881,34 @@ describe('the SSE pending limit', () => {
     expect(agent.openCalls.size).toBe(0)
   })
 
+  it('keeps the normal queue cap while an oversized legacy tree drains', () => {
+    const writer = createSseWriter({ limit: 10 })
+    const res = fakeSseClient({ drain: false })
+    let close
+    res.once = (_, handler) => { close = handler }
+    const largeTree = 't'.repeat(30)
+    try {
+      writer.write(res, largeTree, { allowLarge: true })
+      expect(res.writes).toEqual([largeTree])
+      res.writableLength = 4
+      writer.write(res, '0123456789')
+      expect(res.ended).toBe(false)
+      writer.write(res, 'x')
+      expect(res.ended).toBe(true)
+      expect(res.writes).toEqual([largeTree])
+    } finally {
+      close?.()
+    }
+  })
+
   it('serves a folder snapshot over the SSE cap through the tree route and keeps streaming', async () => {
     const files = Array.from({ length: 40000 }, (_, i) => `src/${String(i).padStart(5, '0')}-${'é'.repeat(110)}.js`)
     const tree = { root: 'project', files, created: [] }
     expect(Buffer.byteLength(JSON.stringify(packTree(tree)))).toBeGreaterThan(SSE_PENDING_LIMIT)
     const { url, send } = await sourceBridge(SESSION_AGENT, { initialTree: tree, readTree: async () => tree })
-    const first = await openSse(url, {}, '?tree=folders&since=abcdef:30')
-    cleanups.push(() => first.close())
     send(sessionLog('large-tree', 1, '{}\n'))
+    const first = await openSse(url, {}, '?history=1&tree=folders&treeFetch=1&since=abcdef:30')
+    cleanups.push(() => first.close())
     const notice = await first.next(() => true, 2000)
     expect(notice.event).toBe('tree-fetch')
     const { status, body } = await getJson(`${url}/api/tree`, { headers: { Accept: FOLDER_SHAPE_ACCEPT } })
@@ -898,13 +918,66 @@ describe('the SSE pending limit', () => {
     const frame = await first.next((event) => event.event === 'frame', 2000)
     expect(first.ended).toBe(false)
 
-    const resumed = await openSse(url, { 'Last-Event-ID': frame.id }, `?tree=folders&since=${body.start}:${body.version}`)
+    const resumed = await openSse(url, { 'Last-Event-ID': frame.id }, `?tree=folders&treeFetch=1&since=${body.start}:${body.version}`)
     cleanups.push(() => resumed.close())
     send(sessionLog('large-tree', 2, '{}\n'))
     const next = await resumed.next(() => true, 2000)
     expect(next.event).toBe('frame')
     expect(frameOf(next).payload.seq).toBe(2)
     expect(resumed.ended).toBe(false)
+  })
+
+  it('sends an oversized full tree and subsequent frames to a page without tree-fetch support', async () => {
+    const files = Array.from({ length: 40000 }, (_, i) => `src/${String(i).padStart(5, '0')}-${'\u00e9'.repeat(110)}.js`)
+    const tree = { root: 'project', files, created: [] }
+    expect(Buffer.byteLength(JSON.stringify(packTree(tree)))).toBeGreaterThan(SSE_PENDING_LIMIT)
+    const { url, send } = await sourceBridge(SESSION_AGENT, { initialTree: tree, readTree: async () => tree })
+    const page = await openSse(url, {}, '?tree=folders&since=0')
+    cleanups.push(() => page.close())
+    send(sessionLog('legacy-tree', 1, '{}\n'))
+    const event = await page.next()
+    expect(event.event).toBe('tree')
+    const snapshot = readFileList(JSON.parse(event.data))
+    expect(snapshot.full).toBe(true)
+    expect(snapshot.files).toEqual(files)
+    expect(frameOf(await page.next((entry) => entry.event === 'frame')).payload.seq).toBe(1)
+    expect(page.ended).toBe(false)
+  })
+
+  it('serializes and encodes each tree shape once across clients on the same version', async () => {
+    const tree = { root: 'project', files: ['src/a.js'], created: [] }
+    const { url } = await sourceBridge(SESSION_AGENT, { initialTree: tree, readTree: async () => tree })
+    const stringify = JSON.stringify
+    const write = ServerResponse.prototype.write
+    const shapes = []
+    const chunks = []
+    const serialize = vi.spyOn(JSON, 'stringify').mockImplementation((value, ...args) => {
+      if (value?.root === tree.root && value.full === true) shapes.push(value.shape ?? 'flat')
+      return stringify(value, ...args)
+    })
+    const send = vi.spyOn(ServerResponse.prototype, 'write').mockImplementation(function (chunk, ...args) {
+      const prefix = 'event: tree\n'
+      const head = Buffer.isBuffer(chunk) ? chunk.toString('utf8', 0, prefix.length) : chunk.slice(0, prefix.length)
+      if (head === prefix) chunks.push(chunk)
+      return write.call(this, chunk, ...args)
+    })
+    try {
+      for (const shape of ['folders', 'folders', '1', '1']) {
+        const page = await openSse(url, {}, `?tree=${shape}&since=0`)
+        cleanups.push(() => page.close())
+        const event = await page.next()
+        expect(event.event).toBe('tree')
+        expect(readFileList(JSON.parse(event.data)).files).toEqual(tree.files)
+      }
+    } finally {
+      send.mockRestore()
+      serialize.mockRestore()
+    }
+    expect(shapes).toEqual(['folders', 'flat'])
+    expect(chunks).toHaveLength(4)
+    expect(Buffer.isBuffer(chunks[0])).toBe(true)
+    expect(chunks[1]).toBe(chunks[0])
+    expect(chunks[3]).toBe(chunks[2])
   })
 
   it('keeps sending frames to the other clients when one is dropped', () => {

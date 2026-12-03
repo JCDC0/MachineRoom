@@ -575,20 +575,33 @@ export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null } = {
 
   function flush(res, state) {
     state.blocked = false
+    if (state.largeInFlight) {
+      state.largeBytes = 0
+      state.largeInFlight = false
+    }
     while (state.queue.length && !dropped.has(res)) {
-      const text = state.queue.shift()
-      state.bytes -= Buffer.byteLength(text)
+      const item = state.queue.shift()
+      if (!item.large) state.bytes -= item.bytes
       try {
-        if (!res.write(text)) { state.blocked = true; break }
+        if (!send(res, state, item)) break
       } catch { drop(res); return }
     }
   }
 
-  function write(res, text) {
+  function send(res, state, { chunk, large }) {
+    state.blocked = !res.write(chunk)
+    if (large) {
+      state.largeInFlight = state.blocked
+      if (!state.blocked) state.largeBytes = 0
+    }
+    return !state.blocked
+  }
+
+  function write(res, chunk, { allowLarge = false } = {}) {
     if (!res || dropped.has(res)) return false
     let state = states.get(res)
     if (!state) {
-      state = { queue: [], bytes: 0, blocked: false, destroyTimer: null }
+      state = { queue: [], bytes: 0, blocked: false, largeBytes: 0, largeInFlight: false, destroyTimer: null }
       states.set(res, state)
       res.on?.('drain', () => flush(res, state))
       res.once?.('close', () => {
@@ -598,14 +611,23 @@ export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null } = {
         states.delete(res)
       })
     }
-    const bytes = Buffer.byteLength(text)
-    if ((res.writableLength ?? 0) + state.bytes + bytes > limit) { drop(res); return false }
-    if (state.blocked) {
-      state.queue.push(text)
-      state.bytes += bytes
+    const bytes = Buffer.byteLength(chunk)
+    const oversized = bytes > limit
+    const large = oversized && allowLarge && state.largeBytes === 0
+    const written = (res.writableLength ?? 0) - (state.largeInFlight ? state.largeBytes : 0)
+    const pending = Math.max(0, written) + state.bytes
+    if ((oversized && !large) || pending + (large ? 0 : bytes) > limit) {
+      drop(res)
       return false
     }
-    try { state.blocked = !res.write(text); return !state.blocked } catch { drop(res); return false }
+    if (large) state.largeBytes = bytes
+    const item = { chunk, bytes, large }
+    if (state.blocked) {
+      state.queue.push(item)
+      if (!large) state.bytes += bytes
+      return false
+    }
+    try { return send(res, state, item) } catch { drop(res); return false }
   }
 
   return { write, isDropped: (res) => !res || dropped.has(res) }
@@ -1076,12 +1098,14 @@ export function createBridge(options = {}) {
   })
   const treeClientVersion = new WeakMap()
   const folderClients = new WeakSet()
+  const treeFetchClients = new WeakSet()
   const treeClients = new WeakSet()
   const sseWriter = createSseWriter({
     onDrop: (res) => {
       clients.delete(res)
       treeClients.delete(res)
       folderClients.delete(res)
+      treeFetchClients.delete(res)
     },
   })
   const history = []
@@ -1117,6 +1141,8 @@ export function createBridge(options = {}) {
   const treeStart = randomBytes(8).toString('hex')
   let treeVersion = 0
   const treeVersions = new Map()
+  const treeEvents = new Map()
+  let treeFetchEvent = null
   let treeReading = null
   let treeDirty = false
   let quietReadTimer = null
@@ -1132,7 +1158,7 @@ export function createBridge(options = {}) {
   let parserByAgentId = new Map()
 
   function writeSseFrame(res, entry, data = entry.data) {
-    sseWriter.write(res, `id: ${entry.id}\nevent: frame\ndata: ${data}\n\n`, options)
+    sseWriter.write(res, `id: ${entry.id}\nevent: frame\ndata: ${data}\n\n`)
   }
 
   function writeSseChange(res, event) {
@@ -1151,15 +1177,11 @@ export function createBridge(options = {}) {
       treeVersions.delete(treeVersions.keys().next().value)
     }
     folderAnswer = null
+    treeEvents.clear()
+    treeFetchEvent = null
   }
 
   function treeFilesSince(sinceVersion) {
-    if (sinceVersion === treeVersion) return { added: [], removed: [] }
-    if (sinceVersion > treeVersion || sinceVersion < 1) return null
-    if (treeVersions.size > 0) {
-      const oldest = treeVersions.keys().next().value
-      if (sinceVersion < oldest - 1) return null
-    }
     const last = new Map()
     for (const [version, change] of treeVersions) {
       if (version <= sinceVersion) continue
@@ -1218,16 +1240,39 @@ export function createBridge(options = {}) {
     return build
   }
 
-  function writeTree(client, text) {
-    if (Buffer.byteLength(text) > SSE_PENDING_LIMIT) {
-      text = `event: tree-fetch\ndata: ${JSON.stringify({ start: treeStart, version: treeVersion })}\n\n`
+  function treeEventFor(tree, shape, since) {
+    const oldest = treeVersions.keys().next().value ?? treeVersion
+    const delta = since !== null && since >= Math.max(1, oldest - 1) && since < treeVersion
+    const key = delta ? since : shape
+    if (!treeEvents.has(key)) {
+      let text
+      if (delta) {
+        const { added, removed } = treeFilesSince(since)
+        if (added.length || removed.length) text = treeDeltaEvent(tree.root, added, removed, treeVersion, treeStart)
+      } else {
+        text = treeEvent(tree, null, shape, treeVersion, treeStart)
+      }
+      treeEvents.set(key, text === undefined ? null : Buffer.from(text))
     }
-    sseWriter.write(client, text)
-    treeClientVersion.set(client, treeVersion)
+    return treeEvents.get(key)
   }
 
-  function writeWholeTree(client, tree) {
-    writeTree(client, treeEvent(tree, null, folderClients.has(client) ? FOLDER_SHAPE : null, treeVersion, treeStart))
+  function writeTree(client, tree, since = null) {
+    treeClientVersion.set(client, treeVersion)
+    if (since === treeVersion) return
+    const shape = folderClients.has(client) ? FOLDER_SHAPE : null
+    const event = treeEventFor(tree, shape, since)
+    if (!event) return
+    const supportsFetch = treeFetchClients.has(client)
+    if (event.length <= SSE_PENDING_LIMIT || !supportsFetch) {
+      sseWriter.write(client, event, { allowLarge: !supportsFetch })
+      return
+    }
+    if (!treeFetchEvent) {
+      const text = `event: tree-fetch\ndata: ${JSON.stringify({ start: treeStart, version: treeVersion })}\n\n`
+      treeFetchEvent = Buffer.from(text)
+    }
+    sseWriter.write(client, treeFetchEvent)
   }
 
   function publishTree(current) {
@@ -1240,7 +1285,7 @@ export function createBridge(options = {}) {
       treeChangedAt = lastTreeAt
       lastFiles = current.files
       for (const client of clients) {
-        if (treeClients.has(client)) writeWholeTree(client, current)
+        if (treeClients.has(client)) writeTree(client, current)
       }
       return false
     }
@@ -1252,16 +1297,7 @@ export function createBridge(options = {}) {
     rememberTreeVersion(changes.added, changes.removed)
     for (const client of clients) {
       if (!treeClients.has(client)) continue
-      const known = treeClientVersion.get(client)
-      const changesSince = known === undefined ? null : treeFilesSince(known)
-      if (changesSince === null) {
-        writeWholeTree(client, current)
-        continue
-      }
-      treeClientVersion.set(client, treeVersion)
-      if (changesSince.added.length > 0 || changesSince.removed.length > 0) {
-        writeTree(client, treeDeltaEvent(current.root, changesSince.added, changesSince.removed, treeVersion, treeStart))
-      }
+      writeTree(client, current, treeClientVersion.get(client))
     }
     return true
   }
@@ -2090,7 +2126,8 @@ export function createBridge(options = {}) {
       const wantsFolders = String(req.headers.accept ?? '').includes(`shape=${FOLDER_SHAPE}`)
       const recent = lastTree && Date.now() - lastTreeAt <= TREE_REUSE_MS
       const reuse = recent || (wantsFolders && folderTreeReuseAllowed())
-      const tree = reuse ? lastTree : await startTreeRead()
+      if (!reuse) await startTreeRead()
+      const tree = lastTree
       if (stopped) {
         res.destroy()
         return
@@ -2140,6 +2177,17 @@ export function createBridge(options = {}) {
           ? String(req.headers['last-event-id']).trim()
           : String(url.searchParams.get('after') ?? '').trim()
       const wantsHistory = url.searchParams.get('history') === '1'
+      const wantsTree = url.searchParams.has('tree')
+      const wantsTreeFetch = wantsTree && url.searchParams.get('treeFetch') === '1'
+      const sinceText = url.searchParams.get('since')
+      function writeInitialTree() {
+        if (wantsTree && sinceText !== null && lastTree) writeTree(res, lastTree, treeSinceVersion(sinceText, treeStart))
+      }
+      if (wantsTree) {
+        if (url.searchParams.get('tree') === FOLDER_SHAPE) folderClients.add(res)
+        if (wantsTreeFetch) treeFetchClients.add(res)
+      }
+
       let visibleKeys
       function writeHistoryFrame(entry) {
         let data = entry.data
@@ -2153,46 +2201,26 @@ export function createBridge(options = {}) {
         }
         writeSseFrame(res, entry, data)
       }
-      if (lastEventId) {
-        if (eventResetNeeded(history, lastEventId, treeStart, nextId)) {
-          sseWriter.write(res, `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`)
-          for (const entry of history) writeHistoryFrame(entry)
-        } else {
-          const seq = readEventCursor(lastEventId, treeStart)
-          for (const entry of history) {
-            if (entry.seq > seq) writeHistoryFrame(entry)
-          }
-        }
-      } else if (wantsHistory) {
+      const reset = lastEventId && eventResetNeeded(history, lastEventId, treeStart, nextId)
+      if (reset) sseWriter.write(res, `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`)
+      if (wantsTreeFetch) writeInitialTree()
+      if (wantsHistory || lastEventId) {
+        const seq = reset || !lastEventId ? 0 : readEventCursor(lastEventId, treeStart)
         for (const entry of history) {
-          writeHistoryFrame(entry)
+          if (entry.seq > seq) writeHistoryFrame(entry)
         }
       }
+      if (!wantsTreeFetch) writeInitialTree()
 
       if (sseWriter.isDropped(res)) return
 
       clients.add(res)
-      if (url.searchParams.has('tree')) {
-        treeClients.add(res)
-        if (url.searchParams.get('tree') === FOLDER_SHAPE) folderClients.add(res)
-        const sinceText = url.searchParams.get('since')
-        if (sinceText !== null) {
-          const sinceVersion = treeSinceVersion(sinceText, treeStart)
-          const changes = sinceVersion === null ? null : treeFilesSince(sinceVersion)
-          if (changes === null) {
-            if (lastTree) writeWholeTree(res, lastTree)
-          } else {
-            treeClientVersion.set(res, treeVersion)
-            if ((changes.added.length > 0 || changes.removed.length > 0) && lastTree) {
-              writeTree(res, treeDeltaEvent(lastTree.root, changes.added, changes.removed, treeVersion, treeStart))
-            }
-          }
-        }
-      }
+      if (wantsTree) treeClients.add(res)
       req.on('close', () => {
         clients.delete(res)
         treeClients.delete(res)
         folderClients.delete(res)
+        treeFetchClients.delete(res)
       })
       return
     }
