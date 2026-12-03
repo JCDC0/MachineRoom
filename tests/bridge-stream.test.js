@@ -907,13 +907,26 @@ describe('the SSE pending limit', () => {
     expect(Buffer.byteLength(JSON.stringify(packTree(tree)))).toBeGreaterThan(SSE_PENDING_LIMIT)
     const { url, send } = await sourceBridge(SESSION_AGENT, { initialTree: tree, readTree: async () => tree })
     send(sessionLog('large-tree', 1, '{}\n'))
-    const first = await openSse(url, {}, '?history=1&tree=folders&treeFetch=1&since=abcdef:30')
-    cleanups.push(() => first.close())
-    const notice = await first.next(() => true, 2000)
-    expect(notice.event).toBe('tree-fetch')
-    const { status, body } = await getJson(`${url}/api/tree`, { headers: { Accept: FOLDER_SHAPE_ACCEPT } })
+    const stringify = JSON.stringify
+    const serializeTree = vi.fn()
+    const spy = vi.spyOn(JSON, 'stringify').mockImplementation((value, ...args) => {
+      if (value?.root === tree.root && value.full === true) serializeTree()
+      return stringify(value, ...args)
+    })
+    let first, notice
+    try {
+      first = await openSse(url, {}, '?history=1&tree=folders&treeFetch=1&since=abcdef:30')
+      cleanups.push(() => first.close())
+      const event = await first.next(() => true, 2000)
+      expect(event.event).toBe('tree-fetch')
+      notice = JSON.parse(event.data)
+      expect(serializeTree).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
+    const { status, body } = await getJson(`${url}/api/tree?at=${notice.start}:${notice.version}`, { headers: { Accept: FOLDER_SHAPE_ACCEPT } })
     expect(status).toBe(200)
-    expect(body).toMatchObject(JSON.parse(notice.data))
+    expect(body).toMatchObject(notice)
     expect(readFileList(body).files).toEqual(files)
     const frame = await first.next((event) => event.event === 'frame', 2000)
     expect(first.ended).toBe(false)
@@ -924,6 +937,102 @@ describe('the SSE pending limit', () => {
     const next = await resumed.next(() => true, 2000)
     expect(next.event).toBe('frame')
     expect(frameOf(next).payload.seq).toBe(2)
+    expect(resumed.ended).toBe(false)
+  })
+
+  it('serves the exact tree after later changes and expires it when its deltas leave history', async () => {
+    let tree = { root: 'project', files: ['a/math.js'], created: [] }
+    let changed
+    const { url } = await sourceBridge(SESSION_AGENT, {
+      initialTree: tree,
+      readTree: async () => tree,
+      watchProject: (_path, _options, listener) => {
+        changed = listener
+        return { on() {}, close() {} }
+      },
+      pollMs: 10,
+      treeBudgetMs: 10,
+    })
+    const page = await openSse(url, {}, '?tree=folders&treeFetch=1&since=0')
+    cleanups.push(() => page.close())
+    const initial = JSON.parse((await page.next()).data)
+    const options = { headers: { Accept: FOLDER_SHAPE_ACCEPT } }
+    const at = `${url}/api/tree?at=${initial.start}:${initial.version}`
+    for (const dir of ['b', 'c', 'd', 'e', 'f']) {
+      tree = { ...tree, files: [`${dir}/math.js`] }
+      if (dir === 'b') changed('rename')
+      await page.next((item) => item.event === 'tree', 2000)
+      if (dir === 'e') {
+        const latest = await getJson(`${url}/api/tree`, options)
+        expect(readFileList(latest.body).files).toEqual(['e/math.js'])
+        const snapshot = await getJson(at, options)
+        expect(snapshot.status).toBe(200)
+        expect(snapshot.body).toMatchObject({ version: initial.version, start: initial.start })
+        expect(readFileList(snapshot.body).files).toEqual(['a/math.js'])
+      }
+    }
+    expect((await getJson(at, options)).status).toBe(410)
+    expect((await getJson(`${url}/api/tree?at=abcdef:${initial.version + 5}`, options)).status).toBe(410)
+  })
+
+  it.each([
+    { historyMiB: 2, pendingMiB: 0 },
+    { historyMiB: 1, pendingMiB: 1 },
+  ])('keeps a slow reconnect with a large tree, $historyMiB MiB of replay and $pendingMiB MiB queued', async ({ historyMiB, pendingMiB }) => {
+    const mib = 1024 * 1024
+    const files = Array.from({ length: 30000 }, (_, i) => `src/${String(i).padStart(5, '0')}-${'\u00e9'.repeat(115)}.js`)
+    const tree = { root: 'project', files, created: [] }
+    const size = Buffer.byteLength(JSON.stringify(packTree(tree)))
+    expect(size + mib + 1024).toBeLessThan(SSE_PENDING_LIMIT)
+    expect(size + (historyMiB + pendingMiB) * mib).toBeGreaterThan(SSE_PENDING_LIMIT)
+    const { url, send } = await sourceBridge(SESSION_AGENT, { initialTree: tree, readTree: async () => tree })
+    const first = await openSse(url)
+    cleanups.push(() => first.close())
+    send(sessionLog('slow-tree', 1, 'first\n'))
+    const cursor = await first.next((item) => item.event === 'frame')
+    const history = 'x'.repeat(historyMiB * mib) + '\n'
+    send(sessionLog('slow-tree', 2, history))
+    await first.next((item) => item.event === 'frame')
+    first.close()
+    const query = '?tree=folders&treeFetch=1&since=0'
+    const flushHeaders = ServerResponse.prototype.flushHeaders
+    const spy = vi.spyOn(ServerResponse.prototype, 'flushHeaders').mockImplementation(function () {
+      flushHeaders.call(this)
+      if (this.req.url !== `/events${query}`) return
+      let bytes = pendingMiB * mib
+      const write = this.write.bind(this)
+      const pretendPending = () => Object.defineProperty(this, 'writableLength', { configurable: true, value: bytes })
+      pretendPending()
+      this.write = (chunk, ...args) => {
+        delete this.writableLength
+        try {
+          return write(chunk, ...args)
+        } finally {
+          bytes += Buffer.byteLength(chunk)
+          pretendPending()
+        }
+      }
+      queueMicrotask(() => {
+        delete this.writableLength
+        delete this.write
+      })
+    })
+    let resumed
+    try {
+      resumed = await openSse(url, { 'Last-Event-ID': cursor.id }, query)
+      cleanups.push(() => resumed.close())
+    } finally {
+      spy.mockRestore()
+    }
+    const next = (what, predicate) => resumed.next(predicate, 2000).catch((error) => {
+      throw new Error(`Waiting for ${what} on the reconnect.`, { cause: error })
+    })
+    expect((await next('the tree notice', () => true)).event).toBe('tree-fetch')
+    const replayed = frameOf(await next('history', (item) => item.event === 'frame'))
+    expect(replayed.payload.seq).toBe(2)
+    expect(replayed.payload.chunk).toHaveLength(history.length)
+    send(sessionLog('slow-tree', 3, 'live\n'))
+    expect(frameOf(await next('live output', (item) => item.event === 'frame')).payload.seq).toBe(3)
     expect(resumed.ended).toBe(false)
   })
 
