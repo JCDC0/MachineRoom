@@ -71,7 +71,7 @@ function rememberOutsidePath(agent, activity) {
   if (path === '') return
   const kind = OUTSIDE_KINDS.has(activity.tool) ? activity.tool : null
   if (!kind) return
-  agent.outsideCount += 1
+  if (activity.replayed !== true) agent.outsideCount += 1
   const index = agent.outsidePaths.findIndex((entry) => entry.path === path)
   if (index !== -1) agent.outsidePaths.splice(index, 1)
   agent.outsidePaths.unshift({ path, kind })
@@ -314,19 +314,19 @@ export function apply(state, activity) {
       agent.status = 'queued'
       agent.label = ''
       if (activity.session) rememberSession(agent, activity.session)
-      say(agent, 'queued', 'dim')
+      if (activity.replayed !== true) say(agent, 'queued', 'dim')
       break
     case 'run.start':
       selectRun(agent, runId)
       agent.status = 'working'
       agent.label = ''
-      agent.runs += 1
+      if (activity.replayed !== true) agent.runs += 1
       agent.startedAt = activity.time
       agent.endedAt = 0
       agent.startedBy = activity.startedBy ?? null
       if (activity.session) rememberSession(agent, activity.session)
       agent.error = null
-      say(agent, `run ${String(activity.runId).slice(0, 4)} started`, 'dim')
+      if (activity.replayed !== true) say(agent, `run ${String(activity.runId).slice(0, 4)} started`, 'dim')
       break
     case 'run.resume':
       if (runId !== agent.runId) break
@@ -360,7 +360,7 @@ export function apply(state, activity) {
         agent.label = activity.label
         agent.focus = focusFromOpenCalls(agent)
       }
-      say(agent, activity.label)
+      if (activity.replayed !== true) say(agent, activity.label)
       touches.forEach((touch) => applyTouch(state, selected ? agent : null, work.runWrites, touch, activity.replayed === true))
       rememberOutsidePath(agent, activity)
       if (touches.length > 0) {
@@ -378,7 +378,7 @@ export function apply(state, activity) {
         const label = activity.label ?? ended?.label ?? (selected ? agent.label : '')
         if (selected && activity.label && !newest) agent.label = activity.label
         if (selected && activity.error) agent.error = activity.error
-        say(agent, label ? `failed ${label}` : 'failed', 'error')
+        if (activity.replayed !== true) say(agent, label ? `failed ${label}` : 'failed', 'error')
         for (const touch of work?.calls.get(activity.id) ?? []) {
           const file = touch.kind === 'file' ? state.files.get(touch.path) : null
           if (file) file.failed = true
@@ -392,7 +392,7 @@ export function apply(state, activity) {
     }
     case 'error':
       agent.workByRun.get(runId)?.openCalls.clear()
-      say(agent, activity.text, 'error')
+      if (activity.replayed !== true) say(agent, activity.text, 'error')
       if (agent.runId !== null && runId !== agent.runId) break
       agent.status = 'error'
       agent.error = activity.text
@@ -419,11 +419,11 @@ export function apply(state, activity) {
       if (activity.ok) {
         agent.status = 'done'
         agent.label = 'done'
-        say(agent, 'DONE', 'done')
+        if (activity.replayed !== true) say(agent, 'DONE', 'done')
       } else {
         agent.status = 'error'
         agent.error = activity.error
-        say(agent, `FAILED ${activity.error ?? ''}`.trim(), 'error')
+        if (activity.replayed !== true) say(agent, `FAILED ${activity.error ?? ''}`.trim(), 'error')
       }
       agent.runWrites.clear()
       break

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { resetRunState } from '../src/Stage.jsx'
 import { makeTree } from '../src/model/paths.js'
 import { addAgents, apply, createState, latestOpenCall } from '../src/model/state.js'
 
@@ -35,6 +36,22 @@ const spawn = (runId, child, time) => ({
 const runEnd = (runId, ok, time) => ({ type: 'run.end', agent: 'opencode', runId, ok, error: ok ? null : 'failed', time, order: time })
 
 describe('two runs of one agent', () => {
+  it('keeps totals on reset and replay while rebuilding the active run', () => {
+    const state = createState(tree, agents)
+    const outside = { ...tool('r1', 2, 'unused'), touches: [], outside: true, outsidePath: '/outside/file' }
+    const activities = [start('r1', 1), outside]
+    activities.forEach((activity) => apply(state, activity))
+    const agent = state.agents.get('opencode')
+    expect(agent).toMatchObject({ runs: 1, outsideCount: 1 })
+    resetRunState(state)
+    activities.forEach((activity) => apply(state, { ...activity, replayed: true }))
+    expect(agent).toMatchObject({ runs: 1, outsideCount: 1, status: 'working', runId: 'r1', label: outside.label })
+    expect(agent.openCalls.has(outside.id)).toBe(true)
+    expect(agent.outsidePaths).toEqual([{ path: '/outside/file', kind: 'read' }])
+    activities.forEach((activity) => apply(state, activity))
+    expect(agent).toMatchObject({ runs: 2, outsideCount: 2 })
+  })
+
   it('rebuilds run state from replay without counting file touches twice', () => {
     const state = createState(tree, agents)
     const read = tool('r1', 2, 'src/a.js')
