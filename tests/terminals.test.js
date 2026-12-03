@@ -13,9 +13,41 @@ import {
   consoleRows,
   createTerminals,
 } from '../src/engine/terminals.js'
-import { createState } from '../src/model/state.js'
+import { apply, createState } from '../src/model/state.js'
+import { resetRunState } from '../src/Stage.jsx'
 
 const line = (text, tone = 'normal') => ({ text, tone })
+
+it('keeps terminal lines on reset and replay and appends new activities', () => {
+  vi.stubGlobal('document', {
+    createElement: () => ({
+      dataset: {}, style: {}, ownerDocument: { defaultView: { Element: class {} } },
+      append() {}, remove() {}, setAttribute() {},
+    }),
+  })
+  try {
+    const roster = [{ key: 'a', name: 'Alpha' }]
+    const state = createState({ files: [], dirs: [], created: [] }, roster)
+    const terminals = createTerminals(new Scene(), roster)
+    const activities = [
+      { type: 'run.start', agent: 'a', runId: 'r1', time: 1 },
+      { type: 'tool.start', agent: 'a', runId: 'r1', id: 't1', tool: 'read', label: 'read outside', touches: [], outside: true, outsidePath: '/outside/file', time: 2 },
+    ]
+    activities.forEach((activity) => apply(state, activity))
+    const agent = state.agents.get('a')
+    const first = agent.lines.slice()
+    expect(first.map((row) => row.text)).toEqual(['run r1 started', 'read outside'])
+    resetRunState(state)
+    activities.forEach((activity) => apply(state, { ...activity, replayed: true }))
+    terminals.note({ type: 'tool.start', agent: 'a', id: 'shell', tool: 'shell' }, 10)
+    expect(terminals.consoleFor('a', agent, 10).rows).toEqual(first)
+    activities.forEach((activity) => apply(state, activity))
+    expect(terminals.consoleFor('a', agent, 10).rows).toEqual([...first, ...first])
+    terminals.dispose()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
 
 it('shows the chip only while the terminal is open and visible', () => {
   vi.stubGlobal('document', {

@@ -6,7 +6,7 @@ The activity schema, how each agent reports tool calls, and the DOM contract.
 
 Every activity has `time` (ms since epoch), `agent` (key), `runId` and `order`.
 
-An activity with `replayed: true` rebuilds state without incrementing file read or write counts.
+An activity with `replayed: true` rebuilds live state without incrementing cumulative counts or appending terminal lines.
 
 | type | extra fields |
 | --- | --- |
