@@ -848,12 +848,12 @@ describe('the SSE pending limit', () => {
     const late = await openSse(url, {}, '?history=1')
     cleanups.push(() => late.close())
     const seen = []
-    for (let seq = 1; seq <= 12; seq += 1) {
+    for (let seq = 10; seq <= 12; seq += 1) {
       const event = await late.next((item) => item.event === 'frame' && frameOf(item).payload?.seq === seq, 15000)
       expect(frameOf(event).payload.chunk).toHaveLength(chunk.length)
       seen.push(frameOf(event).payload.seq)
     }
-    expect(seen).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    expect(seen).toEqual([10, 11, 12])
     expect(late.ended).toBe(false)
 
     send(sessionLog('late', 13, 'small'))
@@ -940,6 +940,14 @@ it('keeps a descriptor on the first retained frame of a finished run', () => {
   expect(history[0].visibleLane).toBe('coder')
   const pipeline = createPipeline({ agents: [], tree: { rootName: 'project', files: [], dirs: [] } })
   expect(pipeline.push(JSON.parse(history[0].data))).toEqual(expect.arrayContaining([expect.objectContaining({ agent: 'coder', type: 'tool.start' })]))
+})
+
+it('caps history bytes even when all entries are pinned', () => {
+  const data = JSON.stringify({ payload: { chunk: 'é'.repeat(512 * 1024) } })
+  const history = Array.from({ length: 5 }, () => ({ pinned: true, data }))
+  trimHistory(history, 1)
+  expect(history.length).toBe(3)
+  expect(history.reduce((sum, item) => sum + Buffer.byteLength(item.data), 0)).toBeLessThanOrEqual(4 * 1024 * 1024)
 })
 
 it('carries an unknown lane descriptor through parser flush', () => {
