@@ -942,6 +942,35 @@ describe('model list hardening', () => {
 
 
 describe('key slot origin approval', () => {
+  it('saves and refreshes both explicitly approved shared origins', async () => {
+    const { url, runsDir } = await startLaneBridge()
+    const first = endpointBody({ provider: 'Custom', baseUrl: 'https://first.example/v1', models: [] })
+    const second = endpointBody({ name: 'Other', provider: 'Custom', baseUrl: 'https://second.example/v1', models: [] })
+    expect((await post(url, '/api/endpoints', first)).status).toBe(200)
+    expect((await post(url, '/api/endpoints', { ...second, approveOrigin: true })).status).toBe(200)
+    const seen = []
+    const api = createEndpointsApi({ runsFolder: runsDir, readKey: async () => ['fake', 'credential'].join('-'), fetchImpl: async (address) => {
+      seen.push(new URL(address).origin)
+      return new Response(JSON.stringify({ data: [{ id: 'alpha' }] }), { status: 200 })
+    }, sendJson: () => {} })
+    for (const endpoint of [first, second]) {
+      expect((await post(url, '/api/endpoints', endpoint)).status).toBe(200)
+      expect(await api.refreshMissing(`${endpoint.name}/alpha`)).toBe(true)
+    }
+    expect(seen).toEqual(['https://first.example', 'https://second.example'])
+    expect((await post(url, '/api/endpoints', { ...first, baseUrl: 'https://third.example/v1' })).status).toBe(400)
+  })
+
+  it('saves upgraded records that already shared a slot across origins', async () => {
+    const { url, runsDir } = await startLaneBridge()
+    const first = endpointBody({ provider: 'Custom', baseUrl: 'https://first.example/v1' })
+    const second = endpointBody({ name: 'Other', provider: 'Custom', baseUrl: 'https://second.example/v1' })
+    saveEndpoints(runsDir, [first, second])
+    for (const endpoint of [first, second]) {
+      expect((await post(url, '/api/endpoints', endpoint)).status).toBe(200)
+    }
+  })
+
   it('requires approval to reuse a slot at a different origin or change its address', async () => {
     const { url } = await startLaneBridge()
     expect((await post(url, '/api/endpoints', endpointBody())).status).toBe(200)
