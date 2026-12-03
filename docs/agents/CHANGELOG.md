@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Quick setup writes a new key to a free numbered slot when its slot is shared with another endpoint, and a file that returns in a tree update cancels its pending removal (review 90 Findings 1 and 7; task P844).
 - The parser's file and folder lists are indexed sets: a partial tree update adds and removes files through `pipeline.applyDelta`, so delta files survive a reset and touch churn and removed files stop matching; evicting a learned path no longer rebuilds the base index; folder use counts are built only when a removal needs them; and a live reset no longer re-adds a lane the roster removed (P842b, P842c).
 - Review 89 fixes: a tree over 8 MB goes out as `tree-fetch` and the page reads it from `/api/tree`, a dropped slow stream resumes from its own cursor and keeps its run state, dropped queues and timers clear on close, and history bytes are counted once per frame (P839); the endpoint editor asks to approve a new origin and endpoints that share an approved key slot save again (P840); the archive takes the month folder's identity during verification and removes a created link by identity after a month rename (P841).
 - A full tree snapshot now replaces the live parser's file list, so deleted paths no longer resolve, and paths learned between snapshots cap at 2,000; a replay seek removes a lane found from a frame when it goes back before that frame and adds it when it jumps past (P818 Findings 5 and 7; task P836).
