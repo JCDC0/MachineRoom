@@ -92,7 +92,7 @@ it('applies each fetched tree with its following deltas while newer updates keep
     second.resolve(reply(packed('latest.js', 3)))
     await loading
     expect(fetchImpl).toHaveBeenCalledTimes(2)
-    expect(fetchImpl).toHaveBeenLastCalledWith(`${url}/api/tree`, expect.objectContaining({
+    expect(fetchImpl).toHaveBeenLastCalledWith(`${url}/api/tree?at=${start}%3A3`, expect.objectContaining({
       headers: { Accept: 'application/json; shape=folders' },
     }))
     expect(trees).toEqual([[1, true], [2, false], [3, true], [4, false]])
@@ -161,17 +161,26 @@ it('times out a stalled tree body and backs off on the live stream while frames 
   }
 })
 
-it('resolves the first basename frame after a tree notice against the fetched tree', async () => {
+it('resolves a held basename before the later tree that HTTP discovery would return', async () => {
   const start = '1234'
   const tree = makeTree({ root: 'project', files: ['old/math.js'] })
   const agents = [{ id: 'h1', key: 'hermes', name: 'Hermes', parser: 'hermes' }]
   const pipeline = createPipeline({ agents, tree })
   const snapshot = Promise.withResolvers()
+  const url = 'http://tree-before-frames'
   const activities = []
   const { link, source } = treeBridge({
-    url: 'http://tree-before-frames',
-    fetchImpl: () => snapshot.promise,
-    onTree: (update) => pipeline.replace(update.files),
+    url,
+    fetchImpl: async (path) => {
+      await snapshot.promise
+      return reply(path === `${url}/api/tree?at=${start}%3A1`
+        ? { start, version: 1, files: ['a/math.js'] }
+        : { start, version: 2, files: ['b/math.js'] })
+    },
+    onTree: (update) => {
+      if (update.full) pipeline.replace(update.files)
+      else pipeline.applyDelta(update.files, update.removed)
+    },
     onFrame: (frame) => activities.push(...pipeline.push(frame)),
   })
   try {
@@ -186,10 +195,11 @@ it('resolves the first basename frame after a tree notice against the fetched tr
         chunk: '  \u250a \ud83d\udcd6 read      math.js  1.2s\n',
       },
     })
-    snapshot.resolve(reply({ start, version: 1, files: ['new/math.js'] }))
+    source.receive('tree', { start, version: 2, removed: ['a/math.js'], files: ['b/math.js'] })
+    snapshot.resolve()
     await loading
     const call = activities.find((activity) => activity.type === 'tool.start')
-    expect(call?.touches).toEqual([{ path: 'new/math.js', mode: 'read', kind: 'file' }])
+    expect(call?.touches).toEqual([{ path: 'a/math.js', mode: 'read', kind: 'file' }])
   } finally {
     link.close()
   }
@@ -198,35 +208,149 @@ it('resolves the first basename frame after a tree notice against the fetched tr
 it.each([
   { cap: 'frame count', count: 2000, chunk: '' },
   { cap: 'UTF-8 bytes', count: 1, chunk: '\u00e9'.repeat(1024 * 1024) },
-])('reopens for a reset when the tree buffer passes its $cap cap', async ({ count, chunk }) => {
+])('finishes the tree read before reopening when the hold passes its $cap cap', async ({ count, chunk }) => {
   const start = '1234'
   const url = 'http://tree-overflow-' + count
   const seen = []
+  const snapshot = Promise.withResolvers()
   let signal
   vi.useFakeTimers()
   const { link, sources, source } = treeBridge({
     url,
     fetchImpl: (_, init) => {
       signal = init.signal
-      return new Promise(() => {})
+      return snapshot.promise
     },
+    onFrame: (frame) => seen.push(frame.id),
+  })
+  try {
+    const loading = source.receive('tree-fetch', { start, version: 1 })
+    for (let id = 1; id <= count; id += 1) source.receive('frame', { id, chunk }, `${start}:${id}`)
+    expect(source.readyState).toBe(0)
+    source.receive('frame', { id: count + 1, chunk })
+    expect(source.readyState).toBe(2)
+    expect(signal.aborted).toBe(false)
+    expect(seen).toEqual([])
+    snapshot.resolve(reply({ start, version: 1, files: ['new.js'] }))
+    await loading
+    await vi.advanceTimersByTimeAsync(1000)
+    const resumed = sources[1]
+    expect(resumed.url).toBe(`${url}/events?after=${start}%3A${count}&tree=folders&treeFetch=1&since=${start}:1`)
+    resumed.receive('frame', { id: count + 1 })
+    expect(seen).toEqual(Array.from({ length: count + 1 }, (_, i) => i + 1))
+  } finally {
+    link.close()
+    vi.useRealTimers()
+  }
+})
+
+it('finishes a reset tree under live output near the hold cap and keeps the longer reopen delay', async () => {
+  const url = 'http://tree-overflow-after-reset'
+  const start = '1234'
+  const seen = []
+  const reads = []
+  const history = 'x'.repeat(4 * 1024 * 1024 - 1024)
+  vi.useFakeTimers()
+  const { link, source, sources } = treeBridge({
+    url,
+    fetchImpl: (_, { signal }) => {
+      const body = Promise.withResolvers()
+      reads.push({ ...body, signal })
+      return body.promise
+    },
+    onTree: (tree) => seen.push(tree.version),
     onFrame: (frame) => seen.push(frame.id),
     onReset: () => seen.push('reset'),
   })
   try {
-    source.receive('tree-fetch', { start, version: 1 })
-    for (let id = 1; id <= count; id += 1) source.receive('frame', { id, chunk })
+    source.onopen()
+    const first = source.receive('tree-fetch', { start, version: 1 })
+    source.receive('frame', { id: 'skipped', chunk: history + 'x'.repeat(2048) }, `${start}:1`)
+    reads[0].resolve(reply({ start, version: 1, files: [] }))
+    await first
+    await vi.advanceTimersByTimeAsync(1000)
+    const reset = sources[1]
+    reset.onopen()
+    reset.receive('reset', { start })
+    const loading = reset.receive('tree-fetch', { start, version: 2 })
+    reset.receive('frame', { id: 'history', chunk: history }, `${start}:500`)
+    for (let i = 0; i < 4; i += 1) {
+      reset.receive('frame', { id: `live-${i}`, chunk: 'x'.repeat(512) }, `${start}:${501 + i}`)
+    }
+    expect(reset.readyState).toBe(2)
+    expect(reads[1].signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sources).toHaveLength(2)
+    expect(seen).toEqual([1, 'reset'])
+
+    reads[1].resolve(reply({ start, version: 2, files: ['reset.js'] }))
+    await loading
+    expect(seen).toEqual([1, 'reset', 2, 'history', 'live-0'])
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(sources).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sources[2].url).toBe(`${url}/events?after=${start}%3A501&tree=folders&treeFetch=1&since=${start}:2`)
+  } finally {
+    link.close()
+    vi.useRealTimers()
+  }
+})
+
+it('holds the version of a large inline update without dropping the first read', async () => {
+  const start = '1234'
+  const url = 'http://tree-overflow-inline'
+  const first = Promise.withResolvers()
+  const fetchImpl = vi.fn()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(reply({ start, version: 2, files: ['after.js'] }))
+  const seen = []
+  const { link, source } = treeBridge({
+    url, fetchImpl, onTree: (tree) => seen.push(tree.version), onFrame: (frame) => seen.push(frame.id),
+  })
+  try {
+    const loading = source.receive('tree-fetch', { start, version: 1 })
+    source.receive('frame', { id: 'before', chunk: 'x'.repeat(1024) })
+    source.receive('tree', { start, version: 2, files: ['x'.repeat(4 * 1024 * 1024 - 512)] })
+    source.receive('frame', { id: 'after' })
+    first.resolve(reply({ start, version: 1, files: ['before.js'] }))
+    await loading
+    expect(fetchImpl.mock.calls.map(([path]) => path)).toEqual([`${url}/api/tree?at=${start}%3A1`, `${url}/api/tree?at=${start}%3A2`])
+    expect(seen).toEqual([1, 'before', 2, 'after'])
     expect(source.readyState).toBe(0)
-    source.receive('frame', { id: count + 1, chunk })
-    expect(source.readyState).toBe(2)
-    expect(signal.aborted).toBe(true)
+  } finally {
+    link.close()
+  }
+})
+
+it.each([
+  { ok: false, status: 410 },
+  reply({ start: '1234', version: 2, files: ['ahead.js'] }),
+])('resets and drops the hold when the exact recovery snapshot is unavailable', async (answer) => {
+  const start = '1234'
+  const url = `http://tree-expired-${answer.ok}`
+  const seen = []
+  vi.useFakeTimers()
+  const { link, source, sources } = treeBridge({
+    url,
+    fetchImpl: vi.fn()
+      .mockResolvedValueOnce(answer)
+      .mockResolvedValueOnce(reply({ start, version: 2, files: ['current.js'] })),
+    onTree: (tree) => seen.push(tree.version),
+    onFrame: (frame) => seen.push(frame.id),
+    onReset: () => seen.push('reset'),
+  })
+  try {
+    const loading = source.receive('tree-fetch', { start, version: 1 })
+    source.receive('frame', { id: 'held' })
+    await loading
     expect(seen).toEqual([])
     await vi.advanceTimersByTimeAsync(1000)
     const resumed = sources[1]
-    expect(resumed.url).toBe(url + '/events?after=reset&tree=folders&treeFetch=1&since=0')
+    expect(resumed.url).toBe(`${url}/events?after=reset&tree=folders&treeFetch=1&since=0`)
     resumed.receive('reset', { start })
-    resumed.receive('frame', { id: count + 2 })
-    expect(seen).toEqual(['reset', count + 2])
+    await resumed.receive('tree-fetch', { start, version: 2 })
+    resumed.receive('frame', { id: 'replayed' })
+    expect(seen).toEqual(['reset', 2, 'replayed'])
   } finally {
     link.close()
     vi.useRealTimers()

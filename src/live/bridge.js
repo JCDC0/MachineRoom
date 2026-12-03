@@ -7,6 +7,17 @@ function readTreeStart(data) {
   return typeof data?.start === 'string' && data.start !== '' ? data.start : null
 }
 
+function treeNotice(event) {
+  try {
+    const data = JSON.parse(event.data)
+    const start = readTreeStart(data)
+    const version = readTreeVersion(data)
+    return start === null || version === null ? null : { start, version }
+  } catch {
+    return null
+  }
+}
+
 function rememberTreeStart(url, start) {
   if (start === null) treeStarts.delete(url)
   else treeStarts.set(url, start)
@@ -83,6 +94,18 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
     request.controller?.abort()
   }
 
+  function disconnect() {
+    const current = source
+    source = null
+    current?.close()
+  }
+
+  function scheduleOpen() {
+    if (closed) return
+    timer = setTimer(open, delay)
+    delay = Math.min(delay * 2, REOPEN_LIMIT)
+  }
+
   function applyTree(tree, start) {
     if (start !== null && start === bridgeStart && cursor !== null && tree.version <= cursor) return
     onTree(tree)
@@ -125,13 +148,30 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
 
   function bufferTreeEvent(request, type, event, notice) {
     if (type === 'frame' && request.frames === TREE_BUFFER_FRAMES) return false
-    if (request.bytes + event.data.length > TREE_BUFFER_BYTES) return false
-    const bytes = Math.max(1, byteEncoder.encode(event.data).byteLength)
+    const data = notice ? JSON.stringify(notice) : event.data
+    if (request.bytes + data.length > TREE_BUFFER_BYTES) return false
+    const bytes = Math.max(1, byteEncoder.encode(data).byteLength)
     if (request.bytes + bytes > TREE_BUFFER_BYTES) return false
     request.events.push({ type, event, notice, bytes })
     request.bytes += bytes
     if (type === 'frame') request.frames += 1
     return true
+  }
+
+  async function readRecoveryTree({ start, version }, signal) {
+    const target = `${url}/api/tree?at=${encodeURIComponent(`${start}:${version}`)}`
+    const response = await fetchImpl(target, { headers: { Accept: FOLDER_SHAPE_ACCEPT }, signal })
+    if (response.status === 410) return null
+    if (!response.ok) throw new Error(`${target} answered ${response.status}`)
+    return response.json()
+  }
+
+  function resetRecovery() {
+    cancelTreeFetch()
+    resetNeeded = true
+    disconnect()
+    onStatus('reconnecting')
+    scheduleOpen()
   }
 
   async function fetchTree(request) {
@@ -144,17 +184,16 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
     })
     let tree
     try {
-      const raw = await Promise.race([
-        getJson(fetchImpl, `${url}/api/tree`, {
-          headers: { Accept: FOLDER_SHAPE_ACCEPT },
-          signal: controller.signal,
-        }),
-        aborted,
-      ])
+      const raw = await Promise.race([readRecoveryTree(request, controller.signal), aborted])
       if (pendingTree !== request) return
       const version = readTreeVersion(raw)
+      const start = readTreeStart(raw)
+      if (raw === null || (start !== null && start !== request.start) || version > request.version) {
+        resetRecovery()
+        return
+      }
       tree = readFileList(raw)
-      if (readTreeStart(raw) !== request.start || version === null || version < request.version || tree.error) throw new Error('The bridge sent an invalid recovery tree.')
+      if (start !== request.start || version !== request.version || tree.error) throw new Error('The bridge sent an invalid recovery tree.')
     } catch {
       if (pendingTree !== request) return
       request.controller = null
@@ -184,6 +223,8 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
       }
     }
     pendingTree = null
+    if (source === null) scheduleOpen()
+    else delay = REOPEN_START
   }
 
   function open() {
@@ -192,33 +233,28 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
     const openedWith = resetNeeded ? '&since=0' : treeCursor()
     const after = resetNeeded ? 'after=reset' : lastId === null ? 'history=1' : `after=${encodeURIComponent(lastId)}`
     const current = new EventSourceImpl(`${url}/events?${after}&tree=${FOLDER_SHAPE}&treeFetch=1${openedWith}`)
+    let opened = false
     source = current
     current.onopen = () => {
       if (source !== current) return
-      delay = REOPEN_START
+      opened = true
       onStatus('live')
-    }
-    function reopen() {
-      if (source !== current) return
-      source = null
-      current.close()
-      timer = setTimer(open, delay)
-      delay = Math.min(delay * 2, REOPEN_LIMIT)
     }
     current.onerror = () => {
       if (closed || timer !== null || source !== current) return
-      const recovering = pendingTree !== null
-      cancelTreeFetch()
       const disconnected = current.readyState === 2
       onStatus(disconnected ? 'disconnected' : 'reconnecting')
-      if (disconnected || recovering || resetNeeded || openedWith !== treeCursor()) reopen()
+      if (pendingTree) {
+        disconnect()
+      } else if (disconnected || resetNeeded || openedWith !== treeCursor()) {
+        if (opened && !resetNeeded) delay = REOPEN_START
+        disconnect()
+        scheduleOpen()
+      }
     }
-    function bufferOrReset(type, event, notice) {
-      if (bufferTreeEvent(pendingTree, type, event, notice)) return
-      cancelTreeFetch()
-      resetNeeded = true
+    function pauseForTree() {
+      disconnect()
       onStatus('reconnecting')
-      reopen()
     }
     current.addEventListener('reset', (event) => {
       if (source !== current) return
@@ -234,31 +270,30 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
     })
     current.addEventListener('frame', (event) => {
       if (source !== current) return
-      if (pendingTree) bufferOrReset('frame', event)
-      else deliverFrame(event)
+      if (pendingTree) {
+        if (!bufferTreeEvent(pendingTree, 'frame', event)) pauseForTree()
+      } else {
+        deliverFrame(event)
+      }
     })
     current.addEventListener('tree', (event) => {
       if (source !== current) return
-      if (pendingTree) bufferOrReset('tree', event)
-      else deliverTree(event)
+      if (!pendingTree) {
+        deliverTree(event)
+      } else if (!bufferTreeEvent(pendingTree, 'tree', event)) {
+        const notice = treeNotice(event)
+        if (!notice || !bufferTreeEvent(pendingTree, 'tree-fetch', null, notice)) pauseForTree()
+      }
     })
     current.addEventListener('tree-fetch', (event) => {
       if (source !== current) return
-      let data
-      try {
-        data = JSON.parse(event.data)
-      } catch {
-        return
-      }
-      const start = readTreeStart(data)
-      const version = readTreeVersion(data)
-      if (start === null || version === null || !needsTree(start, version)) return
+      const notice = treeNotice(event)
+      if (!notice || !needsTree(notice.start, notice.version)) return
       if (pendingTree) {
-        bufferOrReset('tree-fetch', event, { start, version })
+        if (!bufferTreeEvent(pendingTree, 'tree-fetch', null, notice)) pauseForTree()
         return
       }
-      if (treeCursor() === '') cursor = 0
-      pendingTree = { start, version, events: [], bytes: 0, frames: 0, delay: REOPEN_START, timer: null, controller: null }
+      pendingTree = { ...notice, events: [], bytes: 0, frames: 0, delay: REOPEN_START, timer: null, controller: null }
       return fetchTree(pendingTree)
     })
     current.addEventListener('change', (event) => {
@@ -281,8 +316,7 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
       cancelTreeFetch()
       if (timer !== null) clearTimer(timer)
       timer = null
-      source?.close()
-      source = null
+      disconnect()
     },
   }
 }
