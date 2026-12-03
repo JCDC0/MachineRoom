@@ -1,5 +1,5 @@
-import { constants, readdirSync, readFileSync } from 'node:fs'
-import { copyFile, link, lstat, mkdir, readdir, realpath, stat, unlink, utimes } from 'node:fs/promises'
+import { readdirSync, readFileSync } from 'node:fs'
+import { link, lstat, mkdir, open, readdir, realpath, stat, unlink, utimes } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { WORKTREES_FOLDER } from '../src/briefs/run.js'
 import { isHolderAlive, readLaneLock } from '../scripts/lane-lock.mjs'
@@ -823,13 +823,13 @@ async function verifyDestinationInArchive(destination, realArchiveDir, realpathF
  */
 export async function moveFileSafe(source, destination, options = {}) {
   const linkFn = typeof options.linkFn === 'function' ? options.linkFn : link
-  const copyFileFn = typeof options.copyFileFn === 'function' ? options.copyFileFn : copyFile
   const unlinkFn = typeof options.unlinkFn === 'function' ? options.unlinkFn : unlink
   const lstatFn = typeof options.lstatFn === 'function' ? options.lstatFn : lstat
   const utimesFn = typeof options.utimesFn === 'function' ? options.utimesFn : utimes
   const realpathFn = typeof options.realpathFn === 'function' ? options.realpathFn : realpath
   const realArchiveDir = typeof options.realArchiveDir === 'string' ? options.realArchiveDir : ''
   const verifySource = options.verifySource
+  const expectedDir = options.expectedDir
 
   const info = verifySource ? await verifySource() : await lstatFn(source)
   if (!info.isFile()) {
@@ -844,19 +844,51 @@ export async function moveFileSafe(source, destination, options = {}) {
     if (!NO_HARDLINK_CODES.has(error?.code)) throw error
   }
 
-  if (!linked) {
-    await copyFileFn(source, destination, constants.COPYFILE_EXCL)
-  }
-
+  let created = linked ? info : null
   try {
+    if (!linked) {
+      const target = await open(destination, 'wx')
+      try {
+        created = await target.stat()
+        const input = await open(source, 'r')
+        try {
+          const buffer = Buffer.allocUnsafe(64 * 1024)
+          for (;;) {
+            const { bytesRead } = await input.read(buffer, 0, buffer.length, null)
+            if (bytesRead === 0) break
+            let offset = 0
+            while (offset < bytesRead) {
+              const { bytesWritten } = await target.write(buffer, offset, bytesRead - offset)
+              if (bytesWritten === 0) throw new Error('Archive copy failed.')
+              offset += bytesWritten
+            }
+          }
+        } finally { await input.close() }
+      } finally { await target.close() }
+    }
+    const first = await lstatFn(destination)
+    if (!first.isFile() || first.dev !== created.dev || first.ino !== created.ino) throw archiveChangedError()
+    if (expectedDir) {
+      const currentDir = await stat(dirname(destination))
+      if (currentDir.dev !== expectedDir.dev || currentDir.ino !== expectedDir.ino) throw archiveChangedError()
+    }
     await verifyDestinationInArchive(destination, realArchiveDir, realpathFn)
     if (!linked) {
       await utimesFn(destination, info.atime, info.mtime)
     }
     if (verifySource) await verifySource()
+    const current = await lstatFn(destination)
+    if (current.dev !== created.dev || current.ino !== created.ino) throw archiveChangedError()
+    if (expectedDir) {
+      const currentDir = await stat(dirname(destination))
+      if (currentDir.dev !== expectedDir.dev || currentDir.ino !== expectedDir.ino) throw archiveChangedError()
+    }
     await unlinkFn(source)
   } catch (error) {
-    await unlinkFn(destination).catch(() => {})
+    try {
+      const current = await lstatFn(destination)
+      if (created && current.dev === created.dev && current.ino === created.ino) await unlinkFn(destination)
+    } catch {}
     throw error
   }
 }
@@ -879,6 +911,8 @@ export async function applyStorageArchive(options = {}) {
     platform: options.platform ?? process.platform,
     realpathFn: options.realpathFn,
   })
+  const monthIdentities = new Map()
+  for (const [month, dir] of verifiedMonthDirs) monthIdentities.set(month, await stat(dir))
   const moved = []
   for (const item of toMove) {
     const month = item.archiveDir.slice(`${ARCHIVE_DIR_NAME}/`.length)
@@ -898,9 +932,9 @@ export async function applyStorageArchive(options = {}) {
     try {
       await moveFileSafe(item.source, destination, {
         linkFn: options.linkFn,
-        copyFileFn: options.copyFileFn,
         realpathFn: options.realpathFn,
         realArchiveDir,
+        expectedDir: monthIdentities.get(month),
         verifySource,
       })
     } catch (error) {

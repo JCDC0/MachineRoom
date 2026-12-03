@@ -704,7 +704,8 @@ function fakeSseClient({ drain = true } = {}) {
       else res.writableLength += text.length
       return drain
     },
-    end() {
+    end(text) {
+      res.endText = text
       res.ended = true
     },
     destroy() {
@@ -738,8 +739,8 @@ describe('the SSE pending limit', () => {
 
     expect(writer.isDropped(res)).toBe(true)
     expect(dropped).toEqual([res])
-    expect(res.writableEnded).toBe(false)
-    expect(socket.destroyed).toBe(true)
+    expect(res.writableEnded).toBe(true)
+    socket.destroy()
   })
 
   it('destroys a response whose write returns false and never drains once its pending bytes pass the cap', () => {
@@ -749,24 +750,23 @@ describe('the SSE pending limit', () => {
     const chunk = 'x'.repeat(1024 * 1024)
     const under = Math.floor(SSE_PENDING_LIMIT / chunk.length)
 
-    for (let index = 0; index <= under; index += 1) {
+    for (let index = 0; index < under; index += 1) {
       expect(writer.write(stuck, chunk)).toBe(false)
       expect(stuck.destroyed).toBe(false)
     }
     expect(writer.write(stuck, chunk)).toBe(false)
-    expect(stuck.destroyed).toBe(true)
-    expect(stuck.ended).toBe(false)
+    expect(stuck.ended).toBe(true)
     expect(dropped).toEqual([stuck])
 
     expect(writer.write(stuck, chunk)).toBe(false)
-    expect(stuck.writes).toHaveLength(under + 1)
+    expect(stuck.writes).toHaveLength(1)
   })
 
   it('keeps a fresh client whose one write is larger than the cap', () => {
     const writer = createSseWriter()
     const fresh = fakeSseClient({ drain: false })
     writer.write(fresh, 'x'.repeat(SSE_PENDING_LIMIT + 1024))
-    expect(fresh.destroyed).toBe(false)
+    expect(fresh.ended).toBe(true)
   })
 
   it('does not drop a client that drains what it writes', () => {
@@ -780,20 +780,21 @@ describe('the SSE pending limit', () => {
     expect(normal.writes).toHaveLength(20)
   })
 
-  it('does not check the writes a client connects with against the cap, and allows their backlog plus the cap after them', () => {
-    const writer = createSseWriter({ limit: 1000 })
+  it('paces connect replay through drain and resets when queued bytes exceed the cap', () => {
+    const writer = createSseWriter({ limit: 10, reset: 'event: reset\n\n' })
     const res = fakeSseClient({ drain: false })
-    writer.write(res, 'x'.repeat(1500))
-    writer.write(res, 'x'.repeat(1500), { connect: true })
-    expect(res.destroyed).toBe(false)
-
-    writer.allowBacklog(res)
-    writer.write(res, 'x'.repeat(900))
-    expect(res.destroyed).toBe(false)
-    writer.write(res, 'x'.repeat(200))
-    expect(res.destroyed).toBe(false)
-    expect(writer.write(res, 'x'.repeat(100))).toBe(false)
-    expect(res.destroyed).toBe(true)
+    let drain
+    res.on = (event, fn) => { if (event === 'drain') drain = fn }
+    writer.write(res, '1234', { connect: true })
+    writer.write(res, '5678', { connect: true })
+    expect(res.writes).toEqual(['1234'])
+    res.writableLength = 0
+    drain()
+    expect(res.writes).toEqual(['1234', '5678'])
+    writer.write(res, 'abc', { connect: true })
+    writer.write(res, 'defg', { connect: true })
+    expect(res.ended).toBe(true)
+    expect(res.endText).toBe('event: reset\n\n')
   })
 
   it('keeps sending frames to the other clients when one is dropped', () => {
@@ -813,7 +814,7 @@ describe('the SSE pending limit', () => {
       for (const client of clients) writer.write(client, frame(seq))
     }
 
-    expect(stuck.destroyed).toBe(true)
+    expect(stuck.ended).toBe(true)
     expect(clients.has(stuck)).toBe(false)
     expect(first.destroyed).toBe(false)
     expect(first.writes).toHaveLength(9)

@@ -939,3 +939,28 @@ describe('model list hardening', () => {
     expect(cancelled).toBe(true)
   })
 })
+
+
+describe('key slot origin approval', () => {
+  it('requires approval to reuse a slot at a different origin or change its address', async () => {
+    const { url } = await startLaneBridge()
+    expect((await post(url, '/api/endpoints', endpointBody())).status).toBe(200)
+    const other = endpointBody({ name: 'Other', provider: 'Custom', baseUrl: 'https://other.example/v1' })
+    expect((await post(url, '/api/endpoints', other)).status).toBe(400)
+    expect((await post(url, '/api/endpoints', { ...other, approveOrigin: true })).status).toBe(200)
+    expect((await post(url, '/api/endpoints', { ...other, baseUrl: 'https://third.example/v1' })).status).toBe(400)
+  })
+
+  it('does not send a key during refresh or discovery when the stored origin differs', async () => {
+    const runsDir = makeTempDir('mr-origin-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    saveEndpoints(runsDir, [{ ...endpointBody({ provider: 'Custom', baseUrl: 'https://other.example/v1' }), approvedOrigin: 'https://approved.example' }])
+    let calls = 0
+    const answers = []
+    const api = createEndpointsApi({ runsFolder: runsDir, readKey: async () => ['fake', 'credential'].join('-'), fetchImpl: async () => { calls += 1 }, sendJson: (_req, _res, status) => answers.push(status) })
+    expect(await api.refreshMissing('Work/alpha')).toBe(false)
+    await api.handle({ method: 'GET', headers: {} }, {}, new URL('http://localhost/api/endpoints/Work/models'))
+    expect(answers).toEqual([400])
+    expect(calls).toBe(0)
+  })
+})

@@ -548,41 +548,53 @@ export function eventResetNeeded(history, lastEventId, start, latestSeq) {
 
 export const SSE_PENDING_LIMIT = 8 * 1024 * 1024
 
-export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null } = {}) {
+export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null, reset = '' } = {}) {
   const dropped = new WeakSet()
-  const allowances = new WeakMap()
+  const states = new WeakMap()
 
   function drop(res) {
     if (!res || dropped.has(res)) return
     dropped.add(res)
+    states.delete(res)
     if (typeof onDrop === 'function') onDrop(res)
     try {
-      res.destroy()
-    } catch {}
-  }
-
-  function write(res, text, { connect = false } = {}) {
-    if (!res || dropped.has(res)) return false
-    if (!connect && (res.writableLength ?? 0) > (allowances.get(res) ?? limit)) {
-      drop(res)
-      return false
-    }
-    let ok = true
-    try {
-      ok = res.write(text) !== false
+      res.end(typeof reset === 'function' ? reset() : reset)
+      setTimeout(() => res.destroy?.(), SOCKET_DRAIN_MS).unref?.()
     } catch {
-      drop(res)
+      res.destroy?.()
+    }
+  }
+
+  function flush(res, state) {
+    state.blocked = false
+    while (state.queue.length && !dropped.has(res)) {
+      const text = state.queue.shift()
+      state.bytes -= Buffer.byteLength(text)
+      try {
+        if (!res.write(text)) { state.blocked = true; break }
+      } catch { drop(res); return }
+    }
+  }
+
+  function write(res, text) {
+    if (!res || dropped.has(res)) return false
+    let state = states.get(res)
+    if (!state) {
+      state = { queue: [], bytes: 0, blocked: false }
+      states.set(res, state)
+      res.on?.('drain', () => flush(res, state))
+    }
+    const bytes = Buffer.byteLength(text)
+    if ((res.writableLength ?? 0) + state.bytes + bytes > limit) { drop(res); return false }
+    if (state.blocked) {
+      state.queue.push(text)
+      state.bytes += bytes
       return false
     }
-    return ok
+    try { state.blocked = !res.write(text); return !state.blocked } catch { drop(res); return false }
   }
 
-  function allowBacklog(res) {
-    if (!res || dropped.has(res)) return
-    allowances.set(res, (res.writableLength ?? 0) + limit)
-  }
-
-  return { write, allowBacklog, drop, isDropped: (res) => !res || dropped.has(res) }
+  return { write, drop, isDropped: (res) => !res || dropped.has(res) }
 }
 
 export function trimHistory(history, now = Date.now) {
@@ -1046,6 +1058,7 @@ export function createBridge(options = {}) {
   const folderClients = new WeakSet()
   const treeClients = new WeakSet()
   const sseWriter = createSseWriter({
+    reset: () => `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`,
     onDrop: (res) => {
       clients.delete(res)
       treeClients.delete(res)
@@ -1098,7 +1111,7 @@ export function createBridge(options = {}) {
   let maskTimer = null
   let parserByAgentId = new Map()
 
-  function writeSseFrame(res, entry, options, data = entry.data) {
+  function writeSseFrame(res, entry, data = entry.data) {
     sseWriter.write(res, `id: ${entry.id}\nevent: frame\ndata: ${data}\n\n`, options)
   }
 
@@ -2110,11 +2123,11 @@ export function createBridge(options = {}) {
             data = JSON.stringify(frame)
           }
         }
-        writeSseFrame(res, entry, { connect: true }, data)
+        writeSseFrame(res, entry, data)
       }
       if (lastEventId) {
         if (eventResetNeeded(history, lastEventId, treeStart, nextId)) {
-          sseWriter.write(res, `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`, { connect: true })
+          sseWriter.write(res, `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`)
           for (const entry of history) writeHistoryFrame(entry)
         } else {
           const seq = readEventCursor(lastEventId, treeStart)
@@ -2142,14 +2155,14 @@ export function createBridge(options = {}) {
             if (changes !== null) {
               treeClientVersion.set(res, treeVersion)
               if ((changes.added.length > 0 || changes.removed.length > 0) && lastTree) {
-                sseWriter.write(res, treeDeltaEvent(lastTree.root, changes.added, changes.removed, treeVersion, treeStart), { connect: true })
+                sseWriter.write(res, treeDeltaEvent(lastTree.root, changes.added, changes.removed, treeVersion, treeStart))
               }
             } else if (lastTree) {
-              sseWriter.write(res, treeEvent(lastTree, null, folderClients.has(res) ? FOLDER_SHAPE : null, treeVersion, treeStart), { connect: true })
+              sseWriter.write(res, treeEvent(lastTree, null, folderClients.has(res) ? FOLDER_SHAPE : null, treeVersion, treeStart))
               treeClientVersion.set(res, treeVersion)
             }
           } else if (lastTree) {
-            sseWriter.write(res, treeEvent(lastTree, null, folderClients.has(res) ? FOLDER_SHAPE : null, treeVersion, treeStart), { connect: true })
+            sseWriter.write(res, treeEvent(lastTree, null, folderClients.has(res) ? FOLDER_SHAPE : null, treeVersion, treeStart))
             treeClientVersion.set(res, treeVersion)
           }
         }
@@ -2159,7 +2172,6 @@ export function createBridge(options = {}) {
         treeClients.delete(res)
         folderClients.delete(res)
       })
-      sseWriter.allowBacklog(res)
       return
     }
 
