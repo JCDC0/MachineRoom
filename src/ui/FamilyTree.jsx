@@ -6,7 +6,7 @@ import { agentTasks } from '../model/liveTasks.js'
 import AutocompactInput from './AutocompactInput.jsx'
 import { Chip, HoverCard, IconButton, Menu, Row, Switch } from './controls.jsx'
 import { useDialogFocus } from './dialogFocus.js'
-import { subscribeToNotices } from './panels/notices.js'
+import { createNoticeBatcher, subscribeToNotices } from './panels/notices.js'
 import {
   DIRECT_HARNESS,
   DIRECT_KEY_PROBLEM,
@@ -706,6 +706,8 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   const [cardDismiss, setCardDismiss] = useState({})
   const [, setDayTick] = useState(0)
   const headerRef = useRef(null)
+  const readsRef = useRef({ client, next: 0, applied: {} })
+  if (readsRef.current.client !== client) readsRef.current = { client, next: 0, applied: {} }
 
   useDialogFocus(Boolean(confirm), { containerRef: confirmRef })
 
@@ -733,7 +735,9 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     }
   }, [client, canFamily])
 
-  async function refresh(initial = false, isCurrent = () => true) {
+  async function refresh(initial = false, isCurrent = () => true, orchestratorOnly = false) {
+    const reads = readsRef.current
+    const id = ++reads.next
     const jobs = [
       ['the agents list', () => client.family?.(), setFamily],
       ['the lanes', () => client.lanes?.(), setLanes],
@@ -741,20 +745,44 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       ['the harnesses', () => client.harnesses?.(), setHarnesses],
       ['the orchestrators', () => client.orchestrators?.(), setOrchestrators],
     ]
+    if (orchestratorOnly) jobs.splice(0, 4)
     if (initial) jobs.push(['the models', () => client.models?.(), setModels])
     const results = await Promise.allSettled(jobs.map(async ([, read]) => read()))
-    if (!isCurrent()) return
+    if (!isCurrent() || readsRef.current !== reads) return
     results.forEach((result, index) => {
+      const kind = jobs[index][0]
+      if ((reads.applied[kind] ?? 0) > id) return
+      reads.applied[kind] = id
       if (result.status === 'fulfilled' && result.value && typeof result.value === 'object') {
         jobs[index][2](result.value)
       }
     })
-    const failed = results.findIndex((result) => result.status === 'rejected')
-    setReadError(failed === -1 ? null : { source: jobs[failed][0], detail: messageOf(results[failed].reason) })
+    if ((reads.applied.error ?? 0) < id) {
+      reads.applied.error = id
+      const failed = results.findIndex((result) => result.status === 'rejected')
+      setReadError(failed === -1 ? null : { source: jobs[failed][0], detail: messageOf(results[failed].reason) })
+    }
   }
 
   useEffect(() => {
-    return subscribeToNotices(client, ['orchestrator', 'family', 'agents', 'harnesses'], () => refresh())
+    if (typeof client?.subscribe !== 'function') return undefined
+    let active = true
+    let roster = false
+    const batcher = createNoticeBatcher(() => {
+      const orchestratorOnly = !roster
+      roster = false
+      refresh(false, () => active, orchestratorOnly)
+    })
+    const unsubscribe = client.subscribe((event) => {
+      if (['family', 'agents', 'harnesses'].includes(event?.topic)) roster = true
+      else if (event?.topic !== 'orchestrator') return
+      batcher.schedule()
+    })
+    return () => {
+      active = false
+      batcher.cancel()
+      unsubscribe?.()
+    }
   }, [client])
 
   useEffect(() => {

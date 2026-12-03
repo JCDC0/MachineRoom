@@ -234,6 +234,86 @@ describe('FamilyTree rows', () => {
       expect(client.liveRuns).toHaveBeenCalledTimes(2)
     })
   })
+  it('reads only orchestrators for separated progress notices', async () => {
+    const { client } = makeClient()
+    const listeners = new Set()
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    for (const key of ['family', 'lanes', 'harnesses', 'orchestrators']) client[key] = vi.fn(client[key])
+    client.laneBackups = vi.fn().mockResolvedValue({})
+    await withDom(async ({ root }) => {
+      await mount(root, client)
+      for (const key of ['family', 'lanes', 'harnesses', 'orchestrators', 'laneBackups']) client[key].mockClear()
+      for (let i = 0; i < 2; i += 1) {
+        await act(async () => {
+          listeners.forEach((fn) => fn({ topic: 'orchestrator' }))
+          await new Promise((resolve) => setTimeout(resolve, 120))
+        })
+      }
+      expect(client.orchestrators).toHaveBeenCalledTimes(2)
+      for (const key of ['family', 'lanes', 'harnesses', 'laneBackups']) expect(client[key]).not.toHaveBeenCalled()
+    })
+  })
+
+  it('keeps newer roster and orchestrator results when older reads finish later', async () => {
+    const { client } = makeClient()
+    const listeners = new Set()
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    client.family = async () => ({
+      ...FAMILY,
+      nodes: FAMILY.nodes.map((node) => node.id === 'orchestrator' ? { ...node, id: 'session:lead', kind: 'session', label: 'Session' } : node.id === 'opencode' ? { ...node, parent: 'session:lead', createdBy: 'orchestrator' } : node),
+    })
+    await withDom(async ({ container, root }) => {
+      await mount(root, client)
+      let finishOldFamily
+      let finishOldOrchestrators
+      client.family = vi.fn()
+        .mockImplementationOnce(() => new Promise((resolve) => { finishOldFamily = resolve }))
+        .mockResolvedValue({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'orchestrator' ? { ...node, id: 'session:lead', kind: 'session', label: 'Session' } : node.id === 'opencode' ? { ...node, parent: 'session:lead', label: 'New lane', createdBy: 'orchestrator' } : node) })
+      client.orchestrators = vi.fn()
+        .mockImplementationOnce(() => new Promise((resolve) => { finishOldOrchestrators = resolve }))
+        .mockResolvedValue([{ id: 'orchestrator', name: 'New lead' }])
+      const notice = async (topic) => {
+        await act(async () => {
+          listeners.forEach((fn) => fn({ topic }))
+          await new Promise((resolve) => setTimeout(resolve, 120))
+        })
+      }
+      await notice('family')
+      await notice('family')
+      expect(rowByLabel(container, 'New lane').textContent).toContain('New lead')
+      await act(async () => {
+        finishOldFamily({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'orchestrator' ? { ...node, id: 'session:lead', kind: 'session', label: 'Session' } : node.id === 'opencode' ? { ...node, parent: 'session:lead', label: 'Old lane', createdBy: 'orchestrator' } : node) })
+        finishOldOrchestrators([{ id: 'orchestrator', name: 'Old lead' }])
+      })
+      expect(rowByLabel(container, 'New lane').textContent).toContain('New lead')
+      expect(rowByLabel(container, 'Old lane')).toBeNull()
+    })
+  })
+
+  it('keeps a newer orchestrator result when an older roster finishes later', async () => {
+    const { client } = makeClient()
+    const listeners = new Set()
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'orchestrator' ? { ...node, id: 'session:lead', kind: 'session', label: 'Session' } : node.id === 'opencode' ? { ...node, parent: 'session:lead', createdBy: 'orchestrator' } : node) })
+    await withDom(async ({ container, root }) => {
+      await mount(root, client)
+      let finishOld
+      client.harnesses = () => new Promise((resolve) => { finishOld = resolve })
+      client.orchestrators = vi.fn()
+        .mockResolvedValueOnce([{ id: 'orchestrator', name: 'Old lead' }])
+        .mockResolvedValueOnce([{ id: 'orchestrator', name: 'New lead' }])
+      for (const topic of ['family', 'orchestrator']) {
+        await act(async () => {
+          listeners.forEach((fn) => fn({ topic }))
+          await new Promise((resolve) => setTimeout(resolve, 120))
+        })
+      }
+      expect(rowByLabel(container, 'OpenCode').textContent).toContain('New lead')
+      await act(async () => { finishOld(HARNESSES) })
+      expect(rowByLabel(container, 'OpenCode').textContent).toContain('New lead')
+    })
+  })
+
   it('shows one muted note below Agents when the family and lane reads fail', async () => {
     const { client } = makeClient()
     client.family = async () => {
