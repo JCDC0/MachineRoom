@@ -68,3 +68,50 @@ it('resets learned paths and folders while keeping the current tree', () => {
   expect(resolveKnown('staged.js', pipeline.context.files)).toBe('staged.js')
   expect(read(pipeline, 1, 'final.js')?.label).toBe('read retained/final.js')
 })
+
+it('keeps a delta file through a reset and 3000 later touches', () => {
+  const pipeline = makePipeline()
+  const path = 'added/only-delta.js'
+  pipeline.learn([path])
+  expect(read(pipeline, 1, 'only-delta.js')?.label).toBe(`read ${path}`)
+  pipeline.applyDelta([path], [])
+  pipeline.reset()
+  expect(read(pipeline, 1, 'only-delta.js')?.label).toBe(`read ${path}`)
+
+  pipeline.learn(Array.from({ length: 3000 }, (_, index) => `draft/file-${index}.txt`))
+  expect(read(pipeline, 2, 'only-delta.js')?.label).toBe(`read ${path}`)
+  expect(read(pipeline, 3, 'file-0.txt')?.label).toBe('read file-0.txt')
+})
+
+it('stops resolving a removed delta file in an active parser', () => {
+  const pipeline = makePipeline()
+  const path = 'added/only-delta.js'
+  const other = 'other/only-delta.js'
+  pipeline.warm()
+  pipeline.applyDelta([path])
+  expect(read(pipeline, 1, 'only-delta.js')?.label).toBe(`read ${path}`)
+  pipeline.learn([other, path])
+  expect(resolveKnown('only-delta.js', pipeline.context.files)).toBe('only-delta.js')
+
+  pipeline.applyDelta([], [path, files[0]])
+  expect(read(pipeline, 2, 'only-delta.js')?.label).toBe(`read ${other}`)
+  expect(read(pipeline, 3, 'file-0.js')?.label).toBe('read file-0.js')
+  expect(pipeline.context.dirs).not.toContain('added')
+  expect(pipeline.context.dirs).toContain('src')
+})
+
+it('evicts one learned path in under 20 ms with 40000 tree files', () => {
+  const base = Array.from({ length: 40000 }, (_, index) => `base/dir-${index}/file-${index}.js`)
+  const pipeline = createPipeline({ agents: [agent], tree: makeTree({ root: 'demo', files: base }) })
+  pipeline.warm()
+  pipeline.learn(Array.from({ length: 2000 }, (_, index) => `draft/file-${index}.txt`))
+
+  const started = performance.now()
+  pipeline.learn(['draft/new.txt'])
+  const elapsed = performance.now() - started
+
+  expect(elapsed).toBeLessThan(20)
+  expect(read(pipeline, 1, 'file-0.txt')?.label).toBe('read file-0.txt')
+  expect(read(pipeline, 2, 'new.txt')?.label).toBe('read draft/new.txt')
+  expect(read(pipeline, 3, 'file-0.js')?.label).toBe(`read ${base[0]}`)
+})

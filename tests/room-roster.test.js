@@ -3,11 +3,12 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createOpencodeSessionsReader } from '../server/opencode-sessions.js'
-import { familyTopOptions } from '../src/Stage.jsx'
+import { familyTopOptions, resetLive } from '../src/Stage.jsx'
 import { createRoom } from '../src/engine/room.js'
+import { createLivePlayer } from '../src/live/livePlayer.js'
 import { loadAgents } from '../src/live/source.js'
 import { makeTree } from '../src/model/paths.js'
-import { buildActivities } from '../src/model/pipeline.js'
+import { buildActivities, createPipeline } from '../src/model/pipeline.js'
 import { createPlayer } from '../src/model/player.js'
 import { apply, createState } from '../src/model/state.js'
 import { getJson, readFrames, startLaneBridge } from './helpers/bridge.js'
@@ -201,6 +202,28 @@ it('creates a visible frame lane when a fresh room seeks past discovery', () => 
   expect(room.focused()).toBe(lane.key)
   expect(room.focusTerminal(lane.key)).toBe(true)
   expect(room.focusTerminal(hidden.key)).toBe(false)
+})
+
+it('keeps a lane removed by the roster absent after the first live reset', () => {
+  const main = { id: 'main', key: 'orchestrator', name: 'Main', parser: 'claude' }
+  const lane = { id: 'lane', key: 'opencode2', name: 'OpenCode 2', parser: 'opencode' }
+  const agents = [main]
+  const pipeline = createPipeline({ agents, tree })
+  const player = createLivePlayer({ agents, tree, onActivity: (activity) => room.onActivity(activity) })
+  const { state } = makeRoom(agents, player)
+
+  player.push(pipeline.push({
+    type: 'heartbeat.run.status', createdAt: new Date(1000).toISOString(),
+    payload: { agentId: lane.id, agent: lane, runId: 'lane-run', status: 'running' },
+  }))
+  expect(room.focusTerminal(lane.key)).toBe(true)
+  room.keepRoster(agents, room.rosterRevision())
+  expect(room.focusTerminal(lane.key)).toBe(false)
+
+  resetLive(pipeline, player, room)
+  expect(player.state).toBe(state)
+  expect(state.agents.get(lane.key)).toMatchObject({ status: 'idle', frameDescriptor: lane })
+  expect(room.focusTerminal(lane.key)).toBe(false)
 })
 
 it('lands the first file touch of a configured lane before a roster refresh', () => {
