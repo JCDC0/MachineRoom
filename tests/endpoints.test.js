@@ -1,7 +1,8 @@
 import { createServer } from 'node:http'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as family from '../server/family.js'
 import {
   BASE_URL_PROBLEM,
   DELETE_CONFIRM_PROBLEM,
@@ -593,6 +594,48 @@ describe('/api/endpoints/NAME/models', () => {
 })
 
 describe('POST /api/endpoints/quick', () => {
+  it.each([true, false])('keeps the old key when changing origin with save failure %s', async (failSave) => {
+    const runsDir = makeTempDir('mr-quick-origin-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    const oldKey = ['old', 'credential'].join('-')
+    const newKey = ['new', 'credential'].join('-')
+    saveEndpoints(runsDir, [{ name: 'OpenRouter', provider: 'Custom', baseUrl: 'https://old.example/v1', keyName: 'OpenRouter', models: [] }])
+    saveKeys(runsDir, { OpenRouter: oldKey, OpenRouter2: ['occupied', 'credential'].join('-') })
+    const original = readEndpoints(runsDir)[0]
+    const writeAtomic = family.writeFileAtomic
+    const spy = vi.spyOn(family, 'writeFileAtomic').mockImplementation((file, ...args) => {
+      if (failSave && file.endsWith('endpoints.json')) throw new Error('save failed')
+      return writeAtomic(file, ...args)
+    })
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
+      fetchImpl: async () => ({ ok: true, json: async () => ({ data: [] }) }),
+    })
+    try {
+      const request = api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+      if (failSave) await expect(request).rejects.toThrow('save failed')
+      else await request
+    } finally {
+      spy.mockRestore()
+    }
+    const saved = readEndpoints(runsDir)[0]
+    const keys = readKeys(runsDir)
+    expect(keys.OpenRouter).toBe(oldKey)
+    expect(keys.OpenRouter3).toBe(newKey)
+    if (failSave) {
+      expect(saved).toEqual(original)
+      expect(keys[saved.keyName]).toBe(oldKey)
+    } else {
+      expect(answers[0].status).toBe(200)
+      expect(saved.keyName).toBe('OpenRouter3')
+      expect(saved.approvedOrigin).toBe('https://openrouter.ai')
+      expect(keys[saved.keyName]).toBe(newKey)
+    }
+  })
+
   it('needs a page Origin and a confirmation', async () => {
     const { url, runsDir } = await startLaneBridge()
     const noOrigin = await post(url, '/api/endpoints/quick', { provider: 'OpenRouter', key: 'secret', confirmed: true }, null)
