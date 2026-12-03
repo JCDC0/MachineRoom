@@ -208,6 +208,7 @@ export function cleanEndpoint(draft) {
     provider,
     baseUrl,
     keyName: typeof draft.keyName === 'string' ? draft.keyName.trim() : '',
+    approvedOrigin: typeof draft.approvedOrigin === 'string' ? draft.approvedOrigin : new URL(baseUrl).origin,
     models,
     modelDetails: cleanModelDetails(draft.modelDetails, models),
   }
@@ -416,6 +417,7 @@ export function createEndpointsApi(options = {}) {
     if (pending.has(endpoint.name)) return check(pending.get(endpoint.name))
     const work = (async () => {
       try {
+        if (endpoint.keyName && endpoint.approvedOrigin !== new URL(endpoint.baseUrl).origin) throw new Error('Unapproved origin')
         const key = endpoint.keyName ? await readKey(runsDir, endpoint.keyName) : ''
         if (endpoint.keyName && !key) throw new Error('Missing key')
         const fetched = await fetchEndpointModelList(endpoint, key, { fetchImpl, timeoutMs })
@@ -477,7 +479,13 @@ export function createEndpointsApi(options = {}) {
       const draft = savedEndpoint && !Array.isArray(body.modelDetails)
         ? { ...body, modelDetails: savedEndpoint.modelDetails }
         : body
-      const endpoint = cleanEndpoint(draft)
+      const endpoint = cleanEndpoint({ ...draft, approvedOrigin: undefined })
+      const origin = new URL(endpoint.baseUrl).origin
+      if (endpoint.keyName && body.approveOrigin !== true && endpoints.some((entry) => entry.keyName === endpoint.keyName && entry.approvedOrigin !== origin)) {
+        sendJson(req, res, 400, { error: 'Approve this origin for the key slot first.' })
+        return true
+      }
+      endpoint.approvedOrigin = origin
       const index = endpoints.findIndex((entry) => entry.name === endpoint.name)
       if (index === -1 && endpoints.length >= MAX_ENDPOINTS) {
         sendJson(req, res, 400, { error: TOO_MANY_PROBLEM })
@@ -645,6 +653,10 @@ export function createEndpointsApi(options = {}) {
       }
       let key = ''
       if (endpoint.keyName !== '') {
+        if (endpoint.approvedOrigin !== new URL(endpoint.baseUrl).origin) {
+          sendJson(req, res, 400, { error: 'Approve this origin for the key slot first.' })
+          return true
+        }
         key = await readKey(runsDir, endpoint.keyName)
         if (typeof key !== 'string' || key.trim() === '') {
           sendJson(req, res, 400, { error: NO_KEY_PROBLEM })

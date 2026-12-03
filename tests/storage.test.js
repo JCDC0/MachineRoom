@@ -1149,3 +1149,44 @@ describe('server/storage', () => {
   })
 
 })
+
+
+it('keeps the source when the destination month is replaced by another archive month', async () => {
+  const fixture = buildSyntheticFixture()
+  const name = 'agy-20260910-100000-001.log'
+  const source = join(fixture.runs, name)
+  writeAgedFile(source, 'archive source', OLD_45_MS)
+  const other = join(fixture.runs, 'archive', '2026-08')
+  mkdirSync(other, { recursive: true })
+  const result = await applyStorageArchive({
+    runsFolder: fixture.runs, projectRoot: fixture.project, days: 30, files: [name], now: () => NOW_MS,
+    beforeMove: () => {
+      const month = join(fixture.runs, 'archive', '2026-09')
+      renameSync(month, join(fixture.base, 'saved-month'))
+      symlinkSync(other, month, process.platform === 'win32' ? 'junction' : 'dir')
+    },
+  })
+  expect(result.count).toBe(0)
+  expect(result.skipped[0].reason).toBe(ARCHIVE_CHANGED_REASON)
+  expect(existsSync(source)).toBe(true)
+  expect(existsSync(join(other, name))).toBe(false)
+})
+
+
+it('keeps a replacement destination and the source when the created file is swapped', async () => {
+  const fixture = buildSyntheticFixture()
+  const name = 'agy-20260910-100000-001.log'
+  const source = join(fixture.runs, name)
+  writeAgedFile(source, 'archive source', OLD_45_MS)
+  const result = await applyStorageArchive({
+    runsFolder: fixture.runs, projectRoot: fixture.project, days: 30, files: [name], now: () => NOW_MS,
+    linkFn: async (from, to) => {
+      await link(from, to)
+      renameSync(to, join(fixture.base, 'created-file'))
+      writeFileSync(to, 'replacement')
+    },
+  })
+  expect(result.count).toBe(0)
+  expect(existsSync(source)).toBe(true)
+  expect(readFileSync(join(fixture.runs, 'archive', '2026-09', name), 'utf8')).toBe('replacement')
+})

@@ -548,41 +548,48 @@ export function eventResetNeeded(history, lastEventId, start, latestSeq) {
 
 export const SSE_PENDING_LIMIT = 8 * 1024 * 1024
 
-export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null } = {}) {
+export function createSseWriter({ limit = SSE_PENDING_LIMIT, onDrop = null, reset = '' } = {}) {
   const dropped = new WeakSet()
-  const allowances = new WeakMap()
+  const states = new WeakMap()
 
   function drop(res) {
     if (!res || dropped.has(res)) return
     dropped.add(res)
+    states.delete(res)
     if (typeof onDrop === 'function') onDrop(res)
-    try {
-      res.destroy()
-    } catch {}
+    try { res.end(typeof reset === 'function' ? reset() : reset) } catch { res.destroy() }
   }
 
-  function write(res, text, { connect = false } = {}) {
+  function flush(res, state) {
+    state.blocked = false
+    while (state.queue.length && !dropped.has(res)) {
+      const text = state.queue.shift()
+      state.bytes -= Buffer.byteLength(text)
+      try {
+        if (!res.write(text)) { state.blocked = true; break }
+      } catch { drop(res); return }
+    }
+  }
+
+  function write(res, text) {
     if (!res || dropped.has(res)) return false
-    if (!connect && (res.writableLength ?? 0) > (allowances.get(res) ?? limit)) {
-      drop(res)
+    let state = states.get(res)
+    if (!state) {
+      state = { queue: [], bytes: 0, blocked: false }
+      states.set(res, state)
+      res.on?.('drain', () => flush(res, state))
+    }
+    const bytes = Buffer.byteLength(text)
+    if ((res.writableLength ?? 0) + state.bytes + bytes > limit) { drop(res); return false }
+    if (state.blocked) {
+      state.queue.push(text)
+      state.bytes += bytes
       return false
     }
-    let ok = true
-    try {
-      ok = res.write(text) !== false
-    } catch {
-      drop(res)
-      return false
-    }
-    return ok
+    try { state.blocked = !res.write(text); return !state.blocked } catch { drop(res); return false }
   }
 
-  function allowBacklog(res) {
-    if (!res || dropped.has(res)) return
-    allowances.set(res, (res.writableLength ?? 0) + limit)
-  }
-
-  return { write, allowBacklog, drop, isDropped: (res) => !res || dropped.has(res) }
+  return { write, drop, isDropped: (res) => !res || dropped.has(res) }
 }
 
 export function trimHistory(history, now = Date.now) {
@@ -1046,6 +1053,7 @@ export function createBridge(options = {}) {
   const folderClients = new WeakSet()
   const treeClients = new WeakSet()
   const sseWriter = createSseWriter({
+    reset: () => `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`,
     onDrop: (res) => {
       clients.delete(res)
       treeClients.delete(res)
@@ -2159,7 +2167,6 @@ export function createBridge(options = {}) {
         treeClients.delete(res)
         folderClients.delete(res)
       })
-      sseWriter.allowBacklog(res)
       return
     }
 
