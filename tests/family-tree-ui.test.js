@@ -212,6 +212,56 @@ function laneSwitch(container, label) {
 }
 
 describe('FamilyTree rows', () => {
+  it('updates orchestrator status and an open editor from a single progress burst', async () => {
+    const { client } = makeClient()
+    const listeners = new Set()
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'orchestrator' ? { ...node, working: true } : node) })
+    client.orchestrators = vi.fn().mockResolvedValue([{ id: 'orchestrator', state: 'working', model: 'opus', effort: 'high' }])
+    await withDom(async ({ container, root }) => {
+      await mount(root, client)
+      await click(root, container.querySelector('[aria-label="Edit Orchestrator"]'))
+      client.orchestrators.mockClear()
+      client.orchestrators.mockResolvedValue([{ id: 'orchestrator', state: 'waiting', model: 'sonnet', effort: 'low' }])
+      await act(async () => {
+        for (let i = 0; i < 3; i += 1) listeners.forEach((fn) => fn({ topic: 'orchestrator' }))
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      })
+      const row = rowByLabel(container, 'Orchestrator')
+      expect(client.orchestrators).toHaveBeenCalledTimes(1)
+      expect(row.querySelector('.mr-family-state').textContent).toBe('waiting')
+      expect(row.textContent).toContain('Sonnet')
+      expect(row.querySelector('[aria-label="Model for Orchestrator"]').textContent).toContain('sonnet')
+      expect(row.querySelector('[aria-label="Effort for Orchestrator"]').value).toBe('low')
+      expect(row.textContent).not.toContain('Model opus')
+    })
+  })
+
+  for (const delayed of [false, true]) {
+    it(`keeps a roster failure ${delayed ? 'after' : 'before'} a successful progress read`, async () => {
+      const { client } = makeClient()
+      const listeners = new Set()
+      client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+      let rejectFamily
+      client.family = () => delayed ? new Promise((resolve, reject) => { rejectFamily = reject }) : Promise.reject(new Error('roster failed'))
+      await withDom(async ({ container, root }) => {
+        await mount(root, client)
+        await act(async () => {
+          listeners.forEach((fn) => fn({ topic: 'orchestrator' }))
+          await new Promise((resolve) => setTimeout(resolve, 120))
+        })
+        if (delayed) await act(async () => { rejectFamily(new Error('roster failed')) })
+        expect(container.querySelector('.mr-family-body').textContent).toContain('Could not read the agents list.')
+        client.family = async () => FAMILY
+        await act(async () => {
+          listeners.forEach((fn) => fn({ topic: 'family' }))
+          await new Promise((resolve) => setTimeout(resolve, 120))
+        })
+        expect(container.querySelector('.mr-family-body').textContent).not.toContain('Could not read the agents list.')
+      })
+    })
+  }
+
   it('batches each roster, task and session read on a reconnect burst', async () => {
     const { client } = makeClient()
     const listeners = new Set()

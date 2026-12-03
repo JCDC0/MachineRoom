@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep Family Tree orchestrator rows and source read errors current (review 94 Findings 7 and 8; task P864).
+
 - Send the latest tree after legacy resumes and resets without a tree cursor (review 94 Finding 6; task P863).
 
 - Limit Family Tree reads to changed topics and keep newer results on screen (review 93 Finding 4; task P860).

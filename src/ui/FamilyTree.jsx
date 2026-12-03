@@ -676,7 +676,9 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   const [harnesses, setHarnesses] = useState(null)
   const [models, setModels] = useState(null)
   const [backups, setBackups] = useState(null)
-  const [readError, setReadError] = useState(null)
+  const [readErrors, setReadErrors] = useState({})
+  const [readVersions, setReadVersions] = useState({})
+  const readError = Object.values(readErrors)[0]
   const [actionError, setActionError] = useState('')
   const [open, setOpen] = useState(true)
   const [moreOpen, setMoreOpen] = useState({})
@@ -728,7 +730,8 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   useEffect(() => {
     if (!canFamily) return undefined
     let active = true
-    setReadError(null)
+    setReadErrors({})
+    setReadVersions({})
     refresh(true, () => active)
     return () => {
       active = false
@@ -747,21 +750,29 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     ]
     if (orchestratorOnly) jobs.splice(0, 4)
     if (initial) jobs.push(['the models', () => client.models?.(), setModels])
-    const results = await Promise.allSettled(jobs.map(async ([, read]) => read()))
-    if (!isCurrent() || readsRef.current !== reads) return
-    results.forEach((result, index) => {
-      const kind = jobs[index][0]
-      if ((reads.applied[kind] ?? 0) > id) return
-      reads.applied[kind] = id
-      if (result.status === 'fulfilled' && result.value && typeof result.value === 'object') {
-        jobs[index][2](result.value)
+    await Promise.all(jobs.map(async ([kind, read, setValue]) => {
+      let value
+      let failure
+      let failed = false
+      try {
+        value = await read()
+      } catch (error) {
+        failed = true
+        failure = error
       }
-    })
-    if ((reads.applied.error ?? 0) < id) {
-      reads.applied.error = id
-      const failed = results.findIndex((result) => result.status === 'rejected')
-      setReadError(failed === -1 ? null : { source: jobs[failed][0], detail: messageOf(results[failed].reason) })
-    }
+      if (!isCurrent() || readsRef.current !== reads || (reads.applied[kind] ?? 0) > id) return
+      reads.applied[kind] = id
+      setReadErrors((current) => {
+        const next = { ...current }
+        if (failed) next[kind] = { source: kind, detail: messageOf(failure) }
+        else delete next[kind]
+        return next
+      })
+      if (!failed && value && typeof value === 'object') {
+        setValue(value)
+        setReadVersions((current) => ({ ...current, [kind]: id }))
+      }
+    }))
   }
 
   useEffect(() => {
@@ -879,7 +890,23 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [selecting, confirm, busy])
 
-  const tree = useMemo(() => familyTree(family), [family])
+  const tree = useMemo(() => {
+    const newer = (readVersions['the orchestrators'] ?? 0) > (readVersions['the agents list'] ?? 0)
+    const list = Array.isArray(orchestrators) ? orchestrators : orchestrators?.orchestrators ?? []
+    const entries = new Map((newer && Array.isArray(list) ? list : []).filter(Boolean).map((entry) => [entry.id, entry]))
+    const nodes = family?.nodes?.map((node) => {
+      const entry = (node.kind === 'orchestrator' || node.kind === 'sub') && entries.get(node.id)
+      if (!entry) return node
+      return {
+        ...node,
+        ...(typeof entry.harness === 'string' ? { harness: entry.harness } : {}),
+        ...(typeof entry.model === 'string' ? { model: entry.model } : {}),
+        ...('effort' in entry ? { effort: entry.effort } : {}),
+        ...(typeof entry.state === 'string' ? { working: entry.state === 'working' } : {}),
+      }
+    })
+    return familyTree(nodes ? { ...family, nodes } : family)
+  }, [family, orchestrators, readVersions])
   const manualIds = useMemo(() => {
     const ids = new Set()
     const seen = new Set()
@@ -937,6 +964,20 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   const canCreateLane = typeof client?.createLane === 'function'
   const hasLanes = tree.nodes.some((node) => node.kind === 'lane' && !isManualLane(node))
   const editingNode = editing ? tree.nodes.find((node) => node.id === editing) ?? null : null
+  const previousEditingNode = useRef(null)
+  useEffect(() => {
+    const previous = previousEditingNode.current
+    previousEditingNode.current = editingNode
+    if (!editingNode || !previous || previous.id !== editingNode.id || editingNode.kind === 'lane') return
+    setNodeDraft((current) => {
+      if (!current) return current
+      const next = { ...current }
+      for (const key of ['harness', 'model', 'effort']) {
+        if (current[key] === previous[key]) next[key] = editingNode[key]
+      }
+      return next
+    })
+  }, [editingNode])
 
   const editorHarness = useMemo(() => {
     if (!editingNode) return null
@@ -2690,7 +2731,8 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     const manual = isManualLane(node)
     const selectable = lane && !manual && selecting
     const selected = selectable && selectedLanes.includes(node.id)
-    const orchestratorState = orchestratorStates.get(node.id) ?? ''
+    const orchestratorState = (readVersions['the orchestrators'] ?? 0) >= (readVersions['the agents list'] ?? 0)
+      ? orchestratorStates.get(node.id) ?? '' : ''
     const task = lane ? rowText(node, '', taskFor(taskMap, node.id)) : ''
     const state = lane || session ? stateWord(node) : rowText(node, orchestratorState)
     const status = state === 'paused' ? 'waiting' : state
