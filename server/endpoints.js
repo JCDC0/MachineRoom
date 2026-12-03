@@ -481,7 +481,7 @@ export function createEndpointsApi(options = {}) {
         : body
       const endpoint = cleanEndpoint({ ...draft, approvedOrigin: undefined })
       const origin = new URL(endpoint.baseUrl).origin
-      if (endpoint.keyName && body.approveOrigin !== true && endpoints.some((entry) => entry.keyName === endpoint.keyName && entry.approvedOrigin !== origin)) {
+      if (endpoint.keyName && body.approveOrigin !== true && endpoints.some((entry) => entry.keyName === endpoint.keyName) && !endpoints.some((entry) => entry.keyName === endpoint.keyName && entry.approvedOrigin === origin)) {
         sendJson(req, res, 400, { error: 'Approve this origin for the key slot first.' })
         return true
       }

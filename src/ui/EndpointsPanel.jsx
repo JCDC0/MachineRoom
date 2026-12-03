@@ -330,7 +330,11 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
     try {
       await client.saveEndpoint({ ...next, confirmed: true })
     } catch (err) {
-      setError(err?.message || 'Could not save the endpoint.')
+      if (err?.message === 'Approve this origin for the key slot first.' && !next.approveOrigin) {
+        setConfirm({ kind: 'approveOrigin', endpoint: next })
+      } else {
+        setError(err?.message || 'Could not save the endpoint.')
+      }
       setBusy(false)
       return
     }
@@ -747,6 +751,22 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
               onClick={() => save(confirm.endpoint)}
             >
               Save endpoint
+            </button>
+            <button type="button" className="hud-settings-switch" disabled={busy} onClick={() => setConfirm(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {confirm?.kind === 'approveOrigin' ? (
+        <div ref={confirmRef} className="brief-confirm-card endpoints-confirm">
+          <p className="brief-confirm-warning">
+            Approve key slot {confirm.endpoint.keyName} for {new URL(confirm.endpoint.baseUrl).origin}?
+          </p>
+          <div className="brief-confirm-actions">
+            <button type="button" className="hud-settings-switch brief-confirm-btn" disabled={busy} onClick={() => save({ ...confirm.endpoint, approveOrigin: true })}>
+              Approve
             </button>
             <button type="button" className="hud-settings-switch" disabled={busy} onClick={() => setConfirm(null)}>
               Cancel

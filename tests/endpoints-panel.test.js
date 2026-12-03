@@ -119,6 +119,50 @@ describe('the quick direct API form', () => {
 })
 
 describe('EndpointsPanel', () => {
+  it('asks to approve a refused origin and saves same-origin edits without approval', async () => {
+    const endpoint = { name: 'Work', provider: 'Custom', baseUrl: 'https://old.example/v1', keyName: 'shared', models: [] }
+    const calls = []
+    const client = {
+      providers: async () => PROVIDERS,
+      endpoints: async () => [endpoint],
+      keys: async () => [{ name: 'shared' }],
+      saveEndpoint: async (draft) => {
+        calls.push(draft)
+        if (new URL(draft.baseUrl).origin !== 'https://old.example' && !draft.approveOrigin) {
+          throw new Error('Approve this origin for the key slot first.')
+        }
+      },
+    }
+    await withDom(async ({ container, root }) => {
+      await act(async () => root.render(createElement(EndpointsPanel, { client, initialProviders: PROVIDERS, initialEndpoints: [endpoint], initialOpen: true })))
+      await settle()
+      await type(root, container.querySelector('#endpoints-provider'), 'Custom')
+      await type(root, container.querySelector('#endpoints-name'), 'Work')
+      await type(root, container.querySelector('#endpoints-key'), 'shared')
+      await type(root, container.querySelector('#endpoints-base-url'), 'https://old.example/other')
+      await click(root, buttonWithText(container, 'Save'))
+      await click(root, buttonWithText(container, 'Save endpoint'))
+      await settle()
+      expect(buttonWithText(container, 'Approve')).toBeNull()
+      expect(calls[0].approveOrigin).toBeUndefined()
+      await click(root, buttonWithText(container, 'Custom endpoint'))
+      await type(root, container.querySelector('#endpoints-provider'), 'Custom')
+      await type(root, container.querySelector('#endpoints-name'), 'Work')
+      await type(root, container.querySelector('#endpoints-key'), 'shared')
+      await type(root, container.querySelector('#endpoints-base-url'), 'https://new.example/v1')
+      await click(root, buttonWithText(container, 'Save'))
+      await click(root, buttonWithText(container, 'Save endpoint'))
+      await settle()
+      const card = container.querySelector('.endpoints-confirm')
+      expect(card.textContent).toContain('shared')
+      expect(card.textContent).toContain('https://new.example')
+      expect(calls[1].approveOrigin).toBeUndefined()
+      await click(root, buttonWithText(card, 'Approve'))
+      await settle()
+      expect(calls[2]).toEqual({ ...calls[1], approveOrigin: true })
+    })
+  })
+
   it('lists the saved endpoints with their name, provider and model count', () => {
     const html = renderPanel()
     expect(html).toContain('Direct API')
