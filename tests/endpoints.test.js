@@ -720,6 +720,36 @@ describe('POST /api/endpoints/quick', () => {
     expect(endpoints.find((entry) => entry.name === 'Team').keyName).toBe('shared_slot')
   })
 
+  it('keeps a shared default slot and its refresh credential unchanged', async () => {
+    const runsDir = makeTempDir('mr-quick-default-shared-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    saveEndpoints(runsDir, [
+      { name: 'OpenRouter', provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', keyName: 'OpenRouter', models: [] },
+      { name: 'Team', provider: 'Custom', baseUrl: 'https://team.example/v1', keyName: 'OpenRouter', models: [] },
+      { name: 'Other', provider: 'Custom', baseUrl: 'https://other.example/v1', keyName: 'OpenRouter2', models: [] },
+    ])
+    const oldKey = ['old', 'credential'].join('-')
+    const newKey = ['new', 'credential'].join('-')
+    saveKeys(runsDir, { OpenRouter: oldKey })
+    const seen = []
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status) => answers.push(status),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
+      fetchImpl: async (url, init) => {
+        seen.push({ origin: new URL(url).origin, old: init.headers.authorization === `Bearer ${oldKey}`, fresh: init.headers.authorization === `Bearer ${newKey}` })
+        return { ok: true, json: async () => ({ data: [{ id: 'alpha' }] }) }
+      },
+    })
+    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    expect(answers).toEqual([200])
+    expect(readKeys(runsDir).OpenRouter === oldKey).toBe(true)
+    expect(readEndpoints(runsDir).find((entry) => entry.name === 'OpenRouter').keyName).toBe('OpenRouter3')
+    expect(await api.refreshMissing('Team/alpha')).toBe(true)
+    expect(seen.find((entry) => entry.origin === 'https://team.example')).toEqual({ origin: 'https://team.example', old: true, fresh: false })
+  })
+
   it('reuses the existing endpoint slot when no other endpoint names that slot', async () => {
     const runsDir = makeTempDir('mr-quick-reuse-')
     cleanups.push(async () => removeTempDir(runsDir))
