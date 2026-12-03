@@ -1190,3 +1190,57 @@ it('keeps a replacement destination and the source when the created file is swap
   expect(existsSync(source)).toBe(true)
   expect(readFileSync(join(fixture.runs, 'archive', '2026-09', name), 'utf8')).toBe('replacement')
 })
+
+it('keeps the source if the verified month is swapped before verification returns', async () => {
+  const fixture = buildSyntheticFixture()
+  const name = 'agy-20260910-100000-001.log'
+  const source = join(fixture.runs, name)
+  const archive = join(fixture.runs, 'archive')
+  const month = join(archive, '2026-09')
+  const other = join(archive, '2026-08')
+  writeAgedFile(source, 'source', OLD_45_MS)
+  mkdirSync(month, { recursive: true })
+  mkdirSync(other, { recursive: true })
+  let checks = 0
+  const result = await applyStorageArchive({
+    runsFolder: fixture.runs, projectRoot: fixture.project, days: 30, files: [name], now: () => NOW_MS,
+    realpathFn: async (path) => {
+      const resolved = await realpath(path)
+      if (path === month && ++checks === 1) {
+        renameSync(month, join(fixture.base, 'saved-month'))
+        symlinkSync(other, month, process.platform === 'win32' ? 'junction' : 'dir')
+      }
+      return resolved
+    },
+  })
+  expect(result.count).toBe(0)
+  expect(result.skipped[0].reason).toBe(ARCHIVE_CHANGED_REASON)
+  expect(existsSync(source)).toBe(true)
+  expect(existsSync(join(other, name))).toBe(false)
+})
+
+it('removes the created link from a renamed month before a retry', async () => {
+  const fixture = buildSyntheticFixture()
+  const name = 'agy-20260910-100000-001.log'
+  const source = join(fixture.runs, name)
+  const archive = join(fixture.runs, 'archive')
+  const month = join(archive, '2026-09')
+  const renamed = join(archive, '2026-08')
+  writeAgedFile(source, 'source', OLD_45_MS)
+  const options = { runsFolder: fixture.runs, projectRoot: fixture.project, days: 30, files: [name], now: () => NOW_MS }
+  const result = await applyStorageArchive({
+    ...options,
+    linkFn: async (from, to) => {
+      await link(from, to)
+      renameSync(month, renamed)
+      mkdirSync(month)
+    },
+  })
+  expect(result.count).toBe(0)
+  expect(existsSync(source)).toBe(true)
+  expect(existsSync(join(renamed, name))).toBe(false)
+  const retry = await applyStorageArchive(options)
+  expect(retry.count).toBe(1)
+  expect(existsSync(join(month, name))).toBe(true)
+  expect(existsSync(join(renamed, name))).toBe(false)
+})
