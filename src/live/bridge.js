@@ -110,7 +110,9 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
   }
 
   function applyTree(tree, start) {
-    if (start !== null && start === bridgeStart && cursor !== null && tree.version <= cursor) return
+    if (start !== null && start === bridgeStart && cursor !== null) {
+      if (tree.version === cursor || (!tree.full && tree.version < cursor)) return
+    }
     onTree(tree)
     if (start !== null) {
       bridgeStart = start
@@ -147,7 +149,7 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
   }
 
   function needsTree(start, version) {
-    return start !== bridgeStart || cursor === null || version > cursor
+    return start !== bridgeStart || version !== cursor
   }
 
   function bufferTreeEvent(request, type, event, notice) {
@@ -294,11 +296,12 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
     current.addEventListener('tree-fetch', (event) => {
       if (source !== current) return
       const notice = treeNotice(event)
-      if (!notice || !needsTree(notice.start, notice.version)) return
+      if (!notice) return
       if (pendingTree) {
         if (!bufferTreeEvent(pendingTree, 'tree-fetch', null, notice)) pauseForTree()
         return
       }
+      if (!needsTree(notice.start, notice.version)) return
       pendingTree = { ...notice, events: [], bytes: 0, frames: 0, delay: REOPEN_START, timer: null, controller: null }
       return fetchTree(pendingTree)
     })

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Replay retained live frames with the tree in effect at each frame, reset when a needed tree expires, and share older tree builds across tabs (review 92 Findings 2 and 5, P854).
 - Rebuild run state from replayed activities without counting file reads and writes twice (review 91 Finding 5; task P851).
 - After a reset, Stage marks each frame at or before the last stream position it applied as replayed: it rebuilds run state but adds nothing to the recording, the failure tray or the live log; after a reconnect `openBridge` sends one notice per stream topic so the dock, roster and run lists read again (review 91 Finding 5, review 90 Finding 4).
 - Count folder children during path index warmup instead of room setup and full tree replacement (review 91 Finding 8; task P850).

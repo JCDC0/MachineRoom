@@ -5,6 +5,7 @@ import { Duplex } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildActivities, createPipeline } from '../src/model/pipeline.js'
 import { apply, createState } from '../src/model/state.js'
+import { openBridge } from '../src/live/bridge.js'
 import { FOLDER_SHAPE_ACCEPT, readFileList } from '../src/live/tree.js'
 import { resetRunState } from '../src/Stage.jsx'
 import { getJson, readFrames, startLaneBridge, waitFor } from './helpers/bridge.js'
@@ -79,13 +80,17 @@ function parseSseBlock(block) {
   return out
 }
 
-function openSse(url, headers = {}, query = '') {
+function openSse(url, headers = {}, query = '', onEvent = null) {
   const events = []
   const waiters = []
   let buffer = ''
   let req = null
 
   function pushEvent(evt) {
+    if (onEvent) {
+      onEvent(evt)
+      return
+    }
     const waiter = waiters.shift()
     if (waiter && waiter.predicate(evt)) {
       clearTimeout(waiter.timer)
@@ -147,6 +152,39 @@ function openSse(url, headers = {}, query = '') {
   })
 }
 
+class HttpEventSource {
+  readyState = 0
+  listeners = new Map()
+
+  constructor(target) {
+    const { origin, search } = new URL(target)
+    this.stream = openSse(origin, {}, search, (event) => {
+      if (this.readyState !== 2) {
+        this.listeners.get(event.event)?.({ data: event.data, lastEventId: event.id })
+      }
+    })
+    this.stream.then((stream) => {
+      if (this.readyState === 2) stream.close()
+      else {
+        this.readyState = 1
+        this.onopen?.()
+      }
+    }, () => {
+      this.readyState = 2
+      this.onerror?.()
+    })
+  }
+
+  addEventListener(name, handler) {
+    this.listeners.set(name, handler)
+  }
+
+  close() {
+    this.readyState = 2
+    this.stream.then((stream) => stream.close(), () => {})
+  }
+}
+
 async function sleep(ms) {
   await new Promise((resolveWait) => setTimeout(resolveWait, ms))
 }
@@ -185,6 +223,28 @@ async function sourceBridge(agent = SESSION_AGENT, bridge = {}) {
     bridge: { ...bridge, sessionsSource: { readers: [source.make], pollMs: 20 } },
   })
   return { ...started, send: (frame) => source.state.emit(frame) }
+}
+
+async function changingTreeBridge(initialTree, agent = SESSION_AGENT) {
+  let tree = initialTree
+  let changed
+  const started = await sourceBridge(agent, {
+    initialTree,
+    readTree: async () => tree,
+    watchProject: (_path, _options, listener) => {
+      changed = listener
+      return { on() {}, close() {} }
+    },
+    pollMs: 10,
+    treeBudgetMs: 10,
+  })
+  return {
+    ...started,
+    changeTree(files) {
+      tree = { ...tree, files }
+      changed('rename')
+    },
+  }
 }
 
 describe('frames over SSE', () => {
@@ -940,27 +1000,114 @@ describe('the SSE pending limit', () => {
     expect(resumed.ended).toBe(false)
   })
 
-  it('serves the exact tree after later changes and expires it when its deltas leave history', async () => {
-    let tree = { root: 'project', files: ['a/math.js'], created: [] }
-    let changed
-    const { url } = await sourceBridge(SESSION_AGENT, {
-      initialTree: tree,
-      readTree: async () => tree,
-      watchProject: (_path, _options, listener) => {
-        changed = listener
-        return { on() {}, close() {} }
+  it('resolves missed basename reads across tree changes after the page hold fills', async () => {
+    const agent = { ...SESSION_AGENT, parser: 'hermes' }
+    const files = Array.from({ length: 40000 }, (_, i) => `src/${String(i).padStart(5, '0')}-${'\u00e9'.repeat(110)}.js`)
+    const initialTree = { root: 'project', files: ['a/math.js', ...files], created: [] }
+    expect(Buffer.byteLength(JSON.stringify(packTree(initialTree)))).toBeGreaterThan(SSE_PENDING_LIMIT)
+    const { url, send, changeTree } = await changingTreeBridge(initialTree, agent)
+    const watch = await openSse(url, {}, '?tree=folders')
+    cleanups.push(() => watch.close())
+    const pipeline = createPipeline({ agents: [agent], tree: { rootName: 'project', files: [], dirs: [], created: [] } })
+    const loading = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const statuses = []
+    const versions = []
+    const reads = []
+    const onReset = vi.fn()
+    let done = false
+    const link = openBridge({
+      url, since: 0, EventSourceImpl: HttpEventSource, onReset,
+      async fetchImpl(target, options) {
+        loading.resolve()
+        await release.promise
+        return fetch(target, options)
       },
-      pollMs: 10,
-      treeBudgetMs: 10,
+      onStatus: (status) => statuses.push(status),
+      onTree(tree) {
+        versions.push(tree.version)
+        if (tree.full) pipeline.replace(tree.files)
+        else pipeline.applyDelta(tree.files, tree.removed)
+      },
+      onFrame(frame) {
+        for (const activity of pipeline.push(frame)) {
+          if (activity.type === 'tool.start') reads.push(...activity.touches)
+        }
+        if (frame.type === 'test.done') done = true
+      },
     })
+    cleanups.push(() => {
+      link.close()
+      release.resolve()
+    })
+    await loading.promise
+    send(sessionFrame('heartbeat.run.status', { runId: 'held', status: 'running' }))
+    send(sessionFrame('test.filler', { text: 'x'.repeat(3 * 1024 * 1024) }))
+    send(sessionFrame('test.filler', { text: 'x'.repeat(2 * 1024 * 1024) }))
+    await waitFor(() => statuses.includes('reconnecting'), { what: 'the page to pause' })
+    expect(versions).toEqual([])
+
+    const read = '  \u250a \ud83d\udcd6 read      math.js  1.2s\n'
+    send(sessionLog('held', 1, read))
+    changeTree(['b/math.js', ...files])
+    await watch.next((event) => event.event === 'tree')
+    send(sessionLog('held', 2, read))
+    changeTree(['c/math.js', ...files])
+    await watch.next((event) => event.event === 'tree')
+    send(sessionFrame('test.done', {}))
+    release.resolve()
+    await waitFor(() => done, { what: 'the resumed frames' })
+    expect(onReset).not.toHaveBeenCalled()
+    expect(reads).toEqual([
+      { path: 'a/math.js', mode: 'read', kind: 'file' },
+      { path: 'b/math.js', mode: 'read', kind: 'file' },
+    ])
+    expect(versions).toEqual([1, 2, 3])
+  })
+
+  it('shares one build and gzip across tabs asking for a retained tree version', async () => {
+    const { url, changeTree } = await changingTreeBridge({ root: 'project', files: ['a/math.js'], created: [] })
+    const page = await openSse(url, {}, '?tree=folders&since=0')
+    cleanups.push(() => page.close())
+    const initial = frameOf(await page.next())
+    changeTree(['b/math.js'])
+    const latest = frameOf(await page.next())
+    expect(latest.version).toBe(initial.version + 1)
+    const at = `${url}/api/tree?at=${initial.start}:${initial.version}`
+    const options = { headers: { Accept: FOLDER_SHAPE_ACCEPT, 'Accept-Encoding': 'gzip' } }
+    const stringify = JSON.stringify
+    let builds = 0
+    const serialize = vi.spyOn(JSON, 'stringify').mockImplementation((value, ...args) => {
+      if (value?.shape === 'folders' && value?.start === initial.start && value.version === initial.version) builds += 1
+      return stringify(value, ...args)
+    })
+    try {
+      const tabs = await Promise.all([getJson(at, options), getJson(at, options)])
+      tabs.push(await getJson(at, options))
+      for (const { status, body } of tabs) {
+        expect(status).toBe(200)
+        expect(body.version).toBe(initial.version)
+        expect(readFileList(body).files).toEqual(['a/math.js'])
+      }
+      expect(builds).toBe(1)
+    } finally {
+      serialize.mockRestore()
+    }
+  })
+
+  it('resets a contiguous resume when a missed frame needs an expired tree', async () => {
+    const { url, send, changeTree } = await changingTreeBridge({ root: 'project', files: ['a/math.js'], created: [] })
     const page = await openSse(url, {}, '?tree=folders&treeFetch=1&since=0')
     cleanups.push(() => page.close())
     const initial = JSON.parse((await page.next()).data)
+    send(sessionFrame('test.cursor', {}))
+    const cursor = await page.next((event) => event.event === 'frame')
+    send(sessionFrame('test.missed', {}))
+    const missed = await page.next((event) => event.event === 'frame')
     const options = { headers: { Accept: FOLDER_SHAPE_ACCEPT } }
     const at = `${url}/api/tree?at=${initial.start}:${initial.version}`
     for (const dir of ['b', 'c', 'd', 'e', 'f']) {
-      tree = { ...tree, files: [`${dir}/math.js`] }
-      if (dir === 'b') changed('rename')
+      changeTree([`${dir}/math.js`])
       await page.next((item) => item.event === 'tree', 2000)
       if (dir === 'e') {
         const latest = await getJson(`${url}/api/tree`, options)
@@ -973,6 +1120,15 @@ describe('the SSE pending limit', () => {
     }
     expect((await getJson(at, options)).status).toBe(410)
     expect((await getJson(`${url}/api/tree?at=abcdef:${initial.version + 5}`, options)).status).toBe(410)
+    const resumed = await openSse(url, { 'Last-Event-ID': cursor.id }, `?tree=folders&treeFetch=1&since=${initial.start}:${initial.version}`)
+    cleanups.push(() => resumed.close())
+    expect((await resumed.next()).event).toBe('reset')
+    const snapshot = await resumed.next()
+    expect(snapshot.event).toBe('tree')
+    expect(frameOf(snapshot)).toMatchObject({ full: true, version: initial.version + 5 })
+    expect(readFileList(frameOf(snapshot)).files).toEqual(['f/math.js'])
+    expect((await resumed.next()).id).toBe(cursor.id)
+    expect((await resumed.next()).id).toBe(missed.id)
   })
 
   it.each([

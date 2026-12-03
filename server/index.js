@@ -1182,8 +1182,7 @@ export function createBridge(options = {}) {
   let quietFullDue = false
   let treeRetryTimer = null
   let treeRetryMs = 0
-  let folderAnswer = null
-  let folderBuild = null
+  const treeAnswers = new Map()
   const unreadable = createUnreadableCounter()
   const unparsedSince = new Date().toISOString()
   const masker = createSplitMasker()
@@ -1207,17 +1206,21 @@ export function createBridge(options = {}) {
     treeVersion += 1
     treeVersions.set(treeVersion, { added, removed, root: previous.root, created: previous.created })
     while (treeVersions.size > TREE_VERSIONS_KEPT) {
-      treeVersions.delete(treeVersions.keys().next().value)
+      const oldestChange = treeVersions.keys().next().value
+      treeVersions.delete(oldestChange)
+      treeAnswers.delete(oldestChange - 1)
     }
-    folderAnswer = null
+    const previousAnswer = treeAnswers.get(treeVersion - 1)
+    if (previousAnswer) previousAnswer.tree = previous
     treeEvents.clear()
     treeFetchEvent = null
   }
 
-  function treeFilesSince(sinceVersion) {
+  function treeFilesBetween(sinceVersion, throughVersion) {
     const last = new Map()
     for (const [version, change] of treeVersions) {
       if (version <= sinceVersion) continue
+      if (version > throughVersion) break
       for (const file of change.added) last.set(file, 'add')
       for (const file of change.removed) last.set(file, 'remove')
     }
@@ -1242,6 +1245,16 @@ export function createBridge(options = {}) {
       for (const file of removed) files.add(file)
     }
     return { root: previous.root, files: [...files].sort(), created: previous.created }
+  }
+
+  function treeAnswerFor(version) {
+    const cached = treeAnswers.get(version)
+    if (cached) return cached
+    const tree = treeAt(version)
+    if (!tree) return null
+    const entry = { tree, folder: null }
+    treeAnswers.set(version, entry)
+    return entry
   }
 
   function sendFolderPayload(req, res, answer) {
@@ -1269,44 +1282,37 @@ export function createBridge(options = {}) {
   async function buildFolderAnswer(tree, version) {
     const body = { ...packFolderTree(tree), rootPath: projectRootPath, created: tree.created, version, start: treeStart }
     const payload = Buffer.from(JSON.stringify(body), 'utf8')
-    return { version, body, payload, gzipped: await gzipAsync(payload) }
+    return { payload, gzipped: await gzipAsync(payload) }
   }
 
-  function folderAnswerFor(tree, version) {
-    if (version !== treeVersion) return buildFolderAnswer(tree, version)
-    if (folderAnswer && folderAnswer.version === version) return Promise.resolve(folderAnswer)
-    if (folderBuild && folderBuild.version === version) return folderBuild.promise
-    const build = buildFolderAnswer(tree, version).then((answer) => {
-      if (!stopped && answer.version === treeVersion) folderAnswer = answer
-      return answer
+  function folderAnswerFor(entry, version) {
+    entry.folder ??= buildFolderAnswer(version === treeVersion ? lastTree : entry.tree, version).catch((error) => {
+      entry.folder = null
+      throw error
     })
-    const entry = { version, promise: build }
-    folderBuild = entry
-    const clear = () => {
-      if (folderBuild === entry) folderBuild = null
-    }
-    build.then(clear, clear)
-    return build
+    return entry.folder
   }
 
-  function treeEventFor(tree, shape, since, budget) {
-    const oldest = treeVersions.keys().next().value ?? treeVersion
-    const delta = since !== null && since >= Math.max(1, oldest - 1) && since < treeVersion
+  function oldestTreeVersion() {
+    return Math.max(1, treeVersion - treeVersions.size)
+  }
+
+  function treeEventFor(shape, since, version, budget) {
+    const latest = version === treeVersion
+    const delta = since !== null && since >= oldestTreeVersion() && since < version
     const key = delta ? since : shape
-    const cached = treeEvents.get(key)
-    if (cached === null || cached?.bytes > budget || cached?.chunk) return cached
+    const cached = latest ? treeEvents.get(key) : undefined
+    if (cached?.bytes > budget || cached?.chunk) return cached
     let body
     if (delta) {
-      const { added, removed } = treeFilesSince(since)
-      if (!added.length && !removed.length) {
-        treeEvents.set(key, null)
-        return null
-      }
-      body = { root: tree.root, files: added, removed }
+      const { added, removed } = treeFilesBetween(since, version)
+      const { root } = latest ? lastTree : treeVersions.get(version + 1)
+      body = { root, files: added, removed }
     } else {
-      body = fullTreeBody(tree, shape)
+      if (!latest && budget !== Infinity) return { bytes: Infinity }
+      body = fullTreeBody(latest ? lastTree : treeAnswerFor(version).tree, shape)
     }
-    stampTree(body, treeVersion, treeStart)
+    stampTree(body, version, treeStart)
     const entry = cached ?? {}
     if (budget !== Infinity && entry.bytes === undefined) {
       const wrapper = TREE_EVENT_HEAD.length + SSE_EVENT_END.length
@@ -1316,29 +1322,32 @@ export function createBridge(options = {}) {
       entry.chunk = Buffer.from(encodeTreeEvent(body))
       entry.bytes = entry.chunk.length
     }
-    treeEvents.set(key, entry)
+    if (latest) treeEvents.set(key, entry)
     return entry
   }
 
-  function writeTree(client, tree, since = null, replayBytes = 0) {
-    treeClientVersion.set(client, treeVersion)
-    if (since === treeVersion) return
+  function treeFetchNotice(version) {
+    return Buffer.from(`event: tree-fetch\ndata: ${JSON.stringify({ start: treeStart, version })}\n\n`)
+  }
+
+  function writeTree(client, since = null, version = treeVersion, replayBytes = 0) {
+    treeClientVersion.set(client, version)
+    if (since === version) return
     const shape = folderClients.has(client) ? FOLDER_SHAPE : null
     const supportsFetch = treeFetchClients.has(client)
     const available = sseWriter.available(client) - replayBytes
     const chunkOverhead = chunkedBytes(SSE_PENDING_LIMIT) - SSE_PENDING_LIMIT
-    const budget = supportsFetch ? available - (replayBytes > 0 ? chunkOverhead : 0) : Infinity
-    const event = treeEventFor(tree, shape, since, budget)
-    if (!event) return
+    const laterNotices = supportsFetch && version < treeVersion
+      ? (treeVersion - version) * chunkedBytes((treeFetchEvent ??= treeFetchNotice(treeVersion)).length)
+      : 0
+    const budget = supportsFetch ? available - chunkOverhead - laterNotices : Infinity
+    const event = treeEventFor(shape, since, version, budget)
     if (event.bytes <= budget) {
       sseWriter.write(client, event.chunk, { allowLarge: !supportsFetch })
       return
     }
-    if (!treeFetchEvent) {
-      const text = `event: tree-fetch\ndata: ${JSON.stringify({ start: treeStart, version: treeVersion })}\n\n`
-      treeFetchEvent = Buffer.from(text)
-    }
-    sseWriter.write(client, treeFetchEvent)
+    const notice = version === treeVersion ? (treeFetchEvent ??= treeFetchNotice(version)) : treeFetchNotice(version)
+    sseWriter.write(client, notice)
   }
 
   function publishTree(current) {
@@ -1352,7 +1361,7 @@ export function createBridge(options = {}) {
       treeChangedAt = lastTreeAt
       lastFiles = current.files
       for (const client of clients) {
-        if (treeClients.has(client)) writeTree(client, current)
+        if (treeClients.has(client)) writeTree(client)
       }
       return false
     }
@@ -1364,7 +1373,7 @@ export function createBridge(options = {}) {
     rememberTreeVersion(changes.added, changes.removed, previous)
     for (const client of clients) {
       if (!treeClients.has(client)) continue
-      writeTree(client, current, treeClientVersion.get(client))
+      writeTree(client, treeClientVersion.get(client))
     }
     return true
   }
@@ -1914,7 +1923,7 @@ export function createBridge(options = {}) {
     const agent = parsed?.payload?.agent
     const endsRun = parsed?.type === 'heartbeat.run.status' && RUN_END_STATUSES.has(parsed.payload?.status)
     const at = typeof now === 'function' ? now() : Date.now()
-    const entry = { id, seq, data, runId, pinned: holdsRunStart(parsed), at, visibleLane: agent?.visible === true ? agent.key : null }
+    const entry = { id, seq, treeVersion, data, runId, pinned: holdsRunStart(parsed), at, visibleLane: agent?.visible === true ? agent.key : null }
     historyBytes += historyItemBytes(entry)
     history.push(entry)
     if (runId !== undefined && runId !== null && endsRun) {
@@ -2192,27 +2201,25 @@ export function createBridge(options = {}) {
     if (req.method === 'GET' && url.pathname === '/api/tree') {
       const wantsFolders = String(req.headers.accept ?? '').includes(`shape=${FOLDER_SHAPE}`)
       const at = url.searchParams.get('at')
-      let tree
       let version
       if (at === null) {
         const recent = lastTree && Date.now() - lastTreeAt <= TREE_REUSE_MS
         const reuse = recent || (wantsFolders && folderTreeReuseAllowed())
         if (!reuse) await startTreeRead()
-        tree = lastTree
         version = treeVersion
       } else {
         version = at.startsWith(`${treeStart}:`) ? treeSinceVersion(at, treeStart) : null
-        tree = version === null ? null : treeAt(version)
-        if (!tree) {
-          sendJson(req, res, 410, { error: 'That tree version is no longer available.' })
-          return
-        }
       }
       if (stopped) {
         res.destroy()
         return
       }
-      if (!tree) {
+      const entry = version === null ? null : treeAnswerFor(version)
+      if (at !== null && !entry) {
+        sendJson(req, res, 410, { error: 'That tree version is no longer available.' })
+        return
+      }
+      if (!entry) {
         const fallback = { root: '', files: [], created: [] }
         if (!wantsFolders) {
           sendJson(req, res, 200, { ...fallback, start: treeStart })
@@ -2231,10 +2238,11 @@ export function createBridge(options = {}) {
         return
       }
       if (!wantsFolders) {
+        const tree = version === treeVersion ? lastTree : entry.tree
         sendJson(req, res, 200, { ...tree, ...(at === null ? {} : { version }), start: treeStart })
         return
       }
-      const answer = await folderAnswerFor(tree, version)
+      const answer = await folderAnswerFor(entry, version)
       if (stopped) {
         res.destroy()
         return
@@ -2260,9 +2268,6 @@ export function createBridge(options = {}) {
       const wantsTree = url.searchParams.has('tree')
       const wantsTreeFetch = wantsTree && url.searchParams.get('treeFetch') === '1'
       const sinceText = url.searchParams.get('since')
-      function writeInitialTree(replayBytes) {
-        if (wantsTree && sinceText !== null && lastTree) writeTree(res, lastTree, treeSinceVersion(sinceText, treeStart), replayBytes)
-      }
       if (wantsTree) {
         if (url.searchParams.get('tree') === FOLDER_SHAPE) folderClients.add(res)
         if (wantsTreeFetch) treeFetchClients.add(res)
@@ -2281,25 +2286,36 @@ export function createBridge(options = {}) {
         }
         return sseFrame(entry, data)
       }
-      const reset = lastEventId && eventResetNeeded(history, lastEventId, treeStart, nextId)
+      const seq = readEventCursor(lastEventId, treeStart) ?? 0
+      const firstMissed = history.find((entry) => entry.seq > seq)
+      const expiredTree = wantsTree && lastTree && firstMissed?.treeVersion < oldestTreeVersion()
+      const reset = lastEventId && (expiredTree || eventResetNeeded(history, lastEventId, treeStart, nextId))
+      const orderedTrees = wantsTree && lastTree && !reset && !expiredTree && (lastEventId || sinceText !== null)
       if (reset) sseWriter.write(res, `event: reset\ndata: ${JSON.stringify({ start: treeStart })}\n\n`)
       const replay = []
       let replayBytes = 0
       if (wantsHistory || lastEventId) {
-        const seq = reset || !lastEventId ? 0 : readEventCursor(lastEventId, treeStart)
         for (const entry of history) {
-          if (entry.seq <= seq) continue
+          if (!reset && entry.seq <= seq) continue
           const chunk = historyFrame(entry)
-          if (wantsTreeFetch) {
-            replay.push(chunk)
-            replayBytes += chunkedBytes(Buffer.byteLength(chunk))
-          } else {
-            sseWriter.write(res, chunk)
-          }
+          const bytes = wantsTreeFetch ? chunkedBytes(Buffer.byteLength(chunk)) : 0
+          replay.push({ version: entry.treeVersion, chunk, bytes })
+          replayBytes += bytes
         }
       }
-      writeInitialTree(replayBytes)
-      for (const chunk of replay) sseWriter.write(res, chunk)
+      let since = treeSinceVersion(sinceText, treeStart)
+      if (!orderedTrees && wantsTree && lastTree && (sinceText !== null || reset)) {
+        writeTree(res, since, treeVersion, replayBytes)
+      }
+      for (const { version, chunk, bytes } of replay) {
+        if (orderedTrees && version !== since) {
+          writeTree(res, since, version, replayBytes)
+          since = version
+        }
+        sseWriter.write(res, chunk)
+        replayBytes -= bytes
+      }
+      if (orderedTrees) writeTree(res, since)
 
       if (sseWriter.isDropped(res)) return
 
