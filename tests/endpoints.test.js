@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as family from '../server/family.js'
@@ -615,9 +615,7 @@ describe('POST /api/endpoints/quick', () => {
       fetchImpl: async () => ({ ok: true, json: async () => ({ data: [] }) }),
     })
     try {
-      const request = api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
-      if (failSave) await expect(request).rejects.toThrow('save failed')
-      else await request
+      await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
     } finally {
       spy.mockRestore()
     }
@@ -625,6 +623,7 @@ describe('POST /api/endpoints/quick', () => {
     const keys = readKeys(runsDir)
     expect(keys.OpenRouter).toBe(oldKey)
     if (failSave) {
+      expect(answers[0]).toEqual({ status: 500, body: { error: 'The endpoint could not be saved.' } })
       expect(keys.OpenRouter3).toBeUndefined()
       expect(saved).toEqual(original)
       expect(keys[saved.keyName]).toBe(oldKey)
@@ -642,10 +641,7 @@ describe('POST /api/endpoints/quick', () => {
     cleanups.push(async () => removeTempDir(runsDir))
     const file = join(runsDir, 'endpoints.json')
     if (kind === 'invalid') writeFileSync(file, '{')
-    else {
-      const { mkdirSync } = await import('node:fs')
-      mkdirSync(file)
-    }
+    else mkdirSync(file)
     const answers = []
     const api = createEndpointsApi({
       runsFolder: runsDir,
@@ -680,6 +676,131 @@ describe('POST /api/endpoints/quick', () => {
     }
     expect(answers[0]).toMatchObject({ status: 200, body: { endpoint: { name: 'OpenRouter', models: 0 }, error: 'The endpoint was saved, but the model list was not saved.' } })
     expect(readEndpoints(runsDir)[0].models).toEqual([])
+  })
+
+  it.each(['unreadable', 'broken JSON', 'invalid fields'])('refuses both key saves when the search store has %s', async (kind) => {
+    const runsDir = makeTempDir('mr-quick-search-read-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    const oldKey = ['old', 'search', 'value'].join('-')
+    const newKey = ['new', 'endpoint', 'value'].join('-')
+    saveEndpoints(runsDir, [endpointBody({ name: 'OpenRouter' })])
+    saveKeys(runsDir, { openrouter: oldKey })
+    const endpointFile = join(runsDir, 'endpoints.json')
+    const original = readFileSync(endpointFile, 'utf8')
+    const searchFile = join(runsDir, 'search.json')
+    if (kind === 'unreadable') mkdirSync(searchFile)
+    else writeFileSync(searchFile, kind === 'broken JSON' ? '{' : JSON.stringify({ provider: 'tavily', keyName: ['openrouter'] }))
+    const answers = []
+    let body = { provider: 'OpenRouter', key: newKey, confirmed: true }
+    const fetchImpl = vi.fn()
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status, data) => answers.push({ status, data }),
+      readJsonBody: async () => body,
+      fetchImpl,
+    })
+    const request = () => api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    await request()
+    body = { ...body, name: 'OpenRouter', keyName: 'openrouter' }
+    await request()
+    const failure = { status: 500, data: { error: 'The web search choice could not be read. No key was saved.' } }
+    expect(answers).toEqual([failure, failure])
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(readKeys(runsDir)).toEqual({ openrouter: oldKey })
+    expect(readFileSync(endpointFile, 'utf8')).toBe(original)
+  })
+
+  it('keeps the original key when saving an endpoint with its private slot fails', async () => {
+    const runsDir = makeTempDir('mr-quick-private-slot-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    const oldKey = ['original', 'private', 'value'].join('-')
+    const newKey = ['replacement', 'private', 'value'].join('-')
+    saveEndpoints(runsDir, [endpointBody({ name: 'OpenRouter' })])
+    saveKeys(runsDir, { openrouter: oldKey })
+    const original = readEndpoints(runsDir)
+    const writeAtomic = family.writeFileAtomic
+    const spy = vi.spyOn(family, 'writeFileAtomic').mockImplementation((file, ...args) => {
+      if (file.endsWith('endpoints.json')) throw new Error('save failed')
+      return writeAtomic(file, ...args)
+    })
+    const answers = []
+    const fetchImpl = vi.fn()
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
+      fetchImpl,
+    })
+    try {
+      await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    } finally {
+      spy.mockRestore()
+    }
+    expect(answers).toEqual([{ status: 500, body: { error: 'The endpoint could not be saved.' } }])
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(readKeys(runsDir)).toEqual({ openrouter: oldKey })
+    expect(readEndpoints(runsDir)).toEqual(original)
+  })
+
+  it('returns the saved endpoint when the model save cannot read the endpoint list', async () => {
+    const runsDir = makeTempDir('mr-quick-model-read-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    const file = join(runsDir, 'endpoints.json')
+    const saved = join(runsDir, 'saved-endpoints.json')
+    const key = ['model', 'read', 'value'].join('-')
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
+      fetchImpl: async () => {
+        renameSync(file, saved)
+        mkdirSync(file)
+        return { ok: true, json: async () => ({ data: [{ id: 'alpha' }] }) }
+      },
+    })
+    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    expect(answers).toEqual([{ status: 200, body: {
+      endpoint: { name: 'OpenRouter', provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', keyName: 'OpenRouter', models: 0 },
+      error: 'The endpoint was saved, but the model list was not saved.',
+    } }])
+    rmdirSync(file)
+    renameSync(saved, file)
+    expect(readEndpoints(runsDir)[0].models).toEqual([])
+    expect(readKeys(runsDir).OpenRouter).toBe(key)
+  })
+
+  it('keeps an older preset row and its slot through both saves', async () => {
+    const runsDir = makeTempDir('mr-quick-legacy-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    const oldKey = ['older', 'preset', 'value'].join('-')
+    const newKey = ['current', 'preset', 'value'].join('-')
+    const legacy = {
+      name: 'Old preset',
+      provider: 'Groq',
+      baseUrl: 'https://older.example/v1',
+      keyName: ' OpenRouter ',
+      models: ['legacy-model'],
+    }
+    saveEndpoints(runsDir, [legacy, endpointBody({ name: 'OpenRouter', keyName: 'OpenRouter' })])
+    saveKeys(runsDir, { OpenRouter: oldKey })
+    expect(readEndpoints(runsDir).map(({ name }) => name)).toEqual(['OpenRouter'])
+    const file = join(runsDir, 'endpoints.json')
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
+      fetchImpl: async () => {
+        expect(JSON.parse(readFileSync(file, 'utf8')).endpoints[0]).toEqual(legacy)
+        return { ok: true, json: async () => ({ data: [{ id: 'new-model' }] }) }
+      },
+    })
+    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    expect(answers).toMatchObject([{ status: 200, body: { endpoint: { name: 'OpenRouter', keyName: 'OpenRouter2', models: 1 } } }])
+    expect(readEndpoints(runsDir)[0].models).toEqual(['new-model'])
+    expect(JSON.parse(readFileSync(file, 'utf8')).endpoints[0]).toEqual(legacy)
+    expect(readKeys(runsDir)).toEqual({ OpenRouter: oldKey, OpenRouter2: newKey })
   })
 
   it('needs a page Origin and a confirmation', async () => {

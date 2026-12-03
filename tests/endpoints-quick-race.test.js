@@ -1,9 +1,22 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, renameSync, rmdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createEndpointsApi, readEndpoints, saveEndpoints } from '../server/endpoints.js'
+import * as family from '../server/family.js'
+import { readSearchChoice, writeSearchChoice } from '../server/search.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
 const folders = []
-afterEach(() => folders.splice(0).forEach(removeTempDir))
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  folders.splice(0).forEach(removeTempDir)
+})
+
+const request = { method: 'POST', headers: { origin: 'http://localhost' } }
+const quickUrl = new URL('http://localhost/api/endpoints/quick')
+const endpointUrl = new URL('http://localhost/api/endpoints')
 
 describe('quick connect during endpoint edits', () => {
   it.each(['added', 'changed', 'deleted'])('keeps an endpoint %s while models load', async (change) => {
@@ -44,5 +57,131 @@ describe('quick connect during endpoint edits', () => {
       expect(saved).toEqual(change === 'changed' ? [{ ...original, provider: 'Custom', baseUrl: 'http://localhost:1234/v1' }] : [])
       expect(answers.at(-1)).toEqual({ status: 409, data: { error: 'The endpoint was deleted or its connection settings changed while models were loading. No models were saved.' } })
     }
+  })
+})
+
+describe('Quick setup rollback with another writer', () => {
+  it('holds the runs-folder lock through the rollback check and write', async () => {
+    const runsFolder = makeTempDir('quick-rollback-lock-')
+    folders.push(runsFolder)
+    const key = ['failed', 'setup', 'value'].join('-')
+    const actualWrite = family.writeFileAtomic
+    vi.spyOn(family, 'writeFileAtomic').mockImplementation((file, ...args) => {
+      if (file.endsWith('endpoints.json')) throw new Error('save failed')
+      return actualWrite(file, ...args)
+    })
+    const actualSave = family.saveKeys
+    let child
+    vi.spyOn(family, 'saveKeys').mockImplementation((folder, keys) => {
+      if (!Object.hasOwn(keys, 'OpenRouter')) {
+        child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+          import { createEndpointsApi } from './server/endpoints.js'
+          import { writeKey } from './server/family.js'
+          import { createSearchApi } from './server/search.js'
+          const runsFolder = process.argv[1]
+          const request = { method: 'POST', headers: { origin: 'http://localhost' } }
+          const statuses = []
+          const sendJson = (_req, _res, status) => statuses.push(status)
+          const endpoints = createEndpointsApi({ runsFolder, sendJson, readJsonBody: async () => ({
+            name: 'Other', provider: 'Custom', baseUrl: 'https://other.example/v1', keyName: 'OpenRouter', models: [], confirmed: true,
+          }) })
+          const search = createSearchApi({ runsFolder, sendJson, readJsonBody: async () => ({
+            provider: 'tavily', keyName: 'OpenRouter', confirmed: true,
+          }) })
+          await endpoints.handle(request, {}, new URL('http://localhost/api/endpoints'))
+          await search.handle(request, {}, new URL('http://localhost/api/search-provider'))
+          try {
+            writeKey(runsFolder, 'OpenRouter', ['other', 'writer', 'value'].join('-'))
+            statuses.push('written')
+          } catch (error) {
+            statuses.push(error.code)
+          }
+          process.stdout.write(JSON.stringify(statuses))
+        `, runsFolder], { encoding: 'utf8', timeout: 5000 })
+      }
+      actualSave(folder, keys)
+    })
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
+    })
+    await api.handle(request, {}, quickUrl)
+    expect(child?.status).toBe(0)
+    expect(JSON.parse(child.stdout)).toEqual([500, 500, 'EEXIST'])
+    expect(answers).toEqual([{ status: 500, body: { error: 'The endpoint could not be saved.' } }])
+    expect(readEndpoints(runsFolder)).toEqual([])
+    expect(readSearchChoice(runsFolder).provider).toBe('')
+    expect(family.readKeys(runsFolder)).toEqual({})
+    family.writeKey(runsFolder, 'OpenRouter', key)
+    expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
+  })
+
+  it.each(['unused', 'endpoint', 'search', 'rewritten'])('rechecks a deferred slot after it was left %s', async (use) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const runsFolder = makeTempDir('quick-rollback-retry-')
+    folders.push(runsFolder)
+    const key = ['failed', 'setup', 'value'].join('-')
+    saveEndpoints(runsFolder, [])
+    const file = join(runsFolder, 'endpoints.json')
+    const original = join(runsFolder, 'saved-endpoints.json')
+    const actualWrite = family.writeFileAtomic
+    const spy = vi.spyOn(family, 'writeFileAtomic').mockImplementation((path, ...args) => {
+      if (path === file) {
+        renameSync(file, original)
+        mkdirSync(file)
+        throw new Error('save failed')
+      }
+      return actualWrite(path, ...args)
+    })
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
+    })
+    await api.handle(request, {}, quickUrl)
+    spy.mockRestore()
+    expect(answers).toEqual([{ status: 500, body: { error: 'The endpoint could not be saved. The new key slot was left in place for a cleanup retry.' } }])
+    expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
+    rmdirSync(file)
+    renameSync(original, file)
+    if (use === 'endpoint') {
+      const second = createEndpointsApi({
+        runsFolder,
+        sendJson: (_req, _res, status) => expect(status).toBe(200),
+        readJsonBody: async () => ({
+          name: 'Other', provider: 'Custom', baseUrl: 'https://other.example/v1', keyName: 'OpenRouter', models: [], confirmed: true,
+        }),
+      })
+      await second.handle(request, {}, endpointUrl)
+    }
+    if (use === 'search') writeSearchChoice(runsFolder, { provider: 'tavily', keyName: 'OpenRouter' })
+    if (use === 'rewritten') family.writeKey(runsFolder, 'OpenRouter', key)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(family.readKeys(runsFolder).OpenRouter).toBe(use === 'unused' ? undefined : key)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(existsSync(join(runsFolder, '.credential-store.lock'))).toBe(false)
+  })
+
+  it('does not overwrite a default slot the key writer already filled', async () => {
+    const runsFolder = makeTempDir('quick-slot-occupied-')
+    folders.push(runsFolder)
+    const key = ['quick', 'setup', 'value'].join('-')
+    const otherKey = ['other', 'writer', 'value'].join('-')
+    family.writeKey(runsFolder, 'OpenRouter', otherKey)
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
+      fetchImpl: async () => ({ ok: true, json: async () => ({ data: [] }) }),
+    })
+    await api.handle(request, {}, quickUrl)
+    expect(answers).toMatchObject([{ status: 200, body: { endpoint: { keyName: 'OpenRouter2' } } }])
+    expect(family.readKeys(runsFolder)).toEqual({ OpenRouter: otherKey, OpenRouter2: key })
   })
 })

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep Quick setup credentials safe during failed saves and concurrent writes, and keep older endpoint rows intact (review 94 Findings 1 to 5 and 9, P862).
+
 - Limit Family Tree reads to changed topics and keep newer results on screen (review 93 Finding 4; task P860).
 
 - Keep Quick setup keys and endpoint saves in agreement when reads or writes fail (review 93 Findings 1, 2 and 6; task P858).

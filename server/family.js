@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { SESSION_HARNESSES } from '../src/harnesses/index.js'
 import { isSessionTopKey, laneStarterSession, laneStarterTop, topKeyFor } from '../src/model/laneStarter.js'
@@ -87,11 +87,10 @@ export function labelsFileFor(projectRoot, runsFolder) {
 
 function readJsonFile(file, strict) {
   try {
-    if (!existsSync(file)) return null
     return JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, ''))
   } catch (error) {
-    if (strict) throw error
-    return null
+    if (strict && error.code !== 'ENOENT') throw error
+    return undefined
   }
 }
 
@@ -113,6 +112,18 @@ export function writeFileAtomic(file, content, { rename = renameSync, mode } = {
       unlinkSync(temporary)
     } catch {}
     throw error
+  }
+}
+
+export function withCredentialStoreLock(runsFolder, update, { create = true } = {}) {
+  const folder = runsFolder || '.'
+  const lock = join(folder, '.credential-store.lock')
+  if (create) mkdirSync(folder, { recursive: true })
+  mkdirSync(lock)
+  try {
+    return update()
+  } finally {
+    rmdirSync(lock)
   }
 }
 
@@ -148,38 +159,36 @@ function keysFileFor(runsFolder) {
   return join(runsFolder, 'keys.json')
 }
 
-function parseKeyMap(parsed) {
-  const map = {}
-  if (!parsed) return map
-  if (Array.isArray(parsed)) {
-    for (const entry of parsed) {
+function parseKeyMap(parsed, strict) {
+  const map = Object.create(null)
+  const source = parsed?.keys && typeof parsed.keys === 'object' ? parsed.keys : parsed
+  if (Array.isArray(source)) {
+    for (const entry of source) {
       if (entry && typeof entry.name === 'string' && typeof entry.value === 'string') {
         map[entry.name] = entry.value
-      }
+      } else if (strict) throw new Error('Invalid key store')
     }
-    return map
-  }
-  if (typeof parsed === 'object') {
-    if (Array.isArray(parsed.keys)) {
-      for (const entry of parsed.keys) {
-        if (entry && typeof entry.name === 'string' && typeof entry.value === 'string') {
-          map[entry.name] = entry.value
-        }
-      }
-      return map
-    }
-    const source = parsed.keys && typeof parsed.keys === 'object' && !Array.isArray(parsed.keys) ? parsed.keys : parsed
+  } else if (source && typeof source === 'object') {
     for (const [key, value] of Object.entries(source)) {
-      if (typeof value === 'string') {
-        map[key] = value
-      }
+      if (typeof value === 'string') map[key] = value
+      else if (strict) throw new Error('Invalid key store')
     }
-  }
+  } else if (strict && parsed !== undefined) throw new Error('Invalid key store')
   return map
 }
 
 export function readKeys(runsFolder, { strict = false } = {}) {
-  return parseKeyMap(readJsonFile(keysFileFor(runsFolder), strict))
+  return parseKeyMap(readJsonFile(keysFileFor(runsFolder), strict), strict)
+}
+
+export function keyStoreVersion(runsFolder) {
+  try {
+    const { dev, ino, birthtimeNs, ctimeNs, mtimeNs, size } = statSync(keysFileFor(runsFolder), { bigint: true })
+    return `${dev}:${ino}:${birthtimeNs}:${ctimeNs}:${mtimeNs}:${size}`
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
 }
 
 export function saveKeys(runsFolder, keys, { rename = renameSync } = {}) {
@@ -202,9 +211,11 @@ export function keyFromFile(runsFolder, name) {
 }
 
 export function writeKey(runsFolder, name, value) {
-  const keys = readKeys(runsFolder, { strict: true })
-  keys[name] = value
-  saveKeys(runsFolder, keys)
+  withCredentialStoreLock(runsFolder, () => {
+    const keys = readKeys(runsFolder, { strict: true })
+    keys[name] = value
+    saveKeys(runsFolder, keys)
+  })
 }
 
 function proposalsFileFor(runsFolder) {
@@ -741,20 +752,23 @@ export function createFamilyApi(options = {}) {
         return true
       }
 
-      let keys
+      let deleted
       try {
-        keys = readKeys(runsDir, { strict: true })
+        deleted = withCredentialStoreLock(runsDir, () => {
+          const keys = readKeys(runsDir, { strict: true })
+          if (!Object.hasOwn(keys, name)) return false
+          delete keys[name]
+          saveKeys(runsDir, keys)
+          return true
+        })
       } catch {
         sendJson(req, res, 500, { error: KEYS_UNREADABLE_PROBLEM })
         return true
       }
-      if (!Object.hasOwn(keys, name)) {
+      if (!deleted) {
         sendJson(req, res, 404, { error: `The key ${name} was not found.` })
         return true
       }
-
-      delete keys[name]
-      saveKeys(runsDir, keys)
 
       if (typeof notify === 'function') {
         notify({ topic: 'family' })

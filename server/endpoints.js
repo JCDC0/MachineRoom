@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { decodePathPart, keyFromFile, readKeys, saveKeys, writeFileAtomic, writeKey } from './family.js'
+import { decodePathPart, keyFromFile, keyStoreVersion, readKeys, saveKeys, withCredentialStoreLock, writeFileAtomic } from './family.js'
 import { readSearchChoice } from './search.js'
 
 export const MAX_ENDPOINTS = 20
@@ -49,6 +50,8 @@ const QUICK_ORIGIN_PROBLEM = 'A request to save a Direct API key needs a page Or
 const QUICK_CONFIRM_PROBLEM = 'Confirm saving the Direct API key first.'
 const QUICK_KEY_PROBLEM = 'The key must be 1 to 500 characters.'
 const QUICK_KEY_SAVE_PROBLEM = 'The Direct API key could not be saved.'
+const ENDPOINT_SAVE_PROBLEM = 'The endpoint could not be saved.'
+const CREDENTIAL_STORE_PROBLEM = 'The credential store is busy or unavailable. Try again.'
 const REPLACE_KEY_PROVIDER_PROBLEM = 'The key can only be replaced on the endpoint it belongs to.'
 const REPLACE_KEY_SLOT_PROBLEM = 'This endpoint has no key slot to replace.'
 const REPLACE_KEY_SHARED_PROBLEM = 'That key slot is shared with another endpoint or web search.'
@@ -215,7 +218,7 @@ export function cleanEndpoint(draft) {
   }
 }
 
-export function readEndpoints(runsFolder, { strict = false } = {}) {
+function readEndpointStore(runsFolder, { strict = false, keepLegacy = false } = {}) {
   if (typeof runsFolder !== 'string' || runsFolder.trim() === '') return []
   let parsed
   try {
@@ -229,20 +232,28 @@ export function readEndpoints(runsFolder, { strict = false } = {}) {
   if (strict && list.length > MAX_ENDPOINTS) throw new Error('Invalid endpoint store')
   const endpoints = []
   for (const entry of list) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || endpointProblem(entry) !== null) {
-      if (strict) throw new Error('Invalid endpoint store')
-      continue
-    }
-    endpoints.push(cleanEndpoint(entry))
+    if (endpointProblem(entry) === null) endpoints.push(cleanEndpoint(entry))
+    else if (keepLegacy && typeof entry?.provider === 'string' &&
+      PROVIDERS.some(({ name }) => name === entry.provider.trim()) &&
+      endpointProblem({ ...entry, provider: 'Custom' }) === null) endpoints.push(entry)
+    else if (strict) throw new Error('Invalid endpoint store')
     if (endpoints.length >= MAX_ENDPOINTS) break
   }
   return endpoints
 }
 
+export function readEndpoints(runsFolder, { strict = false } = {}) {
+  return readEndpointStore(runsFolder, { strict })
+}
+
+function writableEndpoints(runsFolder) {
+  return readEndpointStore(runsFolder, { strict: true, keepLegacy: true })
+}
+
 export function saveEndpoints(runsFolder, endpoints, { rename = renameSync } = {}) {
   const file = endpointsFile(runsFolder)
   mkdirSync(dirname(file), { recursive: true })
-  const content = `${JSON.stringify({ endpoints: endpoints.map((entry) => ({ ...entry, models: [...entry.models], modelDetails: Array.isArray(entry.modelDetails) ? entry.modelDetails.map((detail) => ({ ...detail })) : [] })) }, null, 2)}\n`
+  const content = `${JSON.stringify({ endpoints }, null, 2)}\n`
   writeFileAtomic(file, content, { rename })
 }
 
@@ -258,20 +269,43 @@ async function readEndpointKey(runsFolder, keyName) {
   return keyFromFile(runsFolder, name)
 }
 
-async function writeEndpointKey(runsFolder, keyName, value) {
-  const name = typeof keyName === 'string' ? keyName.trim() : ''
-  if (name === '') return false
-  try {
-    writeKey(runsFolder, name, value)
-    return true
-  } catch {
-    return false
-  }
+function slotFor(endpoint) {
+  return typeof endpoint.keyName === 'string' ? endpoint.keyName.trim() : ''
+}
+
+function keyDigest(key) {
+  return createHash('sha256').update(key).digest('hex')
+}
+
+function removeQuickSlot(runsDir, keyName, digest, version) {
+  const endpoints = writableEndpoints(runsDir)
+  const search = readSearchChoice(runsDir, { strict: true })
+  if (search.keyName === keyName || endpoints.some((entry) => slotFor(entry) === keyName)) return false
+  const keys = readKeys(runsDir, { strict: true })
+  if (keyStoreVersion(runsDir) !== version) return false
+  if (!Object.hasOwn(keys, keyName) || keyDigest(keys[keyName]) !== digest) return false
+  delete keys[keyName]
+  saveKeys(runsDir, keys)
+  return true
+}
+
+function retryQuickSlot(runsDir, keyName, digest, version, delay = 250) {
+  setTimeout(() => {
+    try {
+      withCredentialStoreLock(runsDir, () => removeQuickSlot(runsDir, keyName, digest, version), { create: false })
+    } catch (error) {
+      if (error.code !== 'ENOENT') retryQuickSlot(runsDir, keyName, digest, version, Math.min(delay * 2, 30000))
+    }
+  }, delay).unref()
 }
 
 function quickEndpointName(provider) {
   const text = typeof provider === 'string' ? provider.trim() : ''
   return text.replace(/[^A-Za-z0-9 _-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)
+}
+
+function quickAnswer({ name, provider, baseUrl, keyName, models }) {
+  return { endpoint: { name, provider, baseUrl, keyName, models: models.length } }
 }
 
 const MODELS_REPLY_LIMIT = 4 * 1024 * 1024
@@ -383,9 +417,13 @@ export function createEndpointsApi(options = {}) {
   }
 
   function saveFetched(endpoint, fetched, preserveModels = false) {
-    const current = readEndpoints(runsDir)
+    return withCredentialStoreLock(runsDir, () => saveFetchedLocked(endpoint, fetched, preserveModels))
+  }
+
+  function saveFetchedLocked(endpoint, fetched, preserveModels) {
+    const current = writableEndpoints(runsDir)
     const currentEndpoint = current.find((entry) => entry.name === endpoint.name)
-    if (!currentEndpoint || ['provider', 'baseUrl', 'keyName'].some ( (field) => currentEndpoint[field] !== endpoint[field])) return null
+    if (!currentEndpoint || ['provider', 'baseUrl', 'keyName', 'approvedOrigin'].some((field) => currentEndpoint[field] !== endpoint[field])) return null
     if (Array.isArray(fetched.modelDetails)) {
       const details = [...new Map(fetched.modelDetails.map((detail) => [detail.id, detail])).values()].slice(0, MAX_ENDPOINT_MODELS)
       if (preserveModels) {
@@ -398,6 +436,113 @@ export function createEndpointsApi(options = {}) {
       saveEndpoints(runsDir, current)
     }
     return currentEndpoint
+  }
+
+  function setupQuickEndpoint(body, preset, key) {
+    let endpoints
+    try {
+      endpoints = writableEndpoints(runsDir)
+    } catch {
+      return { status: 500, error: 'The endpoint list could not be read. No key was saved.' }
+    }
+    let searchSlot
+    try {
+      searchSlot = readSearchChoice(runsDir, { strict: true }).keyName
+    } catch {
+      return { status: 500, error: 'The web search choice could not be read. No key was saved.' }
+    }
+    const targetName = typeof body.name === 'string' ? body.name.trim() : ''
+    const name = targetName || quickEndpointName(preset.name)
+    if (!ENDPOINT_NAME_PATTERN.test(name)) return { status: 400, error: NAME_PROBLEM }
+    const index = endpoints.findIndex((entry) => entry.name.trim() === name)
+    const existing = endpoints[index]
+    const shared = (slot) => searchSlot === slot || endpoints.some((entry) => entry !== existing && slotFor(entry) === slot)
+
+    if (targetName) {
+      if (!preset.baseUrl) return { status: 400, error: REPLACE_KEY_PROVIDER_PROBLEM }
+      if (!existing || endpointProblem(existing) !== null) return { status: 404, error: ENDPOINT_NOT_FOUND_PROBLEM }
+      if (existing.provider !== preset.name) return { status: 400, error: REPLACE_KEY_PROVIDER_PROBLEM }
+      const keyName = typeof body.keyName === 'string' ? body.keyName.trim() : ''
+      if (!keyName || keyName !== existing.keyName) return { status: 400, error: REPLACE_KEY_SLOT_PROBLEM }
+      if (shared(keyName)) return { status: 400, error: REPLACE_KEY_SHARED_PROBLEM }
+      try {
+        const keys = readKeys(runsDir, { strict: true })
+        keys[keyName] = key
+        saveKeys(runsDir, keys)
+      } catch {
+        return { status: 500, error: QUICK_KEY_SAVE_PROBLEM }
+      }
+      return { endpoint: existing }
+    }
+
+    if (existing && endpointProblem(existing) !== null) {
+      return { status: 400, error: 'This endpoint has an older preset address. Edit the endpoint before using Quick setup.' }
+    }
+    if (!existing && endpoints.length >= MAX_ENDPOINTS) return { status: 400, error: TOO_MANY_PROBLEM }
+    if (!preset.baseUrl) return { status: 400, error: BASE_URL_PROBLEM }
+
+    let keys
+    try {
+      keys = readKeys(runsDir, { strict: true })
+    } catch {
+      return { status: 500, error: QUICK_KEY_SAVE_PROBLEM }
+    }
+    const oldSlot = existing?.keyName
+    const reuse = oldSlot && !shared(oldSlot) && new URL(existing.baseUrl).origin === new URL(preset.baseUrl).origin
+    let keyName = reuse ? oldSlot : name
+    if (!reuse) {
+      let suffix = 2
+      while (keyName === oldSlot || shared(keyName) || Object.hasOwn(keys, keyName)) {
+        const number = String(suffix++)
+        keyName = name.slice(0, 40 - number.length) + number
+      }
+    }
+    const endpoint = cleanEndpoint({
+      name,
+      provider: preset.name,
+      baseUrl: preset.baseUrl,
+      keyName,
+      models: existing?.models ?? [],
+      modelDetails: existing?.modelDetails ?? [],
+    })
+    if (!existing) endpoints.push(endpoint)
+    else endpoints[index] = endpoint
+
+    keys[keyName] = key
+    let version
+    if (!reuse) {
+      try {
+        saveKeys(runsDir, keys)
+      } catch {
+        return { status: 500, error: QUICK_KEY_SAVE_PROBLEM }
+      }
+      try {
+        version = keyStoreVersion(runsDir)
+      } catch {}
+    }
+    try {
+      saveEndpoints(runsDir, endpoints)
+    } catch {
+      let error = ENDPOINT_SAVE_PROBLEM
+      if (!reuse) {
+        const digest = keyDigest(key)
+        try {
+          if (!version || !removeQuickSlot(runsDir, keyName, digest, version)) error += ' The new key slot was left in place.'
+        } catch {
+          retryQuickSlot(runsDir, keyName, digest, version)
+          error += ' The new key slot was left in place for a cleanup retry.'
+        }
+      }
+      return { status: 500, error }
+    }
+    if (reuse) {
+      try {
+        saveKeys(runsDir, keys)
+      } catch {
+        return { status: 500, error: QUICK_KEY_SAVE_PROBLEM }
+      }
+    }
+    return { endpoint, fetchModels: true }
   }
 
   function refreshMissing(model, endpointName = '') {
@@ -479,29 +624,32 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 400, { error: problem })
         return true
       }
-      const endpoints = readEndpoints(runsDir)
-      const draftName = typeof body.name === 'string' ? body.name.trim() : ''
-      const savedEndpoint = endpoints.find((entry) => entry.name === draftName)
-      const draft = savedEndpoint && !Array.isArray(body.modelDetails)
-        ? { ...body, modelDetails: savedEndpoint.modelDetails }
-        : body
-      const endpoint = cleanEndpoint({ ...draft, approvedOrigin: undefined })
-      const origin = new URL(endpoint.baseUrl).origin
-      if (endpoint.keyName && body.approveOrigin !== true && endpoints.some((entry) => entry.keyName === endpoint.keyName) && !endpoints.some((entry) => entry.keyName === endpoint.keyName && entry.approvedOrigin === origin)) {
-        sendJson(req, res, 400, { error: 'Approve this origin for the key slot first.' })
+      let answer
+      try {
+        answer = withCredentialStoreLock(runsDir, () => {
+          const endpoints = writableEndpoints(runsDir)
+          const index = endpoints.findIndex((entry) => entry.name.trim() === body.name.trim())
+          const savedEndpoint = endpoints[index]
+          const draft = savedEndpoint && !Array.isArray(body.modelDetails)
+            ? { ...body, modelDetails: savedEndpoint.modelDetails }
+            : body
+          const endpoint = cleanEndpoint({ ...draft, approvedOrigin: undefined })
+          const slotUsers = endpoint.keyName ? endpoints.filter((entry) => slotFor(entry) === endpoint.keyName) : []
+          if (body.approveOrigin !== true && slotUsers.length && !slotUsers.some((entry) => entry.approvedOrigin === endpoint.approvedOrigin && endpointProblem(entry) === null)) {
+            return { error: 'Approve this origin for the key slot first.' }
+          }
+          if (!savedEndpoint && endpoints.length >= MAX_ENDPOINTS) return { error: TOO_MANY_PROBLEM }
+          if (!savedEndpoint) endpoints.push(endpoint)
+          else endpoints[index] = endpoint
+          saveEndpoints(runsDir, endpoints)
+          return { endpoint, endpoints: endpoints.filter((entry) => endpointProblem(entry) === null) }
+        })
+      } catch {
+        sendJson(req, res, 500, { error: ENDPOINT_SAVE_PROBLEM })
         return true
       }
-      endpoint.approvedOrigin = origin
-      const index = endpoints.findIndex((entry) => entry.name === endpoint.name)
-      if (index === -1 && endpoints.length >= MAX_ENDPOINTS) {
-        sendJson(req, res, 400, { error: TOO_MANY_PROBLEM })
-        return true
-      }
-      if (index === -1) endpoints.push(endpoint)
-      else endpoints[index] = endpoint
-      saveEndpoints(runsDir, endpoints)
-      if (typeof notify === 'function') notify({ topic: 'endpoints' })
-      sendJson(req, res, 200, { endpoint, endpoints })
+      if (!answer.error && typeof notify === 'function') notify({ topic: 'endpoints' })
+      sendJson(req, res, answer.error ? 400 : 200, answer)
       return true
     }
 
@@ -531,150 +679,25 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 400, { error: QUICK_KEY_PROBLEM })
         return true
       }
-      let endpoints
+      let setup
       try {
-        endpoints = readEndpoints(runsDir, { strict: true })
+        setup = withCredentialStoreLock(runsDir, () => setupQuickEndpoint(body, preset, key))
       } catch {
-        sendJson(req, res, 500, { error: 'The endpoint list could not be read. No key was saved.' })
+        sendJson(req, res, 500, { error: CREDENTIAL_STORE_PROBLEM })
         return true
       }
-      const targetName = typeof body.name === 'string' ? body.name.trim() : ''
-      if (targetName !== '') {
-        if (!ENDPOINT_NAME_PATTERN.test(targetName)) {
-          sendJson(req, res, 400, { error: NAME_PROBLEM })
-          return true
-        }
-        if (preset.baseUrl === '') {
-          sendJson(req, res, 400, { error: REPLACE_KEY_PROVIDER_PROBLEM })
-          return true
-        }
-        const existing = endpoints.find((entry) => entry.name === targetName)
-        if (!existing) {
-          sendJson(req, res, 404, { error: ENDPOINT_NOT_FOUND_PROBLEM })
-          return true
-        }
-        if (existing.provider !== providerName) {
-          sendJson(req, res, 400, { error: REPLACE_KEY_PROVIDER_PROBLEM })
-          return true
-        }
-        const keyName = typeof body.keyName === 'string' ? body.keyName.trim() : ''
-        if (keyName === '' || keyName !== existing.keyName) {
-          sendJson(req, res, 400, { error: REPLACE_KEY_SLOT_PROBLEM })
-          return true
-        }
-        if (readSearchChoice(runsDir).keyName === keyName || endpoints.some((entry) => entry.name !== existing.name && entry.keyName === keyName)) {
-          sendJson(req, res, 400, { error: REPLACE_KEY_SHARED_PROBLEM })
-          return true
-        }
-        const savedKey = await writeEndpointKey(runsDir, keyName, key)
-        if (!savedKey) {
-          sendJson(req, res, 500, { error: QUICK_KEY_SAVE_PROBLEM })
-          return true
-        }
-        if (typeof notify === 'function') notify({ topic: 'family' })
-        sendJson(req, res, 200, {
-          endpoint: {
-            name: existing.name,
-            provider: existing.provider,
-            baseUrl: existing.baseUrl,
-            keyName,
-            models: existing.models.length,
-          },
-        })
+      if (setup.error) {
+        sendJson(req, res, setup.status, { error: setup.error })
         return true
       }
-      const name = quickEndpointName(providerName)
-      if (!ENDPOINT_NAME_PATTERN.test(name)) {
-        sendJson(req, res, 400, { error: NAME_PROBLEM })
-        return true
-      }
-      const index = endpoints.findIndex((entry) => entry.name === name)
-      if (index === -1 && endpoints.length >= MAX_ENDPOINTS) {
-        sendJson(req, res, 400, { error: TOO_MANY_PROBLEM })
-        return true
-      }
-      const existing = index === -1 ? null : endpoints[index]
-      const changedOrigin = existing && new URL(existing.baseUrl).origin !== new URL(preset.baseUrl).origin
-      const searchSlot = readSearchChoice(runsDir).keyName
-      const providerSlot = name
-      let keyName = providerSlot
-      if (existing && typeof existing.keyName === 'string' && existing.keyName.trim() !== '') {
-        const slot = existing.keyName.trim()
-        const isSlotShared = searchSlot === slot || endpoints.some((entry) => entry.name !== existing.name && entry.keyName === slot)
-        if (!isSlotShared && !changedOrigin) {
-          keyName = slot
-        }
-      }
-      if (changedOrigin || searchSlot === keyName || endpoints.some((entry) => entry.name !== name && entry.keyName === keyName)) {
-        let keys
-        try {
-          keys = readKeys(runsDir, { strict: true })
-        } catch {
-          sendJson(req, res, 500, { error: QUICK_KEY_SAVE_PROBLEM })
-          return true
-        }
-        if (searchSlot === keyName || endpoints.some((entry) => entry.keyName === keyName) || Object.hasOwn(keys, keyName)) {
-          let suffix = 2
-          do {
-            const number = String(suffix++)
-            keyName = `${providerSlot.slice(0, 40 - number.length)}${number}`
-          } while (Object.hasOwn(keys, keyName) || searchSlot === keyName || endpoints.some((entry) => entry.keyName === keyName))
-        }
-      }
-      const draft = {
-        name,
-        provider: providerName,
-        baseUrl: preset.baseUrl,
-        keyName,
-        models: existing ? [...existing.models] : [],
-        modelDetails: existing ? [...existing.modelDetails] : [],
-      }
-      const problem = endpointProblem(draft)
-      if (problem !== null) {
-        sendJson(req, res, 400, { error: problem })
-        return true
-      }
-      let keysBefore
-      try {
-        keysBefore = readKeys(runsDir, { strict: true })
-      } catch {
-        sendJson(req, res, 500, { error: QUICK_KEY_SAVE_PROBLEM })
-        return true
-      }
-      const createdSlot = !Object.hasOwn(keysBefore, keyName)
-      const savedKey = await writeEndpointKey(runsDir, keyName, key)
-      if (!savedKey) {
-        sendJson(req, res, 500, { error: QUICK_KEY_SAVE_PROBLEM })
-        return true
-      }
-      const endpoint = cleanEndpoint(draft)
-      if (index === -1) endpoints.push(endpoint)
-      else endpoints[index] = endpoint
-      try {
-        saveEndpoints(runsDir, endpoints)
-      } catch (error) {
-        if (createdSlot) {
-          try {
-            const current = readEndpoints(runsDir, { strict: true })
-            let search = {}
-            try {
-              search = JSON.parse(readFileSync(join(runsDir, 'search.json'), 'utf8'))
-              if (!search || typeof search !== 'object' || Array.isArray(search)) throw new Error('Invalid search choice')
-            } catch (searchError) {
-              if (searchError.code !== 'ENOENT') throw searchError
-            }
-            const keys = readKeys(runsDir, { strict: true })
-            if (!current.some((entry) => entry.keyName === keyName) && (typeof search.keyName !== 'string' || search.keyName.trim() !== keyName) && keys[keyName] === key) {
-              delete keys[keyName]
-              saveKeys(runsDir, keys)
-            }
-          } catch {}
-        }
-        throw error
-      }
+      const { endpoint } = setup
       if (typeof notify === 'function') {
         notify({ topic: 'family' })
-        notify({ topic: 'endpoints' })
+        if (setup.fetchModels) notify({ topic: 'endpoints' })
+      }
+      if (!setup.fetchModels) {
+        sendJson(req, res, 200, quickAnswer(endpoint))
+        return true
       }
       const fetched = await fetchEndpointModelList(endpoint, key, { fetchImpl, timeoutMs })
       let currentEndpoint
@@ -689,15 +712,7 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 409, { error: 'The endpoint was deleted or its connection settings changed while models were loading. No models were saved.' })
         return true
       }
-      const answer = {
-        endpoint: {
-          name: endpoint.name,
-          provider: endpoint.provider,
-          baseUrl: endpoint.baseUrl,
-          keyName: endpoint.keyName,
-          models: currentEndpoint.models.length,
-        },
-      }
+      const answer = quickAnswer(currentEndpoint)
       if (saveError || fetched.error) answer.error = saveError || fetched.error
       sendJson(req, res, 200, answer)
       return true
@@ -749,20 +764,30 @@ export function createEndpointsApi(options = {}) {
       }
       const name = decodePathPart(deleteMatch[1], req, res, sendJson)
       if (name === null) return true
-      const endpoints = readEndpoints(runsDir)
-      const index = endpoints.findIndex((entry) => entry.name === name)
-      if (index === -1) {
-        sendJson(req, res, 404, { error: ENDPOINT_NOT_FOUND_PROBLEM })
-        return true
-      }
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {
         sendJson(req, res, 400, { error: DELETE_CONFIRM_PROBLEM })
         return true
       }
-      endpoints.splice(index, 1)
-      saveEndpoints(runsDir, endpoints)
+      let endpoints
+      try {
+        endpoints = withCredentialStoreLock(runsDir, () => {
+          const current = writableEndpoints(runsDir)
+          const index = current.findIndex((entry) => entry.name === name && endpointProblem(entry) === null)
+          if (index === -1) return null
+          current.splice(index, 1)
+          saveEndpoints(runsDir, current)
+          return current.filter((entry) => endpointProblem(entry) === null)
+        })
+      } catch {
+        sendJson(req, res, 500, { error: 'The endpoint could not be deleted.' })
+        return true
+      }
+      if (!endpoints) {
+        sendJson(req, res, 404, { error: ENDPOINT_NOT_FOUND_PROBLEM })
+        return true
+      }
       if (typeof notify === 'function') notify({ topic: 'endpoints' })
       sendJson(req, res, 200, { ok: true, deleted: name, endpoints })
       return true
