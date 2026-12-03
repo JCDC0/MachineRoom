@@ -32,7 +32,10 @@ it.each([['family tree', FamilyTree], ['team form', FamilyTeam]])('reads harness
   await withDom(async ({ root }) => {
     await act(async () => { root.render(createElement(Component, { client })) })
     expect(read).toHaveBeenCalledTimes(1)
-    await act(async () => { listeners.forEach((listener) => listener({ topic: 'harnesses' })) })
+    await act(async () => {
+      listeners.forEach((listener) => listener({ topic: 'harnesses' }))
+      await new Promise((done) => setTimeout(done, 150))
+    })
     expect(read).toHaveBeenCalledTimes(2)
   })
 })

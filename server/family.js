@@ -115,11 +115,40 @@ export function writeFileAtomic(file, content, { rename = renameSync, mode } = {
   }
 }
 
+export const CREDENTIAL_LOCK_WAIT_MS = 2000
+export const CREDENTIAL_LOCK_STALE_MS = 30000
+
+function takeCredentialLock(lock, { now = Date.now, wait = CREDENTIAL_LOCK_WAIT_MS, stale = CREDENTIAL_LOCK_STALE_MS } = {}) {
+  const deadline = now() + wait
+  for (;;) {
+    try {
+      mkdirSync(lock)
+      return
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error
+    }
+    let age = 0
+    try {
+      age = now() - statSync(lock).mtimeMs
+    } catch {
+      continue
+    }
+    if (age > stale) {
+      try {
+        rmdirSync(lock)
+      } catch {}
+      continue
+    }
+    if (now() >= deadline) throw Object.assign(new Error('The key store is busy. Try again.'), { code: 'EBUSY' })
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+  }
+}
+
 export function withCredentialStoreLock(runsFolder, update, { create = true } = {}) {
   const folder = runsFolder || '.'
   const lock = join(folder, '.credential-store.lock')
   if (create) mkdirSync(folder, { recursive: true })
-  mkdirSync(lock)
+  takeCredentialLock(lock)
   try {
     return update()
   } finally {

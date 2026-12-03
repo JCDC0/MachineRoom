@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The credential store lock waits up to 2 seconds for another writer and clears a lock older than 30 seconds, so a bridge that died mid-write cannot block every later key save; a busy store refuses with `EBUSY` (P862 review fix).
 - Keep Family Tree orchestrator rows and source read errors current (review 94 Findings 7 and 8; task P864).
 
 - Send the latest tree after legacy resumes and resets without a tree cursor (review 94 Finding 6; task P863).

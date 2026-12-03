@@ -97,7 +97,7 @@ describe('Quick setup rollback with another writer', () => {
             statuses.push(error.code)
           }
           process.stdout.write(JSON.stringify(statuses))
-        `, runsFolder], { encoding: 'utf8', timeout: 5000 })
+        `, runsFolder], { encoding: 'utf8', timeout: 15000 })
       }
       actualSave(folder, keys)
     })
@@ -109,14 +109,14 @@ describe('Quick setup rollback with another writer', () => {
     })
     await api.handle(request, {}, quickUrl)
     expect(child?.status).toBe(0)
-    expect(JSON.parse(child.stdout)).toEqual([500, 500, 'EEXIST'])
+    expect(JSON.parse(child.stdout)).toEqual([500, 500, 'EBUSY'])
     expect(answers).toEqual([{ status: 500, body: { error: 'The endpoint could not be saved.' } }])
     expect(readEndpoints(runsFolder)).toEqual([])
     expect(readSearchChoice(runsFolder).provider).toBe('')
     expect(family.readKeys(runsFolder)).toEqual({})
     family.writeKey(runsFolder, 'OpenRouter', key)
     expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
-  })
+  }, 20000)
 
   it.each(['unused', 'endpoint', 'search', 'rewritten'])('rechecks a deferred slot after it was left %s', async (use) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
