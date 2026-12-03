@@ -322,7 +322,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   const frameViews = new Map()
   let frameRevision = 0
   let seenDescriptors = new WeakSet(agents)
-  let syncedState
+  let syncedState = getState()
   const hub = createHub(scene, roster)
   const whirs = new Set()
   const deletedFiles = new Map()
@@ -601,7 +601,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   }
   cssRenderer.domElement.addEventListener('wheel', onCardWheel, { passive: false })
 
-  function sync(state) {
+  function sync(state, initial = false) {
     timers.clear()
     sound?.stopRoom?.()
     waitingTraces.clear()
@@ -625,7 +625,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     flyingTouches.clear()
     pendingSpawns.length = 0
     pendingTouches.length = 0
-    if (state !== syncedState) {
+    if (initial || state !== syncedState) {
       syncedState = state
       reconcileFrameRoster(state)
     }
@@ -1742,7 +1742,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   const onContextRestored = () => console.warn('machine-room: WebGL context restored')
   renderer.domElement.addEventListener('webglcontextlost', onContextLost)
   renderer.domElement.addEventListener('webglcontextrestored', onContextRestored)
-  sync(getState())
+  sync(syncedState, true)
   rig.snap()
   frameId = requestAnimationFrame(frame)
 

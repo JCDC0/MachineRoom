@@ -1,8 +1,8 @@
 import { AGENT_ORDER } from '../harnesses/index.js'
-import { indexFor } from './fileIndex.js'
+import { IndexedPaths, indexFor } from './fileIndex.js'
 import { cleanStartedBy } from './laneStarter.js'
 import { createParser } from './parsers/index.js'
-import { dirSetFor, shorten } from './parsers/common.js'
+import { shorten } from './parsers/common.js'
 import { ancestors, makeTree } from './paths.js'
 
 export { AGENT_ORDER }
@@ -20,8 +20,6 @@ function makeContext(tree) {
   return {
     rootName: tree.rootName,
     rootPath: tree.rootPath,
-    files: tree.files,
-    dirs: tree.dirs,
     ...(worktrees.length > 0 ? { worktrees } : {}),
   }
 }
@@ -40,9 +38,10 @@ export const RUN_IDLE_MS = 30 * 60000
 const OPEN_RUN_EXPIRE_MS = 4 * RUN_IDLE_MS
 
 export function createPipeline({ agents, tree }) {
-  const ctx = makeContext({ ...tree, files: [...tree.files], dirs: [...(tree.dirs ?? [])] })
-  let treeFileCount = ctx.files.length
-  let treeDirCount = ctx.dirs.length
+  const ctx = makeContext(tree)
+  let snapshot = { files: [...tree.files], dirs: [...(tree.dirs ?? [])] }
+  let paths
+  const learned = new Set()
   const byId = new Map(agents.map((agent) => [agent.id, agent]))
   const parsers = new Map()
   const lastRunTime = new Map()
@@ -209,8 +208,8 @@ export function createPipeline({ agents, tree }) {
         entry = {
           parser: createParser({ ...agent, parser: textOf(payload.parser) || agent.parser }, {
             ...ctx,
-            get files() { return ctx.files },
-            get dirs() { return ctx.dirs },
+            get files() { return pathSets().files },
+            get dirs() { return pathSets().dirs },
             agentKey: agent.key,
             runToken,
             outerRunLifecycle: true,
@@ -254,44 +253,79 @@ export function createPipeline({ agents, tree }) {
     openRuns.clear()
     queuedRuns.clear()
     feedTime = 0
-    if (ctx.files.length > treeFileCount) pruneLearned(0)
+    for (const path of learned) removePath(path)
+    learned.clear()
   }
 
-  function appendPaths(paths) {
-    for (const path of paths) {
-      if (indexFor(ctx.files).has(path)) continue
-      ctx.files.push(path)
-      for (const dir of ancestors(path)) {
-        if (indexFor(ctx.dirs).has(dir)) continue
-        ctx.dirs.push(dir)
+  function pathSets() {
+    if (paths) return paths
+    const files = new IndexedPaths(snapshot.files)
+    const dirs = new IndexedPaths(snapshot.dirs)
+    const uses = new Map()
+    for (const path of files) {
+      for (const dir of ancestors(path)) uses.set(dir, (uses.get(dir) ?? 0) + 1)
+    }
+    for (const dir of dirs) {
+      if (dir === '' || !uses.has(dir)) uses.set(dir, (uses.get(dir) ?? 0) + 1)
+    }
+    paths = { files, dirs, uses }
+    snapshot = null
+    return paths
+  }
+
+  function addPath(path) {
+    const { files, dirs, uses } = pathSets()
+    if (files.has(path)) return false
+    files.add(path)
+    for (const dir of ancestors(path)) {
+      dirs.add(dir)
+      uses.set(dir, (uses.get(dir) ?? 0) + 1)
+    }
+    return true
+  }
+
+  function removePath(path) {
+    const { files, dirs, uses } = pathSets()
+    if (!files.delete(path)) return
+    for (const dir of ancestors(path)) {
+      const count = uses.get(dir) - 1
+      if (count > 0) uses.set(dir, count)
+      else {
+        uses.delete(dir)
+        dirs.delete(dir)
       }
     }
   }
 
-  function pruneLearned(keep) {
-    const recent = keep > 0 ? ctx.files.slice(-keep) : []
-    ctx.files = ctx.files.slice(0, treeFileCount)
-    ctx.dirs = ctx.dirs.slice(0, treeDirCount)
-    appendPaths(recent)
+  function learn(touched) {
+    for (const path of touched) if (addPath(path)) learned.add(path)
+    while (learned.size > LEARNED_PATH_LIMIT) {
+      const oldest = learned.values().next().value
+      learned.delete(oldest)
+      removePath(oldest)
+    }
   }
 
-  function learn(paths) {
-    appendPaths(paths)
-    if (ctx.files.length - treeFileCount > LEARNED_PATH_LIMIT) pruneLearned(LEARNED_PATH_LIMIT)
+  function applyDelta(added, removed = []) {
+    for (const path of added) {
+      if (!learned.delete(path)) addPath(path)
+    }
+    for (const path of removed) {
+      learned.delete(path)
+      removePath(path)
+    }
   }
 
   function replace(files) {
-    const next = makeTree({ files })
-    ctx.files = next.files
-    ctx.dirs = next.dirs
-    treeFileCount = ctx.files.length
-    treeDirCount = ctx.dirs.length
+    snapshot = makeTree({ files })
+    paths = undefined
+    learned.clear()
   }
 
   function warm() {
-    indexFor(ctx.files)
-    indexFor(ctx.dirs)
-    dirSetFor(ctx.dirs)
+    const { files, dirs } = pathSets()
+    indexFor(files)
+    indexFor(dirs)
   }
 
   function addAgents(list) {
@@ -304,7 +338,12 @@ export function createPipeline({ agents, tree }) {
     }
   }
 
-  return { push, flush, reset, learn, replace, warm, addAgents, context: ctx, remembered: () => ({ keys: seen.size, runs: lastRunTime.size, parsers: parsers.size }) }
+  const context = {
+    ...ctx,
+    get files() { return [...pathSets().files] },
+    get dirs() { return [...pathSets().dirs] },
+  }
+  return { push, flush, reset, learn, applyDelta, replace, warm, addAgents, context, remembered: () => ({ keys: seen.size, runs: lastRunTime.size, parsers: parsers.size }) }
 }
 
 export function buildActivities(frames, { agents, tree }) {
