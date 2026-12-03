@@ -84,6 +84,7 @@ export function isAllowedHost(host) {
 }
 
 const HISTORY_LIMIT = 500
+const HISTORY_BYTE_LIMIT = 4 * 1024 * 1024
 const TREE_VERSIONS_KEPT = 4
 const TREE_REUSE_MS = 1000
 const TREE_RETRY_BASE_MS = 5000
@@ -603,13 +604,12 @@ export function trimHistory(history, now = Date.now) {
     }
   }
   const removed = []
-  while (history.length > HISTORY_LIMIT) {
+  let bytes = history.reduce((total, item) => total + Buffer.byteLength(item.data ?? ''), 0)
+  while (history.length > HISTORY_LIMIT || bytes > HISTORY_BYTE_LIMIT) {
     const index = history.findIndex((item) => !item.pinned)
-    if (index === -1) break
-    removed.push(...history.splice(index, 1))
-  }
-  if (history.length > HISTORY_LIMIT) {
-    removed.push(...history.splice(0, history.length - HISTORY_LIMIT))
+    const [item] = history.splice(index < 0 ? 0 : index, 1)
+    bytes -= Buffer.byteLength(item.data ?? '')
+    removed.push(item)
   }
   const descriptors = new Map()
   for (const item of removed) {
@@ -629,6 +629,7 @@ export function trimHistory(history, now = Date.now) {
       item.visibleLane = agent.visible === true ? agent.key : null
     }
   }
+  if (history.reduce((total, item) => total + Buffer.byteLength(item.data ?? ''), 0) > HISTORY_BYTE_LIMIT) trimHistory(history, currentTime)
 }
 
 export function createBridge(options = {}) {
