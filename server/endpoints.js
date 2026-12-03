@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { decodePathPart, keyFromFile, writeFileAtomic, writeKey } from './family.js'
+import { decodePathPart, keyFromFile, readKeys, writeFileAtomic, writeKey } from './family.js'
 
 export const MAX_ENDPOINTS = 20
 export const MAX_ENDPOINT_MODELS = 1000
@@ -591,6 +591,20 @@ export function createEndpointsApi(options = {}) {
         if (!isSlotShared) {
           keyName = slot
         }
+      }
+      if (endpoints.some((entry) => entry.name !== name && entry.keyName === keyName)) {
+        let keys
+        try {
+          keys = readKeys(runsDir, { strict: true })
+        } catch {
+          sendJson(req, res, 500, { error: QUICK_KEY_SAVE_PROBLEM })
+          return true
+        }
+        let suffix = 2
+        do {
+          const number = String(suffix++)
+          keyName = `${providerSlot.slice(0, 40 - number.length)}${number}`
+        } while (Object.hasOwn(keys, keyName) || endpoints.some((entry) => entry.keyName === keyName))
       }
       const draft = {
         name,

@@ -787,6 +787,21 @@ describe('live player', () => {
     expect(player.state.dirs.has('src')).toBe(false)
   })
 
+  it.each(['delta', 'full'])('keeps a deferred file restored by a %s tree', (kind) => {
+    const tree = makeTree({ root: 'project', files: ['src/a.js'], created: [] })
+    const player = createLivePlayer({ tree, agents: recording.agents })
+    player.push([
+      { type: 'run.start', agent: 'claude', runId: 'r1', time: 1 },
+      { type: 'tool.start', agent: 'claude', runId: 'r1', id: 't1', label: 'read src/a.js', touches: [{ kind: 'file', path: 'src/a.js', mode: 'read' }], time: 2 },
+    ])
+    player.removeFiles(['src/a.js'])
+    if (kind === 'delta') player.addFiles(['src/a.js'])
+    else player.replaceFiles(['src/a.js'])
+    player.push([{ type: 'run.end', agent: 'claude', runId: 'r1', ok: true, time: 3 }])
+    expect(player.state.files.has('src/a.js')).toBe(true)
+    expect(player.state.dirs.has('src')).toBe(true)
+  })
+
   it('replaces the page list with a whole list from the bridge', () => {
     const tree = makeTree({ root: 'project', files: ['a.js', 'gone/b.js'], created: [] })
     const player = createLivePlayer({ tree, agents: recording.agents })
