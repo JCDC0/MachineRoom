@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep legacy streams on the latest tree during replay and cap retained older tree answers at 16 MiB (review 93 Findings 3 and 5, P859).
+
 - Batch family and harness reads after reconnect notices (review 92 Finding 4; task P856).
 
 - Keep agent totals and terminal lines stable when activities replay after a reset (review 92 Finding 3; task P855).

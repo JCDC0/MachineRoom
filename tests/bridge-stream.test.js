@@ -1095,6 +1095,58 @@ describe('the SSE pending limit', () => {
     }
   })
 
+  it('keeps requested older tree answers within 16 MiB on a 200,000-path tree', async () => {
+    const files = Array.from({ length: 199999 }, (_, i) => `src/component-${String(i).padStart(6, '0')}.generated.js`)
+    const filesAt = (version) => [`marker-${version}.js`, ...files]
+    const { url, changeTree } = await changingTreeBridge({ root: 'project', files: filesAt(1), created: [] })
+    const watch = await openSse(url, {}, '?tree=folders&since=0')
+    cleanups.push(() => watch.close())
+    const { start } = frameOf(await watch.next())
+    for (const version of [2, 3, 4, 5]) {
+      changeTree(filesAt(version))
+      expect(frameOf(await watch.next()).version).toBe(version)
+    }
+    watch.close()
+
+    async function readAnswer(version, encoding) {
+      const response = await fetch(`${url}/api/tree?at=${start}:${version}`, {
+        headers: { Accept: FOLDER_SHAPE_ACCEPT, 'Accept-Encoding': encoding },
+      })
+      expect(response.status).toBe(200)
+      const body = await response.json()
+      expect(body.version).toBe(version)
+      expect(body.files[0]).toEqual([0, `marker-${version}.js`])
+      return Number(response.headers.get('content-length'))
+    }
+
+    const stringify = JSON.stringify
+    let builds = 0
+    const serialize = vi.spyOn(JSON, 'stringify').mockImplementation((value, ...args) => {
+      if (value?.start === start && value?.rootPath) builds += 1
+      return stringify(value, ...args)
+    })
+    try {
+      const sizes = new Map()
+      for (const version of [1, 2, 3, 4]) {
+        const raw = await readAnswer(version, 'identity')
+        const gzip = await readAnswer(version, 'gzip')
+        sizes.set(version, raw + gzip)
+      }
+      const cap = 16 * 1024 * 1024
+      expect([...sizes.values()].reduce((total, bytes) => total + bytes, 0)).toBeGreaterThan(cap)
+      let retained = 0
+      for (const [version, bytes] of [...sizes].reverse()) {
+        const before = builds
+        await readAnswer(version, 'gzip')
+        if (before === builds) retained += bytes
+      }
+      expect(retained).toBeGreaterThan(0)
+      expect(retained).toBeLessThanOrEqual(cap)
+    } finally {
+      serialize.mockRestore()
+    }
+  })
+
   it('resets a contiguous resume when a missed frame needs an expired tree', async () => {
     const { url, send, changeTree } = await changingTreeBridge({ root: 'project', files: ['a/math.js'], created: [] })
     const page = await openSse(url, {}, '?tree=folders&treeFetch=1&since=0')
@@ -1206,6 +1258,41 @@ describe('the SSE pending limit', () => {
     expect(snapshot.full).toBe(true)
     expect(snapshot.files).toEqual(files)
     expect(frameOf(await page.next((entry) => entry.event === 'frame')).payload.seq).toBe(1)
+    expect(page.ended).toBe(false)
+  })
+
+  it('keeps a legacy reconnect open across two oversized tree changes', async () => {
+    const names = Array.from({ length: 40000 }, (_, i) => `${String(i).padStart(5, '0')}-${'\u00e9'.repeat(110)}.js`)
+    const filesAt = (dir) => names.map((name) => `${dir}/${name}`)
+    const tree = { root: 'project', files: filesAt('a'), created: [] }
+    expect(Buffer.byteLength(JSON.stringify(packTree(tree)))).toBeGreaterThan(SSE_PENDING_LIMIT)
+    const { url, send, changeTree } = await changingTreeBridge(tree)
+    const watch = await openSse(url, {}, '?tree=folders&treeFetch=1&since=0')
+    cleanups.push(() => watch.close())
+    const { start, version } = frameOf(await watch.next((event) => event.event === 'tree-fetch'))
+    const nextFrame = (stream) => stream.next((event) => event.event === 'frame', 2000)
+    send(sessionFrame('test.cursor', {}))
+    const cursor = await nextFrame(watch)
+    const missed = []
+    for (const dir of ['b', 'c']) {
+      send(sessionFrame('test.missed', {}))
+      missed.push(await nextFrame(watch))
+      changeTree(filesAt(dir))
+      await watch.next((event) => event.event === 'tree-fetch', 2000)
+    }
+    send(sessionFrame('test.missed', {}))
+    missed.push(await nextFrame(watch))
+    watch.close()
+
+    const page = await openSse(url, { 'Last-Event-ID': cursor.id }, `?tree=folders&since=${start}:${version}`)
+    cleanups.push(() => page.close())
+    for (const frame of missed) expect((await nextFrame(page)).id).toBe(frame.id)
+    const update = await page.next(() => true, 2000)
+    expect(update.event).toBe('tree')
+    expect(frameOf(update)).toMatchObject({ version: version + 2 })
+    send(sessionFrame('test.live', {}))
+    expect(frameOf(await nextFrame(page)).type).toBe('test.live')
+    expect(page.events).toEqual([])
     expect(page.ended).toBe(false)
   })
 
