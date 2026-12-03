@@ -1,7 +1,7 @@
 {
   "name": "machine-room",
   "private": true,
-  "version": "0.1.445",
+  "version": "0.1.446",
   "license": "MIT",
   "type": "module",
   "engines": {
