@@ -1,5 +1,5 @@
 import { AGENT_ORDER } from '../harnesses/index.js'
-import { IndexedPaths, indexFor } from './fileIndex.js'
+import { IndexedPaths } from './fileIndex.js'
 import { cleanStartedBy } from './laneStarter.js'
 import { createParser } from './parsers/index.js'
 import { shorten } from './parsers/common.js'
@@ -254,23 +254,29 @@ export function createPipeline({ agents, tree }) {
     queuedRuns.clear()
     feedTime = 0
     for (const path of learned) removePath(path)
-    learned.clear()
   }
 
   function pathSets() {
     if (paths) return paths
     const files = new IndexedPaths(snapshot.files)
     const dirs = new IndexedPaths(snapshot.dirs)
-    const uses = new Map()
-    for (const path of files) {
-      for (const dir of ancestors(path)) uses.set(dir, (uses.get(dir) ?? 0) + 1)
-    }
-    for (const dir of dirs) {
-      if (dir === '' || !uses.has(dir)) uses.set(dir, (uses.get(dir) ?? 0) + 1)
-    }
-    paths = { files, dirs, uses }
+    paths = { files, dirs, uses: new Map(), initialDirs: snapshot.dirs }
     snapshot = null
     return paths
+  }
+
+  function countUses(sets) {
+    const counts = new Map()
+    for (const path of sets.files) {
+      for (const dir of ancestors(path)) counts.set(dir, (counts.get(dir) ?? 0) + 1)
+    }
+    for (const dir of new Set(sets.initialDirs)) {
+      const count = counts.get(dir) ?? 0
+      const addedCount = sets.uses.get(dir) ?? 0
+      if (dir === '' || count === addedCount) counts.set(dir, count + 1)
+    }
+    sets.uses = counts
+    sets.initialDirs = null
   }
 
   function addPath(path) {
@@ -285,9 +291,14 @@ export function createPipeline({ agents, tree }) {
   }
 
   function removePath(path) {
-    const { files, dirs, uses } = pathSets()
-    if (!files.delete(path)) return
-    for (const dir of ancestors(path)) {
+    const wasLearned = learned.delete(path)
+    const sets = pathSets()
+    if (!sets.files.has(path)) return
+    const parents = ancestors(path)
+    if (sets.initialDirs && (!wasLearned || parents.some((dir) => sets.uses.get(dir) <= 1))) countUses(sets)
+    const { files, dirs, uses } = sets
+    files.delete(path)
+    for (const dir of parents) {
       const count = uses.get(dir) - 1
       if (count > 0) uses.set(dir, count)
       else {
@@ -300,9 +311,7 @@ export function createPipeline({ agents, tree }) {
   function learn(touched) {
     for (const path of touched) if (addPath(path)) learned.add(path)
     while (learned.size > LEARNED_PATH_LIMIT) {
-      const oldest = learned.values().next().value
-      learned.delete(oldest)
-      removePath(oldest)
+      removePath(learned.values().next().value)
     }
   }
 
@@ -310,10 +319,7 @@ export function createPipeline({ agents, tree }) {
     for (const path of added) {
       if (!learned.delete(path)) addPath(path)
     }
-    for (const path of removed) {
-      learned.delete(path)
-      removePath(path)
-    }
+    for (const path of removed) removePath(path)
   }
 
   function replace(files) {
@@ -323,9 +329,7 @@ export function createPipeline({ agents, tree }) {
   }
 
   function warm() {
-    const { files, dirs } = pathSets()
-    indexFor(files)
-    indexFor(dirs)
+    pathSets()
   }
 
   function addAgents(list) {

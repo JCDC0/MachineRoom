@@ -100,6 +100,25 @@ it('stops resolving a removed delta file in an active parser', () => {
   expect(pipeline.context.dirs).toContain('src')
 })
 
+it('keeps shared and explicitly empty folders when removal first needs the tree counts', () => {
+  const base = 'shared/deep/base.js'
+  const delta = 'shared/deep/delta.js'
+  const tree = makeTree({ root: 'demo', files: [base] })
+  tree.dirs.push('empty')
+  const pipeline = createPipeline({ agents: [agent], tree })
+  pipeline.warm()
+  pipeline.learn(['shared/deep/one.js', 'shared/deep/two.js', 'empty/draft.js'])
+
+  pipeline.applyDelta([], ['shared/deep/one.js'])
+  pipeline.applyDelta([delta], [base])
+  pipeline.reset()
+  expect(pipeline.context.files).toEqual([delta])
+  expect(pipeline.context.dirs).toEqual(['', 'shared', 'shared/deep', 'empty'])
+
+  pipeline.applyDelta([], [delta])
+  expect(pipeline.context.dirs).toEqual(['', 'empty'])
+})
+
 it('evicts one learned path in under 20 ms with 40000 tree files', () => {
   const base = Array.from({ length: 40000 }, (_, index) => `base/dir-${index}/file-${index}.js`)
   const pipeline = createPipeline({ agents: [agent], tree: makeTree({ root: 'demo', files: base }) })
