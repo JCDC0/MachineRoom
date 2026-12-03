@@ -41,7 +41,7 @@ function makeSnapshot(files, dirs) {
   const uses = new Map()
   for (const dir of new Set(dirs)) {
     if (dir) {
-      const parent = dir.slice(0, dir.lastIndexOf('/'))
+      const parent = dir.slice(0, Math.max(0, dir.lastIndexOf('/')))
       uses.set(parent, (uses.get(parent) ?? 0) + 1)
     }
   }

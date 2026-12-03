@@ -155,3 +155,11 @@ it('removes a base file in a shared folder in under 20 ms with 40000 tree files'
   expect(pipeline.context.dirs).toContain('base/dir-0')
   expect(pipeline.context.dirs).toContain('empty')
 })
+
+it('credits a top-level folder to the root, not to a folder named like its prefix', () => {
+  const pipeline = createPipeline({ agents: [], tree: { rootName: 'demo', files: ['sr/x.js', 'src/a.js'], dirs: ['', 'sr', 'src'] } })
+  pipeline.applyDelta([], ['sr/x.js'])
+  expect(pipeline.context.dirs).not.toContain('sr')
+  expect(pipeline.context.dirs).toContain('src')
+  expect(pipeline.context.dirs).toContain('')
+})
