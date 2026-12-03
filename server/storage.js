@@ -221,7 +221,7 @@ async function safePreviewMonthDir(runsDir, month, cache, platform = process.pla
   return resolved
 }
 
-async function verifyRealChildDir(parentReal, dirPath, expectedName, { lstatFn, realpathFn, platform, create = false }) {
+async function verifyRealChildDir(parentReal, dirPath, expectedName, { lstatFn, realpathFn, platform, create = false, captureIdentity }) {
   let info = await lstatOrNull(dirPath, lstatFn)
   if (!info) {
     if (!create) return null
@@ -235,6 +235,7 @@ async function verifyRealChildDir(parentReal, dirPath, expectedName, { lstatFn, 
   if (!info || info.isSymbolicLink() || !info.isDirectory()) {
     throw refusal(ARCHIVE_PATH_PROBLEM, 400)
   }
+  if (captureIdentity) captureIdentity(info)
   const realChild = await realpathSafe(dirPath, realpathFn)
   if (!isExpectedChild(parentReal, realChild, expectedName, platform)) {
     throw refusal(ARCHIVE_PATH_PROBLEM, 400)
@@ -244,14 +245,15 @@ async function verifyRealChildDir(parentReal, dirPath, expectedName, { lstatFn, 
 
 async function ensureSafeArchiveDirs(runsDir, months, options = {}) {
   const monthDirs = new Map()
-  if (!runsDir) return { realArchiveDir: '', monthDirs }
+  const monthIdentities = new Map()
+  if (!runsDir) return { realArchiveDir: '', monthDirs, monthIdentities }
   const lstatFn = typeof options.lstatFn === 'function' ? options.lstatFn : lstat
   const realpathFn = typeof options.realpathFn === 'function' ? options.realpathFn : realpath
   const platform = options.platform ?? process.platform
 
   let runsInfo = await lstatOrNull(runsDir, lstatFn)
   if (!runsInfo) {
-    if (months.length === 0) return { realArchiveDir: '', monthDirs }
+    if (months.length === 0) return { realArchiveDir: '', monthDirs, monthIdentities }
     await mkdir(runsDir, { recursive: true })
     runsInfo = await lstatOrNull(runsDir, lstatFn)
   }
@@ -281,6 +283,7 @@ async function ensureSafeArchiveDirs(runsDir, months, options = {}) {
         realpathFn,
         platform,
         create: false,
+        captureIdentity: (info) => monthIdentities.set(month, info),
       })
       if (realMonth) {
         if (!isInsideDir(realRunsDir, realMonth)) throw refusal(ARCHIVE_PATH_PROBLEM, 400)
@@ -289,7 +292,7 @@ async function ensureSafeArchiveDirs(runsDir, months, options = {}) {
     }
   }
 
-  if (months.length === 0) return { realArchiveDir: existingArchive ?? '', monthDirs }
+  if (months.length === 0) return { realArchiveDir: existingArchive ?? '', monthDirs, monthIdentities }
 
   const realArchiveDir =
     existingArchive ??
@@ -308,11 +311,12 @@ async function ensureSafeArchiveDirs(runsDir, months, options = {}) {
       realpathFn,
       platform,
       create: true,
+      captureIdentity: (info) => monthIdentities.set(month, info),
     })
     if (!isInsideDir(realRunsDir, realMonth)) throw refusal(ARCHIVE_PATH_PROBLEM, 400)
     monthDirs.set(month, realMonth)
   }
-  return { realArchiveDir, monthDirs }
+  return { realArchiveDir, monthDirs, monthIdentities }
 }
 
 async function statDirEntries(dirPath, entries, lstatFn, limit) {
@@ -889,6 +893,19 @@ export async function moveFileSafe(source, destination, options = {}) {
       const current = await lstatFn(destination)
       if (created && current.dev === created.dev && current.ino === created.ino) await unlinkFn(destination)
     } catch {}
+    if (created && expectedDir && realArchiveDir) {
+      for (const entry of await readDirentsSafe(realArchiveDir)) {
+        if (!entry.isDirectory()) continue
+        const dir = join(realArchiveDir, entry.name)
+        try {
+          const dirInfo = await lstatFn(dir)
+          if (!dirInfo.isDirectory() || dirInfo.dev !== expectedDir.dev || dirInfo.ino !== expectedDir.ino) continue
+          const candidate = join(dir, basename(destination))
+          const current = await lstatFn(candidate)
+          if (current.dev === created.dev && current.ino === created.ino) await unlinkFn(candidate)
+        } catch {}
+      }
+    }
     throw error
   }
 }
@@ -907,12 +924,10 @@ export async function applyStorageArchive(options = {}) {
   const folders = resolveFolders(options)
   const { runsDir } = folders
   const months = [...new Set(toMove.map((item) => item.archiveDir.slice(`${ARCHIVE_DIR_NAME}/`.length)))]
-  const { realArchiveDir, monthDirs: verifiedMonthDirs } = await ensureSafeArchiveDirs(runsDir, months, {
+  const { realArchiveDir, monthDirs: verifiedMonthDirs, monthIdentities } = await ensureSafeArchiveDirs(runsDir, months, {
     platform: options.platform ?? process.platform,
     realpathFn: options.realpathFn,
   })
-  const monthIdentities = new Map()
-  for (const [month, dir] of verifiedMonthDirs) monthIdentities.set(month, await stat(dir))
   const moved = []
   for (const item of toMove) {
     const month = item.archiveDir.slice(`${ARCHIVE_DIR_NAME}/`.length)
