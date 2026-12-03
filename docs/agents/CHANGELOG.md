@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Batch family and harness reads after reconnect notices (review 92 Finding 4; task P856).
+
 - Keep agent totals and terminal lines stable when activities replay after a reset (review 92 Finding 3; task P855).
 
 - Keep the old key slot until Quick setup saves an endpoint with a new origin (review 92 Finding 1; task P853).

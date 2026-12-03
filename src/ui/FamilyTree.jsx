@@ -6,6 +6,7 @@ import { agentTasks } from '../model/liveTasks.js'
 import AutocompactInput from './AutocompactInput.jsx'
 import { Chip, HoverCard, IconButton, Menu, Row, Switch } from './controls.jsx'
 import { useDialogFocus } from './dialogFocus.js'
+import { subscribeToNotices } from './panels/notices.js'
 import {
   DIRECT_HARNESS,
   DIRECT_KEY_PROBLEM,
@@ -363,11 +364,7 @@ export function FamilyTeams({ client = null, project = '' }) {
   }, [client])
 
   useEffect(() => {
-    if (typeof client?.subscribe !== 'function') return undefined
-    return client.subscribe((notice) => {
-      if (!notice || notice.topic !== 'family') return
-      readTeams()
-    })
+    return subscribeToNotices(client, 'family', readTeams)
   }, [client])
 
   useEffect(() => {
@@ -756,23 +753,8 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     setReadError(failed === -1 ? null : { source: jobs[failed][0], detail: messageOf(results[failed].reason) })
   }
 
-  async function readOrchestrators() {
-    if (typeof client?.orchestrators !== 'function') return
-    try {
-      const answer = await client.orchestrators()
-      if (answer) setOrchestrators(answer)
-    } catch {
-      setOrchestrators(null)
-    }
-  }
-
   useEffect(() => {
-    if (typeof client?.subscribe !== 'function') return undefined
-    return client.subscribe((notice) => {
-      if (!notice) return
-      if (notice.topic === 'orchestrator') readOrchestrators()
-      else if (notice.topic === 'family' || notice.topic === 'agents' || notice.topic === 'harnesses') refresh()
-    })
+    return subscribeToNotices(client, ['orchestrator', 'family', 'agents', 'harnesses'], () => refresh())
   }, [client])
 
   useEffect(() => {
@@ -809,13 +791,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       }
     }
     readTasks()
-    const unsubscribe =
-      typeof client.subscribe === 'function'
-        ? client.subscribe((notice) => {
-            if (!notice) return
-            if (notice.topic === 'agents' || notice.topic === 'issues' || notice.topic === 'liveRuns') readTasks()
-          })
-        : null
+    const unsubscribe = subscribeToNotices(client, ['agents', 'issues', 'liveRuns'], readTasks)
     return () => {
       active = false
       if (typeof unsubscribe === 'function') unsubscribe()
@@ -845,13 +821,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       setLastRuns(runsRaw)
     }
     readSessions()
-    const unsubscribe =
-      typeof client?.subscribe === 'function'
-        ? client.subscribe((notice) => {
-            if (!notice) return
-            if (notice.topic === 'agents' || notice.topic === 'liveRuns' || notice.topic === 'runs') readSessions()
-          })
-        : null
+    const unsubscribe = subscribeToNotices(client, ['agents', 'liveRuns', 'runs'], readSessions)
     return () => {
       active = false
       if (typeof unsubscribe === 'function') unsubscribe()

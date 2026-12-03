@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createMockClient } from '../src/control/mock.js'
 import HarnessesSettings, { LaneSettingsFields } from '../src/ui/HarnessesSettings.jsx'
 import Settings from '../src/ui/Settings.jsx'
+import { RECONNECT_TOPICS } from '../src/live/bridge.js'
 import { buttonWithText, click, settle, type, withDom, openTab } from './helpers/uiDom.js'
 
 function rowFor(container, key) {
@@ -81,6 +82,38 @@ function fakeHarnessClient(overrides = {}) {
 }
 
 describe('mock harnesses client calls', () => {
+  test('batches harness settings reads on a reconnect burst', async () => {
+    const listeners = new Set()
+    const client = fakeHarnessClient({ subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) } })
+    await withDom(async ({ root }) => {
+      await act(async () => root.render(createElement(HarnessesSettings, { client })))
+      client.harnesses.mockClear()
+      client.keys.mockClear()
+      client.endpoints.mockClear()
+      await act(async () => {
+        for (const topic of RECONNECT_TOPICS) listeners.forEach((fn) => fn({ topic }))
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      })
+      expect(client.harnesses).toHaveBeenCalledTimes(1)
+      expect(client.keys).toHaveBeenCalledTimes(1)
+      expect(client.endpoints).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  test('batches lane settings reads on repeated harness notices', async () => {
+    let notice
+    const client = fakeHarnessClient({ subscribe: (fn) => { notice = fn; return () => {} } })
+    await withDom(async ({ root }) => {
+      await act(async () => root.render(createElement(LaneSettingsFields, { client })))
+      client.harnesses.mockClear()
+      await act(async () => {
+        notice({ topic: 'harnesses' })
+        notice({ topic: 'harnesses' })
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      })
+      expect(client.harnesses).toHaveBeenCalledTimes(1)
+    })
+  })
   test('mock lists the sample harness states required by P356', async () => {
     const client = createMockClient({ latencyMs: 0 })
     const list = await client.harnesses()
@@ -456,7 +489,9 @@ describe('HarnessesSettings UI', () => {
       await act(async () => root.render(createElement(LaneSettingsFields, { client })))
       await act(async () => {
         notice({ topic: 'harnesses' })
+        await new Promise((resolve) => setTimeout(resolve, 120))
         notice({ topic: 'harnesses' })
+        await new Promise((resolve) => setTimeout(resolve, 120))
       })
       await click(root, buttonWithText(container, 'Retry'))
       await act(async () => pending[2].resolve([{ laneReplies: 'interrupt', worktreeSetup: 'npm ci' }]))

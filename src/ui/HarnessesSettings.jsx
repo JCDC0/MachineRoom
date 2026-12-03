@@ -12,6 +12,7 @@ import {
   programDraftsFrom,
 } from './harnessesSettings.js'
 import { laneCountWarningFrom } from './panels/runs.js'
+import { subscribeToNotices } from './panels/notices.js'
 
 const READY_MEANS = 'Ready means the program was found. It does not prove sign-in, a model or the sandbox.'
 
@@ -129,13 +130,8 @@ export default function HarnessesSettings({ client }) {
   }, [loadAll])
 
   useEffect(() => {
-    if (!live || typeof client.subscribe !== 'function') return undefined
-    return client.subscribe((event) => {
-      const topic = event?.topic
-      if (topic === 'harnesses' || topic === 'endpoints' || topic === 'keys' || topic === 'family') {
-        loadAll()
-      }
-    })
+    if (!live) return undefined
+    return subscribeToNotices(client, ['harnesses', 'endpoints', 'keys', 'family'], loadAll)
   }, [client, live, loadAll])
 
   async function applySetting(key, payload) {
@@ -489,10 +485,8 @@ export function LaneSettingsFields({ client }) {
   }, [load])
 
   useEffect(() => {
-    if (!live || typeof client.subscribe !== 'function') return undefined
-    return client.subscribe((event) => {
-      if (event?.topic === 'harnesses') load()
-    })
+    if (!live) return undefined
+    return subscribeToNotices(client, 'harnesses', load)
   }, [client, live, load])
 
   async function save(payload, failure, done) {
