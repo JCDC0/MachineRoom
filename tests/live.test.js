@@ -322,6 +322,35 @@ it('holds the version of a large inline update without dropping the first read',
   }
 })
 
+it('reads an earlier replay snapshot and returns to the version the page started with', async () => {
+  const url = 'http://ordered-tree-replay'
+  const start = '1234'
+  await discoverBridge({
+    url,
+    fetchImpl: async (target) => reply(target.endsWith('/api/agents') ? [] : { start, version: 3, files: ['new.js'] }),
+  })
+  const first = Promise.withResolvers()
+  const fetchImpl = vi.fn()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(reply({ start, version: 3, files: ['new.js'] }))
+  const seen = []
+  const { link, source } = treeBridge({
+    url, since: 3, fetchImpl, onTree: (tree) => seen.push(tree.files[0]), onFrame: (frame) => seen.push(frame.id),
+  })
+  try {
+    const loading = source.receive('tree-fetch', { start, version: 1 })
+    source.receive('frame', { id: 'old frame' })
+    source.receive('tree-fetch', { start, version: 3 })
+    source.receive('frame', { id: 'new frame' })
+    first.resolve(reply({ start, version: 1, files: ['old.js'] }))
+    await loading
+    expect(fetchImpl.mock.calls.map(([path]) => path)).toEqual([`${url}/api/tree?at=${start}%3A1`, `${url}/api/tree?at=${start}%3A3`])
+    expect(seen).toEqual(['old.js', 'old frame', 'new.js', 'new frame'])
+  } finally {
+    link.close()
+  }
+})
+
 it.each([
   { ok: false, status: 410 },
   reply({ start: '1234', version: 2, files: ['ahead.js'] }),
