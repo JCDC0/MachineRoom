@@ -35,6 +35,41 @@ const spawn = (runId, child, time) => ({
 const runEnd = (runId, ok, time) => ({ type: 'run.end', agent: 'opencode', runId, ok, error: ok ? null : 'failed', time, order: time })
 
 describe('two runs of one agent', () => {
+  it('rebuilds run state from replay without counting file touches twice', () => {
+    const state = createState(tree, agents)
+    const read = tool('r1', 2, 'src/a.js')
+    const write = { ...tool('r1', 3, 'src/a.js'), tool: 'write', label: 'write src/a.js', touches: [{ path: 'src/a.js', mode: 'write', kind: 'file' }] }
+    const activities = [start('r1', 1), read, write]
+    activities.forEach((activity) => apply(state, activity))
+    const agent = state.agents.get('opencode')
+    const first = { status: agent.status, target: agent.target, runId: agent.runId, label: agent.label, focus: [...agent.focus] }
+    apply(state, runEnd('r1', true, 4))
+    state.dirs.get('src').opened = false
+
+    activities.forEach((activity) => apply(state, { ...activity, replayed: true }))
+
+    expect(state.files.get('src/a.js')).toMatchObject({ reads: 1, writes: 1 })
+    expect(agent).toMatchObject(first)
+    expect([...agent.calls.keys()]).toEqual(['t-2', 't-3'])
+    expect([...agent.openCalls.keys()]).toEqual(['t-2', 't-3'])
+    expect([...agent.runWrites]).toEqual(['src/a.js'])
+    expect(state.dirs.get('src').opened).toBe(true)
+  })
+
+  it('creates a missing file on a replayed write only once', () => {
+    const state = createState(tree, agents)
+    const write = { ...tool('r1', 2, 'new/file.js'), tool: 'write', touches: [{ path: 'new/file.js', mode: 'write', kind: 'file' }], replayed: true }
+    apply(state, start('r1', 1))
+    apply(state, write)
+    apply(state, write)
+
+    expect(state.files.get('new/file.js')).toMatchObject({ exists: true, writes: 0 })
+    expect(state.missingFiles).toBe(0)
+    expect(state.fileVersion).toBe(1)
+    expect(state.agents.get('opencode').runWrites.has('new/file.js')).toBe(true)
+    expect(state.dirs.get('new').opened).toBe(true)
+  })
+
   it('colors only the writes of the run that finishes successfully', () => {
     const state = createState(tree, agents)
     const write = (runId, time, path) => ({
