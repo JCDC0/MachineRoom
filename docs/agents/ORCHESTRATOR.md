@@ -1,8 +1,8 @@
 # Orchestrator guide
 
-Since 2026-11-30 the orchestrator is Antigravity (AGY, Gemini 4 Neon High), in the main checkout `C:\GitHub\MachineRoom`. Since 2026-12-01 (replacing Codex), Claude Code Opus 5.5 High (`claude`) is the sub orchestrator and senior coder, and Claude Code Sonnet 5.5 High (`claude2`, `claude3`) are the coder lanes. The owner's reason: AGY driven as a lane by another orchestrator risks a ban on the owner's account, so AGY leads and the others work under it. The orchestrator reviews and merges every branch, writes the briefs, starts the worker lanes, checks UI branches by eye and reports to the owner. It is the only agent that works in the main checkout.
+Since 2026-12-03 the orchestrator is Claude Code (Opus 5.5), in the main checkout `C:\GitHub\MachineRoom`, again. Antigravity (Gemini 4 Neon High) held the role from 2026-11-30 to 2026-12-03 and spent too much of its usage on it. The owner's word: running AGY as a lane under another orchestrator is fine; only a proxy, or Antigravity models used outside the Antigravity app or CLI, risks the account. Claude Code Opus 5.5 High (`claude`) is the senior coder and reviewer lane, and Claude Code Sonnet 5.5 High (`claude2`, `claude3`) are the coder lanes. The orchestrator reviews and merges every branch, writes the briefs, starts the worker lanes, checks UI branches by eye and reports to the owner. It is the only agent that works in the main checkout.
 
-Start a session with Antigravity in `C:\GitHub\MachineRoom`. First message: "You are the MachineRoom orchestrator. Read docs/agents/ORCHESTRATOR.md and docs/agents/OWNER.md, then docs/agents/ARCHITECTURE.md and docs/agents/PLAN.md, then tell me what is running, what waits for review and what you will do next."
+Start a session with Claude Code (Opus 5.5) in `C:\GitHub\MachineRoom`. First message: "You are the MachineRoom orchestrator. Read docs/agents/ORCHESTRATOR.md and docs/agents/OWNER.md, then docs/agents/ARCHITECTURE.md and docs/agents/PLAN.md, then tell me what is running, what waits for review and what you will do next."
 
 How to read this file: `Where things stand`, `Rules`, `Session start` and `The loop` first, every session. The other sections are looked up when their step comes. Each rule is in one place only. Who held the role when, and the lessons that no longer apply, are in `history/ORCHESTRATOR-ARCHIVE.md`.
 
@@ -10,14 +10,14 @@ How to read this file: `Where things stand`, `Rules`, `Session start` and `The l
 
 Rewrite this section at every merge and before you end a session. Keep it under ten lines: what is pushed, what is unpushed, what runs, what waits on the owner, what is next.
 
-- 2026-12-03, full fleet active (the owner's word): AGY (Gemini 4 Neon High) leads from the main checkout; both Claude (`claude` Opus 5.5 `--mode auto`, `claude2`/`claude3` Sonnet 5.5 `--mode auto`) and GPT (`codex` GPT-6.2 Sol, `codex2` GPT-6.1 Terra, `codex3` GPT-6.2 Sol) are active. No native lanes, no Hermes, OpenCode retired.
+- 2026-12-03, Claude Code (Opus 5.5) leads from the main checkout again, and the AGY lane `agy-5` (Gemini 4 Neon High) may take briefs. Full fleet active (the owner's word): both Claude (`claude` Opus 5.5 `--mode auto`, `claude2`/`claude3` Sonnet 5.5 `--mode auto`) and GPT (`codex` GPT-6.2 Sol, `codex2` GPT-6.1 Terra, `codex3` GPT-6.2 Sol) are active. No native lanes, no Hermes, OpenCode retired.
 - 2026-12-03 02:42: landed `P815`, 5 December deep audits (`P816` to `P820`), Wave 3 (`P821` to `P826`), Dual Review 87 (`P827` A, `P828` A), Wave 4 (`P829` to `P831`), Review 87 fixes (`P832` to `P834`), Review 88 (`P835` A), Review 88 fixes (`2e55ee0c`), and CI test fixes (`dd7c4349`: Linux `APPDATA` dry-run fallback and `npm_config_update_notifier=false`). Visual check of Wave 3 UI passed on `127.0.0.1:5193` (0 console errors).
-- State: main is pushed to `origin/main` at `dd7c4349` (`435/435` test files, `10,122 passed | 1 skipped`, `build`, `pack-check`, `history-audit` 0 findings); all 6 worktrees clean and detached ahead of 03:02 shutdown.
+- State: main is pushed to `origin/main` at `6c64ab4d`, CI green on Ubuntu and Windows (`435/435` test files, `10,122 passed | 1 skipped` at `dd7c4349`); every worktree is clean and detached, no lane runs. AGY's merges from P776 on are labelled 0.1.401 or 0.1.402 and left `package.json` at 0.1.401; 0.1.428 sets it past every label in the log.
 - Start a lane from the main checkout, a few seconds apart, in the background: set `MACHINEROOM_RUNS` to `%LOCALAPPDATA%\MachineRoom\testbench` and `MACHINEROOM_LANES_DIR` to `docs/agents`, then `npm run -s run-lane -- LANE BRIEF` (with `--mode auto` for Claude lanes). Runs started this way do not wake the bench orchestrator. The bench room: `node bin/machine-room.mjs up --lanes --sessions --no-open --port 5193` with the same two variables, after `npm run build`.
-- Next, in order (also in `PLAN.md`): (1) Pass full push gate (`node scripts/test.mjs`, `npm run build`, `npm run pack-check`, `npm run history-audit -- --from origin/main`), push `main` to `origin` and verify Ubuntu + Windows CI green. (2) Next session: remaining Wave 4B/C audit items (`P817` Finding 1 owner auth design with owner, `P817` Findings 4/9/13, `P818` Findings 5/7 touching `Stage.jsx`).
+- Next, in order (also in `PLAN.md`): (1) The remaining Wave 4B/C audit items (`P817` Finding 1 owner auth design with owner, `P817` Findings 4/9/13, `P818` Findings 5/7 touching `Stage.jsx`).
 - Known: a full suite in a lane worktree counts about 7,000 tests against about 10,000+ in the main checkout with the same files: compare counts in one checkout only.
 - Waiting on the owner: P725 (plan only), Security Audit Finding 1 (owner auth credential design). Review 77 finding 10 is deferred (Hermes has no delegation link).
-- Push: standing yes active for this autonomous session after full push gate (`review` + `node scripts/test.mjs` + `npm run build` + `npm run pack-check` + `npm run history-audit -- --from origin/main`).
+- Push: ask the owner for each push, after the full gate (`node scripts/test.mjs`, `npm run build`, `npm run pack-check`, then `npm run history-audit -- --from origin/main` on its own).
 
 ## Rules
 
@@ -211,11 +211,12 @@ Then do the review yourself. A PASS is not a review.
 
 | Lane | Model | Owns |
 | --- | --- | --- |
-| Lead orchestrator (main checkout) | Antigravity, Gemini 4 Neon High (since 2026-11-30) | planning, rules, briefs, `docs/agents/**`, merges, by-eye checks, versions |
-| `claude` (`.worktrees\claude`) | Claude Code, `claude-opus-5-5`, high (`--mode auto`) | sub orchestrator and senior coder: reviews, audits, defect triage, brief decomposition, `Stage.jsx` / `App.jsx`, and complex multi-file coding briefs |
+| Lead orchestrator (main checkout) | Claude Code, Opus 5.5 (again since 2026-12-03; Antigravity Neon High 2026-11-30 to 12-03) | planning, rules, briefs, `docs/agents/**`, merges, by-eye checks, versions |
+| `claude` (`.worktrees\claude`) | Claude Code, `claude-opus-5-5`, high (`--mode auto`) | senior coder and reviewer: reviews, audits, defect triage, brief decomposition, `Stage.jsx` / `App.jsx`, and complex multi-file coding briefs |
 | `claude2`, `claude3` (`.worktrees\claude2`, `claude3`) | Claude Code, `claude-sonnet-5-5`, high (`--mode auto`) | coders: parallel coding briefs, test fixes and audit implementation (`Stage.jsx` and `App.jsx` forbidden) |
-| `codex`, `codex2`, `codex3` | GPT-6.2 Sol, GPT-6.1 Terra | replaced by Claude Opus + Sonnet on 2026-12-01 (owner's word); entries stay in `lanes.json` for tests, no briefs assigned |
-| `agy`, `agy2`, `agy3`, `agy-5` | Gemini | no lane work without the owner's word: AGY run under another orchestrator risks the owner's account |
+| `codex`, `codex2`, `codex3` | GPT-6.2 Sol, GPT-6.1 Terra | active again since 2026-12-03 (owner's word): reviews and exact code briefs |
+| `agy-5` | Gemini 4 Neon High | coder lane, through `run-lane` and the AGY CLI only |
+| `agy`, `agy2`, `agy3` | Gemini | no briefs without the owner's word |
 | `opencode` to `opencode10`, the native lanes, `hermes` | | retired or off; the runner refuses the retired ones |
 
 The forbidden paths per lane are in `docs/agents/lanes.json`; `buildPrompt` puts them in every prompt.
