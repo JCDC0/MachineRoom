@@ -624,16 +624,62 @@ describe('POST /api/endpoints/quick', () => {
     const saved = readEndpoints(runsDir)[0]
     const keys = readKeys(runsDir)
     expect(keys.OpenRouter).toBe(oldKey)
-    expect(keys.OpenRouter3).toBe(newKey)
     if (failSave) {
+      expect(keys.OpenRouter3).toBeUndefined()
       expect(saved).toEqual(original)
       expect(keys[saved.keyName]).toBe(oldKey)
     } else {
+      expect(keys.OpenRouter3).toBe(newKey)
       expect(answers[0].status).toBe(200)
       expect(saved.keyName).toBe('OpenRouter3')
       expect(saved.approvedOrigin).toBe('https://openrouter.ai')
       expect(keys[saved.keyName]).toBe(newKey)
     }
+  })
+
+  it.each(['unreadable', 'invalid'])('does not write a key when the endpoint store is %s', async (kind) => {
+    const runsDir = makeTempDir('mr-quick-read-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    const file = join(runsDir, 'endpoints.json')
+    if (kind === 'invalid') writeFileSync(file, '{')
+    else {
+      const { mkdirSync } = await import('node:fs')
+      mkdirSync(file)
+    }
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key: ['new', 'credential'].join('-'), confirmed: true }),
+    })
+    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://localhost/api/endpoints/quick'))
+    expect(answers[0]).toEqual({ status: 500, body: { error: 'The endpoint list could not be read. No key was saved.' } })
+    expect(readKeys(runsDir)).toEqual({})
+  })
+
+  it('reports a model save failure with the saved endpoint', async () => {
+    const runsDir = makeTempDir('mr-quick-model-save-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    const writeAtomic = family.writeFileAtomic
+    let saves = 0
+    const spy = vi.spyOn(family, 'writeFileAtomic').mockImplementation((file, ...args) => {
+      if (file.endsWith('endpoints.json') && ++saves === 2) throw new Error('save failed')
+      return writeAtomic(file, ...args)
+    })
+    const answers = []
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key: ['new', 'credential'].join('-'), confirmed: true }),
+      fetchImpl: async () => ({ ok: true, json: async () => ({ data: [{ id: 'alpha' }] }) }),
+    })
+    try {
+      await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://localhost/api/endpoints/quick'))
+    } finally {
+      spy.mockRestore()
+    }
+    expect(answers[0]).toMatchObject({ status: 200, body: { endpoint: { name: 'OpenRouter', models: 0 }, error: 'The endpoint was saved, but the model list was not saved.' } })
+    expect(readEndpoints(runsDir)[0].models).toEqual([])
   })
 
   it('needs a page Origin and a confirmation', async () => {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep Quick setup keys and endpoint saves in agreement when reads or writes fail (review 93 Findings 1, 2 and 6; task P858).
+
 - Batch family and harness reads after reconnect notices (review 92 Finding 4; task P856).
 
 - Keep agent totals and terminal lines stable when activities replay after a reset (review 92 Finding 3; task P855).

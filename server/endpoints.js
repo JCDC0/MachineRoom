@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { decodePathPart, keyFromFile, readKeys, writeFileAtomic, writeKey } from './family.js'
+import { decodePathPart, keyFromFile, readKeys, saveKeys, writeFileAtomic, writeKey } from './family.js'
 import { readSearchChoice } from './search.js'
 
 export const MAX_ENDPOINTS = 20
@@ -215,19 +215,24 @@ export function cleanEndpoint(draft) {
   }
 }
 
-export function readEndpoints(runsFolder) {
+export function readEndpoints(runsFolder, { strict = false } = {}) {
   if (typeof runsFolder !== 'string' || runsFolder.trim() === '') return []
   let parsed
   try {
     parsed = JSON.parse(readFileSync(endpointsFile(runsFolder), 'utf8'))
-  } catch {
+  } catch (error) {
+    if (strict && error.code !== 'ENOENT') throw error
     return []
   }
+  if (strict && !Array.isArray(parsed) && !Array.isArray(parsed?.endpoints)) throw new Error('Invalid endpoint store')
   const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.endpoints) ? parsed.endpoints : []
+  if (strict && list.length > MAX_ENDPOINTS) throw new Error('Invalid endpoint store')
   const endpoints = []
   for (const entry of list) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
-    if (endpointProblem(entry) !== null) continue
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || endpointProblem(entry) !== null) {
+      if (strict) throw new Error('Invalid endpoint store')
+      continue
+    }
     endpoints.push(cleanEndpoint(entry))
     if (endpoints.length >= MAX_ENDPOINTS) break
   }
@@ -526,6 +531,13 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 400, { error: QUICK_KEY_PROBLEM })
         return true
       }
+      let endpoints
+      try {
+        endpoints = readEndpoints(runsDir, { strict: true })
+      } catch {
+        sendJson(req, res, 500, { error: 'The endpoint list could not be read. No key was saved.' })
+        return true
+      }
       const targetName = typeof body.name === 'string' ? body.name.trim() : ''
       if (targetName !== '') {
         if (!ENDPOINT_NAME_PATTERN.test(targetName)) {
@@ -536,7 +548,6 @@ export function createEndpointsApi(options = {}) {
           sendJson(req, res, 400, { error: REPLACE_KEY_PROVIDER_PROBLEM })
           return true
         }
-        const endpoints = readEndpoints(runsDir)
         const existing = endpoints.find((entry) => entry.name === targetName)
         if (!existing) {
           sendJson(req, res, 404, { error: ENDPOINT_NOT_FOUND_PROBLEM })
@@ -577,7 +588,6 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 400, { error: NAME_PROBLEM })
         return true
       }
-      const endpoints = readEndpoints(runsDir)
       const index = endpoints.findIndex((entry) => entry.name === name)
       if (index === -1 && endpoints.length >= MAX_ENDPOINTS) {
         sendJson(req, res, 400, { error: TOO_MANY_PROBLEM })
@@ -624,6 +634,14 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 400, { error: problem })
         return true
       }
+      let keysBefore
+      try {
+        keysBefore = readKeys(runsDir, { strict: true })
+      } catch {
+        sendJson(req, res, 500, { error: QUICK_KEY_SAVE_PROBLEM })
+        return true
+      }
+      const createdSlot = !Object.hasOwn(keysBefore, keyName)
       const savedKey = await writeEndpointKey(runsDir, keyName, key)
       if (!savedKey) {
         sendJson(req, res, 500, { error: QUICK_KEY_SAVE_PROBLEM })
@@ -632,13 +650,41 @@ export function createEndpointsApi(options = {}) {
       const endpoint = cleanEndpoint(draft)
       if (index === -1) endpoints.push(endpoint)
       else endpoints[index] = endpoint
-      saveEndpoints(runsDir, endpoints)
+      try {
+        saveEndpoints(runsDir, endpoints)
+      } catch (error) {
+        if (createdSlot) {
+          try {
+            const current = readEndpoints(runsDir, { strict: true })
+            let search = {}
+            try {
+              search = JSON.parse(readFileSync(join(runsDir, 'search.json'), 'utf8'))
+              if (!search || typeof search !== 'object' || Array.isArray(search)) throw new Error('Invalid search choice')
+            } catch (searchError) {
+              if (searchError.code !== 'ENOENT') throw searchError
+            }
+            const keys = readKeys(runsDir, { strict: true })
+            if (!current.some((entry) => entry.keyName === keyName) && (typeof search.keyName !== 'string' || search.keyName.trim() !== keyName) && keys[keyName] === key) {
+              delete keys[keyName]
+              saveKeys(runsDir, keys)
+            }
+          } catch {}
+        }
+        throw error
+      }
       if (typeof notify === 'function') {
         notify({ topic: 'family' })
         notify({ topic: 'endpoints' })
       }
       const fetched = await fetchEndpointModelList(endpoint, key, { fetchImpl, timeoutMs })
-      const currentEndpoint = saveFetched(endpoint, fetched)
+      let currentEndpoint
+      let saveError = ''
+      try {
+        currentEndpoint = saveFetched(endpoint, fetched)
+      } catch {
+        currentEndpoint = endpoint
+        saveError = 'The endpoint was saved, but the model list was not saved.'
+      }
       if (!currentEndpoint) {
         sendJson(req, res, 409, { error: 'The endpoint was deleted or its connection settings changed while models were loading. No models were saved.' })
         return true
@@ -652,7 +698,7 @@ export function createEndpointsApi(options = {}) {
           models: currentEndpoint.models.length,
         },
       }
-      if (fetched.error) answer.error = fetched.error
+      if (saveError || fetched.error) answer.error = saveError || fetched.error
       sendJson(req, res, 200, answer)
       return true
     }
