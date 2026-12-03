@@ -1,0 +1,70 @@
+import { expect, it } from 'vitest'
+import { indexFor } from '../src/model/fileIndex.js'
+import { makeTree, resolveKnown } from '../src/model/paths.js'
+import { createPipeline } from '../src/model/pipeline.js'
+
+const agent = { id: 'h1', key: 'hermes', name: 'Hermes', parser: 'hermes' }
+const files = Array.from({ length: 10 }, (_, index) => `src/file-${index}.js`)
+
+function makePipeline() {
+  return createPipeline({ agents: [agent], tree: makeTree({ root: 'demo', files }) })
+}
+
+function read(pipeline, seq, name) {
+  return pipeline.push({
+    type: 'heartbeat.run.log',
+    createdAt: new Date(seq * 1000).toISOString(),
+    payload: {
+      agentId: agent.id, runId: 'run-1', stream: 'stdout', seq,
+      chunk: `  \u250a \ud83d\udcd6 read      ${name}  1.2s\n`,
+    },
+  }).find((activity) => activity.type === 'tool.start')
+}
+
+it('drops removed files and folders from warmed indexes and active parsers', () => {
+  const pipeline = makePipeline()
+  const { context } = pipeline
+  pipeline.warm()
+  for (let index = 0; index < 1000; index += 1) {
+    const name = `temp-${index}.js`
+    const path = `build/run-${index}/${name}`
+    pipeline.learn([path])
+    pipeline.replace([...files.slice(0, -1), path])
+    if (index === 0) expect(read(pipeline, 1, name)?.label).toBe(`read ${path}`)
+    pipeline.replace(files)
+    expect(indexFor(context.files).size).toBe(10)
+    expect(indexFor(context.dirs).size).toBe(2)
+  }
+  expect(resolveKnown('temp-0.js', context.files)).toBe('temp-0.js')
+  expect(resolveKnown('temp-999.js', context.files)).toBe('temp-999.js')
+  expect(read(pipeline, 2, 'temp-0.js')?.label).toBe('read temp-0.js')
+  expect(read(pipeline, 3, 'file-0.js')?.label).toBe('read src/file-0.js')
+})
+
+it('evicts the oldest touch paths and their unused folders at 2000 learned paths', () => {
+  const pipeline = makePipeline()
+  const { context } = pipeline
+  const learned = Array.from({ length: 2001 }, (_, index) => `touch-${index}/file-${index}.txt`)
+  pipeline.learn(learned.slice(0, -1))
+  pipeline.learn([learned.at(-1)])
+  expect(indexFor(context.files).size).toBe(2010)
+  expect(indexFor(context.dirs).size).toBe(2002)
+  expect(indexFor(context.dirs).has('touch-0')).toBe(false)
+  expect(resolveKnown('file-0.txt', context.files)).toBe('file-0.txt')
+  expect(resolveKnown('file-1.txt', context.files)).toBe(learned[1])
+  expect(resolveKnown('file-2000.txt', context.files)).toBe(learned[2000])
+  expect(resolveKnown('file-0.js', context.files)).toBe(files[0])
+})
+
+it('resets learned paths and folders while keeping the current tree', () => {
+  const pipeline = makePipeline()
+  const next = ['retained/final.js']
+  pipeline.replace(next)
+  pipeline.learn(['draft/staged.js'])
+  expect(read(pipeline, 1, 'staged.js')?.label).toBe('read draft/staged.js')
+  pipeline.reset()
+  expect(pipeline.context.files).toEqual(next)
+  expect(pipeline.context.dirs).toEqual(['', 'retained'])
+  expect(resolveKnown('staged.js', pipeline.context.files)).toBe('staged.js')
+  expect(read(pipeline, 1, 'final.js')?.label).toBe('read retained/final.js')
+})

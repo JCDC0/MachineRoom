@@ -321,7 +321,8 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
   let roster = agents.map((agent) => roomAgent(agent))
   const frameViews = new Map()
   let frameRevision = 0
-  const seenDescriptors = new WeakSet(agents)
+  let seenDescriptors = new WeakSet(agents)
+  let syncedState
   const hub = createHub(scene, roster)
   const whirs = new Set()
   const deletedFiles = new Map()
@@ -624,6 +625,10 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
     flyingTouches.clear()
     pendingSpawns.length = 0
     pendingTouches.length = 0
+    if (state !== syncedState) {
+      syncedState = state
+      reconcileFrameRoster(state)
+    }
     cards.sync(state)
     const holdLost = releaseLostHold()
     const follow = followAfterSeek(state, followFocus.following())
@@ -1586,6 +1591,24 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
       }
       if (onAgent) rig.overview()
     }
+  }
+
+  function reconcileFrameRoster(state) {
+    seenDescriptors = new WeakSet()
+    const next = roster.filter(({ key }) => {
+      if (!frameViews.has(key) || state.agents.get(key)?.frameDescriptor) return true
+      frameViews.delete(key)
+      return false
+    })
+    let changed = next.length !== roster.length
+    const keys = new Set(next.map(({ key }) => key))
+    for (const entry of state.agents.values()) {
+      if (entry.parent || !entry.frameDescriptor || keys.has(entry.key)) continue
+      frameViews.set(entry.key, ++frameRevision)
+      next.push(roomAgent(entry.frameDescriptor))
+      changed = true
+    }
+    if (changed) applyRoster(next)
   }
 
   function onResize() {

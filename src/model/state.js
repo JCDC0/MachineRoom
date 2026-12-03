@@ -285,6 +285,7 @@ export function apply(state, activity) {
   if (descriptor) addAgents(state, [descriptor])
   const agent = state.agents.get(activity.agent)
   if (!agent) return
+  if (descriptor?.key === agent.key && descriptor.visible !== false) agent.frameDescriptor ??= descriptor
   if (agent.status === 'idle' && agent.runId === null) agent.workByRun.clear()
   const runId = activity.runId === undefined ? agent.runId : activity.runId
   switch (activity.type) {

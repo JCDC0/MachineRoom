@@ -1595,7 +1595,6 @@ export function createAgents(scene, roster, cssScene = null, options = {}) {
     if (at !== -1) pickables.splice(at, 1)
     views.delete(view.key)
     onRemove?.(view.key)
-    if (!view.parentKey) return
     for (const other of views.values()) {
       if (other.shapeName === view.shapeName) return
     }

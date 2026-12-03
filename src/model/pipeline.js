@@ -3,7 +3,7 @@ import { indexFor } from './fileIndex.js'
 import { cleanStartedBy } from './laneStarter.js'
 import { createParser } from './parsers/index.js'
 import { dirSetFor, shorten } from './parsers/common.js'
-import { ancestors } from './paths.js'
+import { ancestors, makeTree } from './paths.js'
 
 export { AGENT_ORDER }
 
@@ -35,11 +35,14 @@ function textOf(value) {
 
 export const SEEN_LIMIT = 20000
 const ENDED_LIMIT = 1000
+const LEARNED_PATH_LIMIT = 2000
 export const RUN_IDLE_MS = 30 * 60000
 const OPEN_RUN_EXPIRE_MS = 4 * RUN_IDLE_MS
 
 export function createPipeline({ agents, tree }) {
   const ctx = makeContext({ ...tree, files: [...tree.files], dirs: [...(tree.dirs ?? [])] })
+  let treeFileCount = ctx.files.length
+  let treeDirCount = ctx.dirs.length
   const byId = new Map(agents.map((agent) => [agent.id, agent]))
   const parsers = new Map()
   const lastRunTime = new Map()
@@ -204,7 +207,15 @@ export function createPipeline({ agents, tree }) {
         if (!firstRunByAgent.has(agent.key)) firstRunByAgent.set(agent.key, runId)
         const runToken = firstRunByAgent.get(agent.key) === runId ? '' : `r:${runId}`
         entry = {
-          parser: createParser({ ...agent, parser: textOf(payload.parser) || agent.parser }, { ...ctx, agentKey: agent.key, runToken, outerRunLifecycle: true, ...(worktree ? { worktree } : {}) }),
+          parser: createParser({ ...agent, parser: textOf(payload.parser) || agent.parser }, {
+            ...ctx,
+            get files() { return ctx.files },
+            get dirs() { return ctx.dirs },
+            agentKey: agent.key,
+            runToken,
+            outerRunLifecycle: true,
+            ...(worktree ? { worktree } : {}),
+          }),
           ...origin,
           hasWork: false,
         }
@@ -243,9 +254,10 @@ export function createPipeline({ agents, tree }) {
     openRuns.clear()
     queuedRuns.clear()
     feedTime = 0
+    if (ctx.files.length > treeFileCount) pruneLearned(0)
   }
 
-  function learn(paths) {
+  function appendPaths(paths) {
     for (const path of paths) {
       if (indexFor(ctx.files).has(path)) continue
       ctx.files.push(path)
@@ -254,6 +266,26 @@ export function createPipeline({ agents, tree }) {
         ctx.dirs.push(dir)
       }
     }
+  }
+
+  function pruneLearned(keep) {
+    const recent = keep > 0 ? ctx.files.slice(-keep) : []
+    ctx.files = ctx.files.slice(0, treeFileCount)
+    ctx.dirs = ctx.dirs.slice(0, treeDirCount)
+    appendPaths(recent)
+  }
+
+  function learn(paths) {
+    appendPaths(paths)
+    if (ctx.files.length - treeFileCount > LEARNED_PATH_LIMIT) pruneLearned(LEARNED_PATH_LIMIT)
+  }
+
+  function replace(files) {
+    const next = makeTree({ files })
+    ctx.files = next.files
+    ctx.dirs = next.dirs
+    treeFileCount = ctx.files.length
+    treeDirCount = ctx.dirs.length
   }
 
   function warm() {
@@ -272,7 +304,7 @@ export function createPipeline({ agents, tree }) {
     }
   }
 
-  return { push, flush, reset, learn, warm, addAgents, context: ctx, remembered: () => ({ keys: seen.size, runs: lastRunTime.size, parsers: parsers.size }) }
+  return { push, flush, reset, learn, replace, warm, addAgents, context: ctx, remembered: () => ({ keys: seen.size, runs: lastRunTime.size, parsers: parsers.size }) }
 }
 
 export function buildActivities(frames, { agents, tree }) {

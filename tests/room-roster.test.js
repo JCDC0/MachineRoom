@@ -8,6 +8,7 @@ import { createRoom } from '../src/engine/room.js'
 import { loadAgents } from '../src/live/source.js'
 import { makeTree } from '../src/model/paths.js'
 import { buildActivities } from '../src/model/pipeline.js'
+import { createPlayer } from '../src/model/player.js'
 import { apply, createState } from '../src/model/state.js'
 import { getJson, readFrames, startLaneBridge } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
@@ -20,7 +21,7 @@ vi.mock('three', async (importOriginal) => ({
     setClearColor() {}
     setPixelRatio() {}
     setSize() {}
-    render() {}
+    render(scene) { drawnScene = scene }
     dispose() {}
     forceContextLoss() {}
   },
@@ -31,20 +32,25 @@ vi.mock('three/addons/renderers/CSS3DRenderer.js', async (importOriginal) => ({
   CSS3DRenderer: class {
     domElement = document.createElement('div')
     setSize() {}
-    render() {}
+    render(scene) { drawnCssScenes.add(scene) }
   },
 }))
 
 const tree = makeTree({ root: 'demo', files: ['src/a.js'] })
 let room
+let drawnScene
+const drawnCssScenes = new Set()
 
 afterEach(() => {
   room?.dispose()
   room = null
+  drawnScene = null
+  drawnCssScenes.clear()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
-function makeRoom(agents) {
+function makeRoom(agents, player = null) {
   const { window, document } = createTestDom()
   const gradient = { addColorStop() {} }
   const context = {
@@ -94,11 +100,11 @@ function makeRoom(agents) {
     return 1
   })
   vi.stubGlobal('cancelAnimationFrame', () => { frame = null })
-  const state = createState(tree, agents)
+  const state = player?.state ?? createState(tree, agents)
   const sound = { play: vi.fn(() => true), voice: vi.fn(), stopVoice: vi.fn(), stopRoom: vi.fn() }
   room = createRoom({
     surface: create('div'), gl: create('div'), css: create('div'), rootName: tree.rootName,
-    agents, getState: () => state, sound,
+    agents, getState: () => player?.state ?? state, sound,
   })
   let now = performance.now()
   return {
@@ -116,6 +122,86 @@ function makeRoom(agents) {
     },
   }
 }
+
+function makeRosterReplay() {
+  const main = { id: 'main', key: 'orchestrator', name: 'Main', parser: 'claude' }
+  const lane = { id: 'lane', key: 'opencode2', name: 'OpenCode 2', parser: 'opencode' }
+  const hidden = { id: 'hidden', key: 'opencode3', name: 'Hidden lane', visible: false }
+  const frames = [main, lane, hidden].map((agent, index) => ({
+    type: 'heartbeat.run.status',
+    createdAt: new Date(index * 100).toISOString(),
+    payload: { agentId: agent.id, runId: agent.id, agent, status: 'running' },
+  }))
+  const agents = [main]
+  const activities = buildActivities(frames, { agents, tree })
+  const onActivity = vi.fn((activity) => room.onActivity(activity))
+  const player = createPlayer({
+    activities, agents, tree, onActivity, onReset: (state) => room.reset(state),
+  })
+  return { player, lane, hidden, onActivity, ...makeRoom(agents, player) }
+}
+
+function pickerFor(key) {
+  let picker
+  drawnScene.traverse((object) => {
+    if (object.userData.key === key) picker = object
+  })
+  return picker
+}
+
+it('releases a frame lane and its scene objects when seeking before discovery', () => {
+  const { player, lane, tick } = makeRosterReplay()
+  player.play()
+  player.tick(150)
+  player.pause()
+  room.focus(lane.key)
+  expect(room.focused()).toBe(lane.key)
+  tick(1)
+  const picker = pickerFor(lane.key)
+  const group = picker.parent
+  const shape = Array.from(group.children[0].geometry.getAttribute('position').array)
+  const label = group.children.find((object) => object.isSprite)
+  const geometryDisposed = vi.spyOn(picker.geometry, 'dispose')
+  const textureDisposed = vi.spyOn(label.material.map, 'dispose')
+  const cssObjects = [...drawnCssScenes].flatMap((scene) =>
+    scene.children.filter((object) => object.element?.dataset.agent === lane.key)
+  )
+  expect(cssObjects.map(({ element }) => element.className)).toEqual([
+    expect.stringContaining('mr-term'), expect.stringContaining('mr-callout'),
+  ])
+  const elementRemovals = cssObjects.map(({ element }) => vi.spyOn(element, 'remove'))
+
+  player.seek(50)
+  expect(player.state.agents.has(lane.key)).toBe(false)
+  expect(room.focused()).toBeNull()
+  expect(room.focusTerminal(lane.key)).toBe(false)
+  expect(group.parent).toBeNull()
+  expect(geometryDisposed).toHaveBeenCalled()
+  expect(textureDisposed).toHaveBeenCalled()
+  for (const object of cssObjects) expect(object.parent).toBeNull()
+  for (const removal of elementRemovals) expect(removal).toHaveBeenCalled()
+
+  player.play()
+  player.tick(100)
+  player.pause()
+  expect(room.focusTerminal(lane.key)).toBe(true)
+  tick(1)
+  expect(Array.from(pickerFor(lane.key).parent.children[0].geometry.getAttribute('position').array)).toEqual(shape)
+})
+
+it('creates a visible frame lane when a fresh room seeks past discovery', () => {
+  const { player, lane, hidden, onActivity } = makeRosterReplay()
+  expect(room.focusTerminal(lane.key)).toBe(false)
+
+  player.seek(250)
+  expect(onActivity).not.toHaveBeenCalled()
+  expect(player.state.agents.get(lane.key)?.status).toBe('working')
+  expect(player.state.agents.has(hidden.key)).toBe(true)
+  room.focus(lane.key)
+  expect(room.focused()).toBe(lane.key)
+  expect(room.focusTerminal(lane.key)).toBe(true)
+  expect(room.focusTerminal(hidden.key)).toBe(false)
+})
 
 it('lands the first file touch of a configured lane before a roster refresh', () => {
   const starter = { key: 'orchestrator', name: 'Orchestrator', parser: 'claude' }
