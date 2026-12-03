@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { discoverBridge, openBridge } from '../src/live/bridge.js'
 import { createLivePlayer } from '../src/live/livePlayer.js'
 import { diffRoster, loadAgents, parserFor, toAgents } from '../src/live/source.js'
 import { makeTree } from '../src/model/paths.js'
@@ -9,6 +10,82 @@ import { agentStateWord } from '../src/ui/inspector.js'
 import { loadRecording } from './helpers.js'
 
 const recording = loadRecording()
+
+it('applies a fetched tree and replaces the native reconnect URL with the latest tree cursor', async () => {
+  const url = 'http://large-tree-bridge'
+  const oldStart = '1234'
+  const newStart = '5678'
+  const reply = (data) => ({ ok: true, json: async () => data })
+  await discoverBridge({
+    url,
+    fetchImpl: async (path) => reply(path.endsWith('/api/agents') ? [] : { files: ['old.js'], version: 30, start: oldStart }),
+  })
+  const sources = []
+  class Source {
+    constructor(target) {
+      this.url = target
+      this.readyState = 0
+      this.listeners = new Map()
+      sources.push(this)
+    }
+
+    addEventListener(name, handler) {
+      this.listeners.set(name, handler)
+    }
+
+    receive(name, data, lastEventId) {
+      return this.listeners.get(name)?.({ data: JSON.stringify(data), lastEventId })
+    }
+
+    close() {
+      this.readyState = 2
+    }
+  }
+  const calls = []
+  const timers = []
+  const trees = []
+  const player = createLivePlayer({ tree: makeTree({ root: 'project', files: ['old.js'] }), agents: [] })
+  let finishFirst
+  const first = new Promise((resolve) => { finishFirst = resolve })
+  const packed = (name, version) => ({ shape: 'folders', folders: [[0, 'src']], files: [[1, name]], start: newStart, version })
+  const link = openBridge({
+    url,
+    EventSourceImpl: Source,
+    fetchImpl: async (path, init) => {
+      calls.push([path, init.headers.Accept])
+      return calls.length === 1 ? first : reply(packed('new.js', 2))
+    },
+    onFrame: () => {},
+    onTree(tree) {
+      trees.push(tree)
+      player.replaceFiles(tree.files)
+    },
+    onStatus: () => {},
+    setTimer: (fn) => timers.push(fn),
+    clearTimer: () => {},
+  })
+  try {
+    const [source] = sources
+    expect(source.url).toContain(`&since=${oldStart}:30`)
+    const loading = source.receive('tree-fetch', { start: newStart, version: 1 })
+    source.receive('tree', { start: newStart, version: 2, removed: ['src/older.js'], files: ['src/new.js'] })
+    expect(trees).toEqual([])
+    finishFirst(reply(packed('older.js', 1)))
+    await loading
+    expect(calls).toEqual(Array.from({ length: 2 }, () => [`${url}/api/tree`, 'application/json; shape=folders']))
+    expect(trees).toEqual([{ root: '', full: true, version: 2, files: ['src/new.js'] }])
+    expect([...player.state.files.keys()]).toEqual(['src/new.js'])
+    source.receive('frame', { id: 7 }, `${newStart}:7`)
+
+    source.onerror()
+    expect(source.readyState).toBe(2)
+    expect(timers).toHaveLength(1)
+    timers[0]()
+    expect(sources[1].url).toBe(`${url}/events?after=${newStart}%3A7&tree=folders&since=${newStart}:2`)
+  } finally {
+    link.close()
+  }
+})
 
 describe('agent discovery', () => {
   const raw = [

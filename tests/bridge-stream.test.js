@@ -2,14 +2,15 @@ import { appendFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildActivities, createPipeline } from '../src/model/pipeline.js'
 import { apply, createState } from '../src/model/state.js'
+import { FOLDER_SHAPE_ACCEPT, readFileList } from '../src/live/tree.js'
 import { resetRunState } from '../src/Stage.jsx'
 import { getJson, readFrames, startLaneBridge, waitFor } from './helpers/bridge.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 import { LANE_START_TOP_MS } from '../src/model/laneStarter.js'
-import { eventResetNeeded, createSseWriter, SSE_PENDING_LIMIT, trimHistory } from '../server/index.js'
+import { eventResetNeeded, createSseWriter, packTree, SSE_PENDING_LIMIT, trimHistory } from '../server/index.js'
 
 const KEY = 'sk-or-v1-' + '0123456789abcdef'.repeat(4)
 const cleanups = []
@@ -116,6 +117,7 @@ function openSse(url, headers = {}, query = '') {
         ended = true
       })
       resolveOpen({
+        events,
         get ended() {
           return ended
         },
@@ -175,9 +177,13 @@ function sessionLog(runId, seq, chunk) {
   return sessionFrame('heartbeat.run.log', { runId, seq, stream: 'stdout', chunk, truncated: false })
 }
 
-async function sourceBridge(agent = SESSION_AGENT) {
+async function sourceBridge(agent = SESSION_AGENT, bridge = {}) {
   const source = frameSource(agent)
-  const started = await laneBridge({ bridge: { sessionsSource: { readers: [source.make], pollMs: 20 } } })
+  const started = await laneBridge({
+    projectRoot: tempDir(),
+    runsDir: tempDir(),
+    bridge: { ...bridge, sessionsSource: { readers: [source.make], pollMs: 20 } },
+  })
   return { ...started, send: (frame) => source.state.emit(frame) }
 }
 
@@ -725,22 +731,46 @@ function stalledServerResponse() {
 }
 
 describe('the SSE pending limit', () => {
-  it('destroys the response and its socket when a stalled write passes the cap', () => {
+  it('destroys the stalled response and its socket at the drain deadline', () => {
     const dropped = []
     const writer = createSseWriter({ onDrop: (res) => dropped.push(res) })
     const { res, socket } = stalledServerResponse()
     const chunk = 'x'.repeat(1024 * 1024)
 
-    let writes = 0
-    while (!writer.isDropped(res) && writes < 20) {
-      writer.write(res, chunk)
-      writes += 1
-    }
+    vi.useFakeTimers()
+    try {
+      let writes = 0
+      while (!writer.isDropped(res) && writes < 20) {
+        writer.write(res, chunk)
+        writes += 1
+      }
 
-    expect(writer.isDropped(res)).toBe(true)
-    expect(dropped).toEqual([res])
-    expect(res.writableEnded).toBe(true)
-    socket.destroy()
+      expect(writer.isDropped(res)).toBe(true)
+      expect(dropped).toEqual([res])
+      expect(res.writableEnded).toBe(true)
+      vi.advanceTimersByTime(1999)
+      expect(socket.destroyed).toBe(false)
+      vi.advanceTimersByTime(1)
+      expect(socket.destroyed).toBe(true)
+    } finally {
+      socket.destroy()
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels the destroy timer when a dropped response closes', () => {
+    const writer = createSseWriter({ limit: 1 })
+    const { res, socket } = stalledServerResponse()
+    vi.useFakeTimers()
+    try {
+      writer.write(res, 'too large')
+      expect(vi.getTimerCount()).toBe(1)
+      res.emit('close')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      socket.destroy()
+      vi.useRealTimers()
+    }
   })
 
   it('destroys a response whose write returns false and never drains once its pending bytes pass the cap', () => {
@@ -762,7 +792,7 @@ describe('the SSE pending limit', () => {
     expect(stuck.writes).toHaveLength(1)
   })
 
-  it('keeps a fresh client whose one write is larger than the cap', () => {
+  it('drops a fresh client whose one write is larger than the cap', () => {
     const writer = createSseWriter()
     const fresh = fakeSseClient({ drain: false })
     writer.write(fresh, 'x'.repeat(SSE_PENDING_LIMIT + 1024))
@@ -780,8 +810,8 @@ describe('the SSE pending limit', () => {
     expect(normal.writes).toHaveLength(20)
   })
 
-  it('paces connect replay through drain and resets when queued bytes exceed the cap', () => {
-    const writer = createSseWriter({ limit: 10, reset: 'event: reset\n\n' })
+  it('paces connect replay through drain and ends the response when queued bytes exceed the cap', () => {
+    const writer = createSseWriter({ limit: 10 })
     const res = fakeSseClient({ drain: false })
     let drain
     res.on = (event, fn) => { if (event === 'drain') drain = fn }
@@ -794,7 +824,87 @@ describe('the SSE pending limit', () => {
     writer.write(res, 'abc', { connect: true })
     writer.write(res, 'defg', { connect: true })
     expect(res.ended).toBe(true)
-    expect(res.endText).toBe('event: reset\n\n')
+    expect(res.endText).toBeUndefined()
+  })
+
+  it('keeps an open call when a dropped client resumes from its last frame', async () => {
+    const { url, send } = await sourceBridge()
+    let response
+    const flushHeaders = ServerResponse.prototype.flushHeaders
+    const spy = vi.spyOn(ServerResponse.prototype, 'flushHeaders').mockImplementation(function () {
+      if (this.req.url === '/events?stalled=1') response = this
+      return flushHeaders.call(this)
+    })
+    let first
+    try {
+      first = await openSse(url, {}, '?stalled=1')
+    } finally {
+      spy.mockRestore()
+    }
+    cleanups.push(() => first.close())
+    const agents = [SESSION_AGENT]
+    const tree = { rootName: 'project', files: ['src/a.js'], dirs: ['src'], created: [] }
+    const pipeline = createPipeline({ agents, tree })
+    const state = createState(tree, agents)
+    const agent = state.agents.get(SESSION_AGENT.key)
+    function receive(event) {
+      if (event.event === 'reset') {
+        pipeline.reset()
+        resetRunState(state)
+      } else if (event.event === 'frame') {
+        for (const activity of pipeline.push(frameOf(event))) apply(state, activity)
+      }
+    }
+    send(sessionFrame('heartbeat.run.status', { runId: 'resume', status: 'running' }))
+    receive(await first.next((event) => event.event === 'frame'))
+    const toolUse = { type: 'tool_use', id: 'read-a', name: 'Read', input: { file_path: 'src/a.js' } }
+    send(sessionLog('resume', 1, JSON.stringify({ type: 'assistant', message: { content: [toolUse] } }) + '\n'))
+    const openCall = await first.next((event) => event.event === 'frame')
+    receive(openCall)
+    expect(agent.openCalls.has('read-a')).toBe(true)
+
+    Object.defineProperty(response, 'writableLength', { value: SSE_PENDING_LIMIT })
+    send(sessionLog('resume', 2, '{}\n'))
+    await waitFor(() => first.ended, { timeoutMs: 3000, what: 'the stalled stream to close' })
+    for (const event of first.events) receive(event)
+    const resumed = await openSse(url, { 'Last-Event-ID': openCall.id })
+    cleanups.push(() => resumed.close())
+    const tail = await resumed.next((event) => event.event === 'reset' || event.event === 'frame')
+    expect(tail.event).toBe('frame')
+    expect(frameOf(tail).payload.seq).toBe(2)
+    receive(tail)
+    expect(agent.openCalls.has('read-a')).toBe(true)
+
+    const toolResult = { type: 'tool_result', tool_use_id: 'read-a' }
+    send(sessionLog('resume', 3, JSON.stringify({ type: 'user', message: { content: [toolResult] } }) + '\n'))
+    receive(await resumed.next((event) => event.event === 'frame'))
+    expect(agent.openCalls.size).toBe(0)
+  })
+
+  it('serves a folder snapshot over the SSE cap through the tree route and keeps streaming', async () => {
+    const files = Array.from({ length: 40000 }, (_, i) => `src/${String(i).padStart(5, '0')}-${'é'.repeat(110)}.js`)
+    const tree = { root: 'project', files, created: [] }
+    expect(Buffer.byteLength(JSON.stringify(packTree(tree)))).toBeGreaterThan(SSE_PENDING_LIMIT)
+    const { url, send } = await sourceBridge(SESSION_AGENT, { initialTree: tree, readTree: async () => tree })
+    const first = await openSse(url, {}, '?tree=folders&since=abcdef:30')
+    cleanups.push(() => first.close())
+    send(sessionLog('large-tree', 1, '{}\n'))
+    const notice = await first.next(() => true, 2000)
+    expect(notice.event).toBe('tree-fetch')
+    const { status, body } = await getJson(`${url}/api/tree`, { headers: { Accept: FOLDER_SHAPE_ACCEPT } })
+    expect(status).toBe(200)
+    expect(body).toMatchObject(JSON.parse(notice.data))
+    expect(readFileList(body).files).toEqual(files)
+    const frame = await first.next((event) => event.event === 'frame', 2000)
+    expect(first.ended).toBe(false)
+
+    const resumed = await openSse(url, { 'Last-Event-ID': frame.id }, `?tree=folders&since=${body.start}:${body.version}`)
+    cleanups.push(() => resumed.close())
+    send(sessionLog('large-tree', 2, '{}\n'))
+    const next = await resumed.next(() => true, 2000)
+    expect(next.event).toBe('frame')
+    expect(frameOf(next).payload.seq).toBe(2)
+    expect(resumed.ended).toBe(false)
   })
 
   it('keeps sending frames to the other clients when one is dropped', () => {
@@ -949,6 +1059,25 @@ it('caps history bytes even when all entries are pinned', () => {
   trimHistory(history, 1)
   expect(history.length).toBe(3)
   expect(history.reduce((sum, item) => sum + Buffer.byteLength(item.data), 0)).toBeLessThanOrEqual(4 * 1024 * 1024)
+})
+
+it('trims again when moving a descriptor pushes the history over the byte cap', () => {
+  const agent = { id: 'a', key: 'coder', name: 'É'.repeat(30), parser: 'codex', visible: true }
+  const start = JSON.stringify({ payload: { agentId: agent.id, agent } })
+  const log = JSON.stringify({ payload: { agentId: agent.id } })
+  const limit = 4 * 1024 * 1024
+  const padding = 'x'.repeat(limit - Buffer.byteLength(log) - 1)
+  const history = [
+    { runId: 'r', data: start, bytes: Buffer.byteLength(start) },
+    { runId: 'r', data: log, bytes: Buffer.byteLength(log), pinned: true },
+    { data: padding, bytes: padding.length },
+  ]
+  const before = history.reduce((total, item) => total + item.bytes, 0)
+  const after = trimHistory(history, 1, before)
+  expect(history).toHaveLength(1)
+  expect(JSON.parse(history[0].data).payload.agent).toEqual(agent)
+  expect(history[0].visibleLane).toBe('coder')
+  expect(after).toBe(Buffer.byteLength(history[0].data))
 })
 
 it('carries an unknown lane descriptor through parser flush', () => {
