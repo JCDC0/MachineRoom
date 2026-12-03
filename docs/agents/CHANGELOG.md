@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A full tree snapshot now replaces the live parser's file list, so deleted paths no longer resolve, and paths learned between snapshots cap at 2,000; a replay seek removes a lane found from a frame when it goes back before that frame and adds it when it jumps past (P818 Findings 5 and 7; task P836).
 - Cap the bridge's event history at 4 MiB, pinned frames included; pace the connect replay through `drain` under the same 8 MB cap as live writes, ending a slow stream with a reset and destroying it 2 seconds later; send an endpoint's key only to the origin approved for its slot (a new origin needs `approveOrigin: true`); and bind an archive move to the month folder's and the created file's identity (P817 Findings 4, 9 and 13; tasks P837 and P837b).
 - Add review 88 of P829 to P834 with orchestrator corrections (task P835).
 - Cap card touchLife folder holds at 48, tie room delete markers to file objects so file replacement retires stale markers, and emit run.resume on reopened expired runs so starter and active run selection stay intact (task P834).
