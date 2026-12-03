@@ -1323,7 +1323,7 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
         else player.addFiles(tree.files)
         player.removeFiles(tree.removed ?? [])
         if (tree.full) pipeline.replace(tree.files)
-        else pipeline.learn(tree.files)
+        else pipeline.applyDelta(tree.files, tree.removed ?? [])
       },
     }
     if (!live.simulated && !live.bridge) return undefined
