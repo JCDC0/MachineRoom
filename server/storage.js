@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { link, lstat, mkdir, open, readdir, realpath, stat, unlink, utimes } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { link, lstat, mkdir, open, readFile, readdir, realpath, stat, unlink, utimes } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { WORKTREES_FOLDER } from '../src/briefs/run.js'
 import { isHolderAlive, readLaneLock } from '../scripts/lane-lock.mjs'
@@ -870,6 +871,7 @@ export async function moveFileSafe(source, destination, options = {}) {
         } finally { await input.close() }
       } finally { await target.close() }
     }
+    if (options.recordPublication) await options.recordPublication(created, info)
     const first = await lstatFn(destination)
     if (!first.isFile() || first.dev !== created.dev || first.ino !== created.ino) throw archiveChangedError()
     if (expectedDir) {
@@ -910,6 +912,37 @@ export async function moveFileSafe(source, destination, options = {}) {
   }
 }
 
+async function clearUncertainPublication(marker, source, runsDir, realArchiveDir) {
+  let record
+  try {
+    record = JSON.parse(await readFile(marker, 'utf8'))
+  } catch (error) {
+    if (error?.code === 'ENOENT') return true
+    return false
+  }
+  try {
+    const currentSource = await lstat(source)
+    if (!currentSource.isFile() || currentSource.dev !== record.sourceDev || currentSource.ino !== record.sourceIno) return false
+    for (const root of [runsDir, realArchiveDir]) {
+      for (const entry of await readdir(root, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue
+        const dir = join(root, entry.name)
+        const dirInfo = await lstat(dir)
+        if (!dirInfo.isDirectory() || dirInfo.dev !== record.dirDev || dirInfo.ino !== record.dirIno) continue
+        const candidate = join(dir, basename(source))
+        const published = await lstatOrNull(candidate)
+        if (published) {
+          if (!published.isFile() || published.dev !== record.fileDev || published.ino !== record.fileIno) return false
+          await unlink(candidate)
+        }
+        await unlink(marker)
+        return true
+      }
+    }
+  } catch {}
+  return false
+}
+
 export async function applyStorageArchive(options = {}) {
   const requestedFiles = cleanArchiveFiles(options.files)
   const recordingIdentities = new Map()
@@ -941,18 +974,41 @@ export async function applyStorageArchive(options = {}) {
       if (!current.isFile() || current.dev !== expected.dev || current.ino !== expected.ino) throw recordingChangedError()
       return current
     } : undefined
+    const marker = join(runsDir, `.archive-pending-${createHash('sha256').update(item.source).digest('hex')}.json`)
+    if (!await clearUncertainPublication(marker, item.source, runsDir, realArchiveDir)) {
+      skipped.push({ name: item.name, reason: ARCHIVE_CHANGED_REASON })
+      continue
+    }
     if (typeof options.beforeMove === 'function') {
       await options.beforeMove(item, destination)
     }
+    let markerFile
+    let attempted = false
     try {
+      markerFile = await open(marker, 'wx')
+      await markerFile.writeFile('{}')
       await moveFileSafe(item.source, destination, {
         linkFn: options.linkFn,
         realpathFn: options.realpathFn,
         realArchiveDir,
         expectedDir: monthIdentities.get(month),
         verifySource,
+        recordPublication: async (created, sourceInfo) => {
+          attempted = true
+          const dirInfo = monthIdentities.get(month)
+          const record = JSON.stringify({ sourceDev: sourceInfo.dev, sourceIno: sourceInfo.ino, dirDev: dirInfo.dev, dirIno: dirInfo.ino, fileDev: created.dev, fileIno: created.ino })
+          await markerFile.truncate(0)
+          await markerFile.write(record, 0, 'utf8')
+        },
       })
+      await markerFile.close()
+      markerFile = null
+      await unlink(marker)
     } catch (error) {
+      if (markerFile) {
+        await markerFile.close()
+        if (!attempted) await unlink(marker)
+      }
       if (error?.code === 'EEXIST') {
         skipped.push({ name: item.name, reason: DESTINATION_EXISTS_REASON })
         continue
