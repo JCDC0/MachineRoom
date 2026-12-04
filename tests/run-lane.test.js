@@ -3404,6 +3404,54 @@ describe('a lane log that cannot be written', () => {
 
 describe('run-lane session attribution', () => {
   it.each([
+    ['one matching session', false, false, 'database-session'],
+    ['two matching sessions', true, false, undefined],
+    ['a printed session', true, true, 'printed-session'],
+  ])('attributes a rollback database with %s', async (_label, second, printed, expected) => {
+    const folder = makeTempDir('mr-lane-rollback-')
+    const name = 'hermes-rollback-run'
+    const hermesHome = join(folder, 'hermes')
+    const script = join(folder, 'fake-harness.mjs')
+    mkdirSync(hermesHome)
+    writeFileSync(script, [
+      "import { join } from 'node:path'",
+      "import { DatabaseSync } from 'node:sqlite'",
+      "const db = new DatabaseSync(join(process.env.HERMES_HOME, 'state.db'))",
+      "db.exec('CREATE TABLE sessions (id TEXT, cwd TEXT, started_at REAL, parent_session_id TEXT)')",
+      "const add = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)')",
+      "add.run('old-session', process.cwd(), Date.now() / 1000 - 60, null)",
+      "add.run('database-session', process.cwd(), Date.now() / 1000, null)",
+      "add.run('child-session', process.cwd(), Date.now() / 1000, 'database-session')",
+      "add.run('other-session', join(process.cwd(), 'other'), Date.now() / 1000, null)",
+      ...(second ? ["add.run('second-session', process.cwd(), Date.now() / 1000, null)"] : []),
+      ...(printed ? ["console.log('Session: printed-session')"] : []),
+      'db.close()',
+    ].join('\n'))
+    const command = vi.spyOn(harnessByKey.hermes, 'command').mockReturnValue({
+      file: process.execPath, args: [script], cwd: folder,
+    })
+    const output = vi.spyOn(console, 'log')
+    vi.stubEnv('MACHINEROOM_RUNS', folder)
+    vi.stubEnv('HERMES_HOME', hermesHome)
+    try {
+      const lane = { name: 'hermes', worktree: folder, cli: { harness: 'hermes', bin: process.execPath } }
+      await startLane({
+        options: { lane: 'hermes', minutes: 1 },
+        lane, lanes: { hermes: lane }, wanted: [], prompt, name, logPath: join(folder, `${name}.log`),
+        project: folder, task: prompt, usageFile: join(folder, `${name}.usage.json`),
+      })
+      expect(JSON.parse(readFileSync(join(folder, `${name}.meta.json`), 'utf8')).sessionId).toBe(expected)
+      const notices = output.mock.calls.filter(([line]) => line === 'More than one Hermes session matches this run. No session was recorded.')
+      expect(notices).toHaveLength(second && !printed ? 1 : 0)
+    } finally {
+      output.mockRestore()
+      command.mockRestore()
+      vi.unstubAllEnvs()
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it.each([
     ['agy', 'first-conversation', [
       'process.stdout.write(\'{"event":"step_update","step_update":{"conversation_id":"first-\')',
       "await new Promise((done) => setTimeout(done, 100))",
