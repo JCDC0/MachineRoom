@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Correct live setup, credential, search, session, archive and reconnect details against the code (P884).
+
 - Report the saved endpoint after a failed Quick setup restore or model list write, protect slots rewritten by older bridges, and retry cleanup when the write marks are unreadable (P879).
 - Document Family Tree setup saves, Quick setup fields and the pack check for pre-script files (P883).
 - Keep Hermes database session candidates tentative until exit and reset bare tree cursors for fetch streams (P880).
