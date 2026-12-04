@@ -310,9 +310,23 @@ function keyMarksFileFor(runsFolder) {
   return join(runsFolder, '.keys-marks.json')
 }
 
-export function readKeyStore(runsFolder) {
+function storeFileVersion(file) {
+  const stat = statSync(file, { bigint: true, throwIfNoEntry: false })
+  if (!stat) return null
+  const { dev, ino, birthtimeNs, ctimeNs, mtimeNs, size } = stat
+  return `${dev}:${ino}:${birthtimeNs}:${ctimeNs}:${mtimeNs}:${size}`
+}
+
+export function keyStoreVersions(runsFolder) {
+  return {
+    keys: storeFileVersion(keysFileFor(runsFolder)),
+    marks: storeFileVersion(keyMarksFileFor(runsFolder)),
+  }
+}
+
+export function readKeyStore(runsFolder, { strictMarks = false } = {}) {
   const keys = readKeys(runsFolder, { strict: true })
-  const writeMarks = parseKeyMap(readJsonFile(keyMarksFileFor(runsFolder), false), false)
+  const writeMarks = parseKeyMap(readJsonFile(keyMarksFileFor(runsFolder), strictMarks), strictMarks)
   return { keys, writeMarks }
 }
 

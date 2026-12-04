@@ -157,9 +157,11 @@ describe('Quick setup rollback with another writer', () => {
     expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
   }, 20000)
 
-  it.each(['endpoint', 'model list'])('returns 503 when Quick setup cannot lock the store to save the %s', async (phase) => {
+  it.each(['endpoint', 'model list'])('reports what saved when the store is busy during the %s write', async (phase) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const runsFolder = makeTempDir('quick-save-busy-')
     folders.push(runsFolder)
+    const key = ['quick', 'value'].join('-')
     const answers = []
     const actualLock = family.withCredentialStoreLock
     let busy = phase === 'endpoint'
@@ -170,7 +172,7 @@ describe('Quick setup rollback with another writer', () => {
     const api = createEndpointsApi({
       runsFolder,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
-      readJsonBody: async () => ({ provider: 'OpenRouter', key: ['quick', 'value'].join('-'), confirmed: true }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
       fetchImpl: async () => {
         busy = true
         return { ok: true, json: async () => ({ data: [{ id: 'new-model' }] }) }
@@ -178,8 +180,22 @@ describe('Quick setup rollback with another writer', () => {
     })
 
     await api.handle(request, {}, quickUrl)
-    expect(answers).toEqual([busyAnswer])
-    expect(readEndpoints(runsFolder).map(({ models }) => models)).toEqual(phase === 'endpoint' ? [] : [[]])
+    if (phase === 'endpoint') {
+      expect(answers).toEqual([busyAnswer])
+      expect(readEndpoints(runsFolder)).toEqual([])
+      expect(family.readKeys(runsFolder)).toEqual({})
+    } else {
+      const [saved] = readEndpoints(runsFolder)
+      expect(saved.models).toEqual([])
+      expect(family.readKeys(runsFolder)[saved.keyName]).toBe(key)
+      expect(answers).toEqual([{
+        status: 200,
+        body: {
+          endpoint: { name: saved.name, provider: saved.provider, baseUrl: saved.baseUrl, keyName: saved.keyName, models: 0 },
+          error: 'The endpoint was saved, but the model list was not saved.',
+        },
+      }])
+    }
   })
 
   it.each(['unused', 'endpoint', 'search', 'rewritten by writeKey', 'rewritten by saveKeys', 'value changed'])('rechecks a deferred slot after it was left %s', async (use) => {
@@ -216,6 +232,42 @@ describe('Quick setup rollback with another writer', () => {
     expect(keys.OpenRouter).toBe(use === 'unused' ? undefined : use === 'value changed' ? otherKey : key)
     expect(vi.getTimerCount()).toBe(0)
     expect(existsSync(join(runsFolder, '.credential-store.lock'))).toBe(false)
+  })
+
+  it('keeps a deferred slot rewritten with the same value by an older bridge', async () => {
+    const { runsFolder, key, restoreEndpoints } = await failQuickSave()
+    expect(vi.getTimerCount()).toBe(1)
+    restoreEndpoints()
+    const file = join(runsFolder, 'keys.json')
+    family.withCredentialStoreLock(runsFolder, (assertHeld) => {
+      family.writeFileAtomic(file, readFileSync(file), { assertHeld })
+    })
+
+    await vi.advanceTimersToNextTimerAsync()
+    expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(['unreadable', 'missing'])('checks a deferred slot when the marks file is %s', async (state) => {
+    const { runsFolder, key, restoreEndpoints } = await failQuickSave()
+    expect(vi.getTimerCount()).toBe(1)
+    restoreEndpoints()
+    const marks = join(runsFolder, '.keys-marks.json')
+    const backup = join(runsFolder, 'saved-marks.json')
+    renameSync(marks, backup)
+    if (state === 'unreadable') mkdirSync(marks)
+
+    await vi.advanceTimersToNextTimerAsync()
+    expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
+    expect(vi.getTimerCount()).toBe(state === 'unreadable' ? 1 : 0)
+
+    if (state === 'unreadable') {
+      rmdirSync(marks)
+      renameSync(backup, marks)
+      await vi.advanceTimersToNextTimerAsync()
+      expect(family.readKeys(runsFolder).OpenRouter).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+    }
   })
 
   it('stops deferred cleanup after at most ten retries when the endpoint store stays unreadable', async () => {

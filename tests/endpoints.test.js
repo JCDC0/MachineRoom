@@ -742,7 +742,7 @@ describe('POST /api/endpoints/quick', () => {
     expect(readEndpoints(runsDir)).toEqual(original)
   })
 
-  it('restores the previous endpoint when saving its reused key fails', async () => {
+  it.each(['restored', 'left on the new path'])('reports a failed reused key save with the endpoint %s', async (result) => {
     const runsDir = makeTempDir('mr-quick-reused-key-')
     cleanups.push(async () => removeTempDir(runsDir))
     const oldKey = ['original', 'private', 'value'].join('-')
@@ -757,8 +757,18 @@ describe('POST /api/endpoints/quick', () => {
     const save = vi.spyOn(family, 'saveKeys').mockImplementation((folder, keys, options) => {
       return actualSaveKeys(folder, keys, {
         ...options,
-        rename() { throw new Error('save failed') },
+        rename(from, to) {
+          if (to === join(runsDir, 'keys.json')) throw new Error('key save failed')
+          renameSync(from, to)
+        },
       })
+    })
+    const actualWrite = family.writeFileAtomic
+    const write = vi.spyOn(family, 'writeFileAtomic').mockImplementation((file, content, options) => {
+      if (result === 'left on the new path' && file === endpointFile && String(content) === original) {
+        throw new Error('endpoint restore failed')
+      }
+      return actualWrite(file, content, options)
     })
     const answers = []
     const fetchImpl = vi.fn()
@@ -775,11 +785,20 @@ describe('POST /api/endpoints/quick', () => {
     } finally {
       vi.useRealTimers()
       save.mockRestore()
+      write.mockRestore()
     }
-    expect(answers).toEqual([{ status: 500, body: { error: 'The Direct API key could not be saved.' } }])
     expect(fetchImpl).not.toHaveBeenCalled()
     expect(readKeys(runsDir)).toEqual({ openrouter: oldKey })
-    expect(readFileSync(endpointFile, 'utf8')).toBe(original)
+    if (result === 'restored') {
+      expect(readFileSync(endpointFile, 'utf8')).toBe(original)
+      expect(answers).toEqual([{ status: 500, body: { error: 'The Direct API key could not be saved.' } }])
+    } else {
+      expect(readEndpoints(runsDir)[0]).toMatchObject({ baseUrl: 'https://openrouter.ai/api/v1', keyName: 'openrouter' })
+      expect(answers).toEqual([{
+        status: 500,
+        body: { error: 'The Direct API key could not be saved. The endpoint OpenRouter now points to https://openrouter.ai/api/v1 with its old key. Check the endpoint in Settings.' },
+      }])
+    }
   })
 
   it('returns the saved endpoint when the model save cannot read the endpoint list', async () => {
