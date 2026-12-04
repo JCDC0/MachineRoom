@@ -360,7 +360,7 @@ export async function runProbe(options = {}) {
   })
   row('pipeline, index warm-up', 'load', median(passes.map((pass) => pass.warmMs)))
   row('pipeline, Hermes read or shell line (mean)', 'activity', median(passes.map((pass) => pass.mean)))
-  row('pipeline, Hermes read or shell line (worst)', 'activity', median(passes.map((pass) => pass.worst)))
+  row('pipeline, Hermes read or shell line (median worst of 5 passes)', 'activity', median(passes.map((pass) => pass.worst)))
 
   return { settings, scale, rows, treeRoot: rootDir }
 }

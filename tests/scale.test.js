@@ -19,7 +19,7 @@ const MEASURED_MS = {
   'layoutRing (warm)': 5,
   'pipeline, index warm-up': 63,
   'pipeline, Hermes read or shell line (mean)': 2.7,
-  'pipeline, Hermes read or shell line (worst)': 9,
+  'pipeline, Hermes read or shell line (median worst of 5 passes)': 9,
   packTree: 48,
 }
 

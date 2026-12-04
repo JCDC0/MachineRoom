@@ -80,6 +80,7 @@ describe('isForbidden', () => {
       'README.md',
       'server/index.js',
       'scripts/run-lane.mjs',
+      'scripts/check-node.mjs',
       'scripts/mr-agent.mjs',
       'src/model/paths.js',
       'src/tests.js',
@@ -134,6 +135,15 @@ describe('runtime reads', () => {
 })
 
 describe('pack-check output', () => {
+  it('fails when a pre-script names a file left out of the pack', () => {
+    const walked = walkImports(['bin/machine-room.mjs', ...SPAWNED_SCRIPTS], root)
+    const files = [...new Set([...walked.files, ...RUNTIME_READS, ...SPAWNED_SCRIPTS])]
+    const run = () => ({ status: 0, stdout: JSON.stringify([{ files: files.map((path) => ({ path })) }]) })
+    const result = packCheck(root, { run })
+    expect(result.code).toBe(1)
+    expect(result.lines).toContain('The pack list leaves out scripts/check-node.mjs, which a pre-script names.')
+  })
+
   it('prints a usage line for --help without running the check', () => {
     const run = spawnSync(process.execPath, [join(root, 'scripts', 'pack-check.mjs'), '--help'], {
       encoding: 'utf8',
@@ -147,7 +157,7 @@ describe('pack-check output', () => {
 
   it('says what a passing check read', () => {
     const walked = walkImports(['bin/machine-room.mjs', ...SPAWNED_SCRIPTS], root)
-    const files = [...new Set([...walked.files, ...RUNTIME_READS, ...SPAWNED_SCRIPTS])]
+    const files = [...new Set([...walked.files, ...RUNTIME_READS, ...SPAWNED_SCRIPTS, 'scripts/check-node.mjs'])]
     const run = () => ({
       status: 0,
       stdout: JSON.stringify([{ files: files.map((path) => ({ path })), entryCount: files.length, size: 2048 }]),
@@ -159,7 +169,7 @@ describe('pack-check output', () => {
     expect(result.lines).toHaveLength(2)
     expect(result.lines[0]).toBe(`Pack check passed: ${files.length} files, 2.0 kB packed.`)
     expect(result.lines[1]).toBe(
-      'The check read the pack list, every import, the run-time reads, the spawned scripts and the files that must not ship.'
+      'The check read the pack list, every import, the run-time reads, the spawned scripts, pre-scripts and the files that must not ship.'
     )
   })
 })
@@ -183,6 +193,7 @@ describe('the real pack', () => {
       })
     ).toEqual([])
     for (const path of RUNTIME_READS) expect(report.files).toContain(path)
+    expect(report.files).toContain('scripts/check-node.mjs')
     expect(report.files).toContain('README.md')
     expect(report.files).toContain('bin/machine-room.mjs')
     const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))

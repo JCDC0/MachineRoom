@@ -16,6 +16,7 @@
     "config/",
     "server/",
     "scripts/acp-run.mjs",
+    "scripts/check-node.mjs",
     "scripts/lane-lock.mjs",
     "scripts/mcp-bridge.mjs",
     "scripts/mr-agent.mjs",

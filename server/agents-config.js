@@ -400,6 +400,7 @@ export function buildMadeLane(agent, lanesJson = {}) {
         bin: descriptor?.defaultProgram ?? agent.harness,
         model: agent.model,
       }
+  delete cli.network
   if (agent.mode) cli.mode = agent.mode
   else delete cli.mode
   if (agent.bin) cli.bin = agent.bin
