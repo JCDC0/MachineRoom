@@ -348,6 +348,7 @@ export function createClient({
         if (options.confirmed !== undefined) confirmed = options.confirmed
       }
       const body = { model, confirmed }
+      if (typeof idOrOptions === 'object' && idOrOptions?.expectedHarness !== undefined) body.expectedHarness = idOrOptions.expectedHarness
       if (id !== undefined && id !== null && id !== '') body.id = id
       return request('POST', '/api/orchestrator/model', body)
     },

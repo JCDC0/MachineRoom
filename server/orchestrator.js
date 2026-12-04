@@ -2608,9 +2608,10 @@ ${modelSummary}` : modelSummary
   function setModel(body) {
     if (body?.confirmed !== true) return { status: 400, body: { error: CONFIRM_MODEL_PROBLEM } }
     if (running && !running.done) return { status: 409, body: { error: COMPACT_RUNNING_PROBLEM } }
+    if (body?.expectedHarness !== undefined && body.expectedHarness !== harness) return { status: 409, body: { error: 'The harness changed while editing. Reopen the editor and choose a model again.' } }
     const nextModel = typeof body?.model === 'string' ? body.model.trim() : ''
-    if (!nextModel) return { status: 400, body: { error: MODEL_PROBLEM } }
-    const allowed = modelAllowed(harness, nextModel, folder)
+    if (!nextModel && (body?.expectedHarness === undefined || harness === 'machineroom')) return { status: 400, body: { error: MODEL_PROBLEM } }
+    const allowed = !nextModel || modelAllowed(harness, nextModel, folder)
     if (!allowed) return { status: 400, body: { error: MODEL_PROBLEM } }
     model = nextModel
     reportedWindow = null

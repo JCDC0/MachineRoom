@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Save Family Tree edits once and check the harness before a model-only change.
+
 - Keep Hermes lane session attribution clear when database matches are ambiguous (P873). The session id in Hermes' own usage report for the run is still recorded, since it is not a database guess (P873 review fix).
 
 - Send the full tree after a legacy reset with a bare version (P872).
