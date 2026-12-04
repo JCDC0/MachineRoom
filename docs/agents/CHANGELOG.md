@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep Hermes lane session attribution clear when database matches are ambiguous (P873).
+
 - Send the full tree after a legacy reset with a bare version (P872).
 
 - Keep Family Tree setup edits separate from outside changes, including permission mode (P871).

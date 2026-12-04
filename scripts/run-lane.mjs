@@ -1470,15 +1470,14 @@ function hermesSessionFor(cwd, env, startedAt, { afterExit = false } = {}) {
     db = new DatabaseSync(path, { readOnly: true })
     const folder = cwd.replaceAll('\\', '/').replace(/\/+$/, '')
     const collation = process.platform === 'win32' ? 'COLLATE NOCASE' : ''
-    const row = db.prepare(`
+    const rows = db.prepare(`
       SELECT id FROM sessions
       WHERE replace(rtrim(cwd, char(47, 92)), char(92), '/') ${collation} = ?
         AND coalesce(parent_session_id, '') = ''
         AND started_at >= ?
-      ORDER BY started_at DESC
-      LIMIT 1
-    `).get(folder, startedAt / 1000)
-    return row?.id ?? ''
+      LIMIT 2
+    `).all(folder, startedAt / 1000)
+    return rows.length > 1 ? null : rows[0]?.id ?? ''
   } catch {
     return ''
   } finally {
@@ -2474,7 +2473,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     const validSessionId = (id) => typeof id === 'string' && /^[\w-]{1,128}$/.test(id)
       && maskKeys(id).text === id && !secrets.some((secret) => id.includes(secret))
     const saveSessionId = (id) => {
-      if (!validSessionId(id)) return false
+      if (id !== null && !validSessionId(id)) return false
       if (meta.sessionId === id) return true
       const temp = `${metaPath}.${process.pid}.tmp`
       try {
@@ -2483,9 +2482,13 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
           const disk = JSON.parse(readFileSync(metaPath, 'utf8'))
           if (disk && typeof disk === 'object' && !Array.isArray(disk)) current = disk
         } catch {}
-        writeFileSync(temp, `${JSON.stringify({ ...current, sessionId: id })}\n`)
+        const next = { ...current }
+        if (id === null) delete next.sessionId
+        else next.sessionId = id
+        writeFileSync(temp, `${JSON.stringify(next)}\n`)
         renameSync(temp, metaPath)
-        meta.sessionId = id
+        if (id === null) delete meta.sessionId
+        else meta.sessionId = id
         clearInterval(sessionPoll)
         sessionPoll = null
         return true
@@ -2496,6 +2499,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
         return false
       }
     }
+    let ambiguousSession = false
     const sessionTails = {}
     let printedSessionId = ''
     const readSessionChunk = (stream, text) => {
@@ -2529,7 +2533,14 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     const child = spawn(spawnSpec.file, spawnSpec.args, { cwd: command.cwd, env: childEnv, stdio: spawnSpec.input ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'], windowsHide: true })
     const refreshSession = (options) => {
       if (printedSessionId) saveSessionId(printedSessionId)
-      else if (harness === 'hermes' && !meta.sessionId) saveSessionId(hermesSessionFor(command.cwd, childEnv, harnessStartedAt, options))
+      else if (harness === 'hermes' && (!meta.sessionId || options?.afterExit)) {
+        const id = hermesSessionFor(command.cwd, childEnv, harnessStartedAt, options)
+        if (id === null && options?.afterExit) {
+          ambiguousSession = true
+          if (meta.sessionId) saveSessionId(null)
+          console.log('More than one Hermes session matches this run. No session was recorded.')
+        } else if (id) saveSessionId(id)
+      }
     }
     if (typeof onStart === 'function') onStart()
     const lockStart = queue && lockPath ? laneLockStartedAt(lockText(lockPath)) || startedAt : startedAt
@@ -2783,7 +2794,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     const report = harness === 'hermes' ? readUsage(usageFile) : null
     let toolLines = { count: 0, session: '' }
     if (harness === 'hermes') {
-      if (!printedSessionId) saveSessionId(report?.session_id)
+      if (!printedSessionId && !ambiguousSession) saveSessionId(report?.session_id)
       printUsage(usageFile)
       toolLines = captureToolLines(command.file, report?.session_id, logPath, secrets)
       console.log(`tool lines: ${toolLines.count}`)
