@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep chosen Family Tree modes across harness switches and recheck pending edits when confirming a save (P887).
+
 - Correct live setup, credential, search, session, archive and reconnect details against the code (P884).
 
 - Report the saved endpoint after a failed Quick setup restore or model list write, protect slots rewritten by older bridges, and retry cleanup when the write marks are unreadable (P879).
