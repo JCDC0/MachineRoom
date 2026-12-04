@@ -13,6 +13,12 @@ The worst row is the median of the slowest activity in each of five passes. The 
 
 ## Known limits
 
+- Several bridges on one runs folder are kept apart by file locks and claims, which recover an owner whose process is gone or whose start is older than a set age (10 minutes for the credential lock, 30 minutes for an archive claim), because Windows reuses process ids. The room does not guard these cases, found by review 97 and left open by the owner's orchestrator on 2026-12-05 as too narrow to be worth more locking:
+  - A process suspended for longer than that age at one exact step (after its last ownership check and before its rename or unlink) can still finish that one write after another bridge took over: an archive can then remove a source whose archived copy the other bridge just removed, and a key save can replace a newer key map (Findings 1 and 2).
+  - Web search from a runs folder the lane cannot write reads the choice and key twice and compares them; a change that is undone between the two reads and made again before the second key read is not seen (Finding 5).
+  - Two bridges open on the same project keep the orchestrator's harness in memory; a model-only save on one bridge checks only its own copy (Finding 8).
+  - A key saved by a bridge older than 0.1.463 does not update `.keys-marks.json`; if a newer bridge saves another key before a failed Quick setup's cleanup runs, cleanup cannot see the older write (Finding 9).
+
 - A credential store lock can wait up to 2 seconds per attempt (P869, review 96 Finding 7). The wait is synchronous, so a busy lock can hold up other requests and streams on the same bridge for that time. A lock is recovered when its owner process is gone, when an empty lock or unreadable owner record is older than 30 seconds, or when its owner started more than 10 minutes ago (a reused process id). The displaced holder checks ownership before each write. Web search from a runs folder it cannot write reads keyed settings twice and asks the caller to retry if the reads differ (P878).
 
 - P502: the owner measured the 21-lane reviews list at 4.8 to 5.1 seconds before caching. On 2026-11-17 a two-lane test fixture took 280 ms on its first list and 118 ms on its cached list; this is not a 21-lane comparison.
