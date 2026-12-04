@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { link, lstat, readdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -1288,4 +1288,117 @@ it('archives after a crash left a pending marker with no publication', async () 
   expect(result.count).toBe(1)
   expect(existsSync(marker)).toBe(false)
   expect(readFileSync(join(fixture.runs, 'archive', '2026-09', name), 'utf8')).toBe('source')
+})
+
+function pendingArchiveFixture() {
+  const { runs, project } = buildSyntheticFixture()
+  const name = 'agy-20260910-100000-001.log'
+  const source = join(runs, name)
+  const month = join(runs, 'archive', '2026-09')
+  const destination = join(month, name)
+  const options = { runsFolder: runs, projectRoot: project, days: 30, files: [name], now: () => NOW_MS }
+  const markers = () => readdirSync(runs).filter((entry) => entry.startsWith('.archive-pending-'))
+  writeAgedFile(source, 'original', OLD_45_MS)
+  return { runs, name, source, month, destination, options, markers }
+}
+
+async function interruptAfterLink(options, afterLink = () => {}) {
+  await expect(applyStorageArchive({
+    ...options,
+    linkFn: async (source, destination) => {
+      await link(source, destination)
+      afterLink()
+      throw new Error('Interrupted after linking')
+    },
+  })).rejects.toThrow('Interrupted after linking')
+}
+
+it('skips a file claimed by an overlapping archive request', async () => {
+  const { runs, name, source, destination, options, markers } = pendingArchiveFixture()
+  const linked = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const first = applyStorageArchive({
+    ...options,
+    linkFn: async (from, to) => {
+      await link(from, to)
+      linked.resolve()
+      await resume.promise
+    },
+  })
+  try {
+    await Promise.race([linked.promise, first])
+    const before = markers().map((entry) => readFileSync(join(runs, entry), 'utf8'))
+    const second = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `
+      import { applyStorageArchive } from './server/storage.js'
+      const { nowMs, ...options } = JSON.parse(process.argv[1])
+      console.log(JSON.stringify(await applyStorageArchive({ ...options, now: () => nowMs })))
+    `, JSON.stringify({ ...options, nowMs: NOW_MS })], { encoding: 'utf8', timeout: 5000 }))
+    expect(second.skipped).toEqual([{ name, reason: 'Another archive request is working on this file.' }])
+    expect(second.count).toBe(0)
+    expect(markers().map((entry) => readFileSync(join(runs, entry), 'utf8'))).toEqual(before)
+    expect(lstatSync(source).ino).toBe(lstatSync(destination).ino)
+  } finally {
+    resume.resolve()
+    await first
+  }
+  expect((await first).moved.map((item) => item.name)).toEqual([name])
+  expect(existsSync(source)).toBe(false)
+  expect(readFileSync(destination, 'utf8')).toBe('original')
+  expect(lstatSync(destination).nlink).toBe(1)
+  expect(markers()).toEqual([])
+})
+
+it('finds an interrupted hard link before the existing destination can hide the file', async () => {
+  const { runs, name, source, destination, options, markers } = pendingArchiveFixture()
+  await interruptAfterLink(options)
+  expect(lstatSync(destination).ino).toBe(lstatSync(source).ino)
+  expect((await previewStorageArchive(options)).files.map((item) => item.name)).toEqual([name])
+  expect(existsSync(source)).toBe(true)
+  expect(existsSync(destination)).toBe(true)
+
+  const deadPid = execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }).trim()
+  const claim = join(runs, `.archive-claim-${createHash('sha256').update(name).digest('hex')}`)
+  mkdirSync(claim)
+  writeFileSync(join(claim, `${deadPid}-${Date.now()}-aabbccdd-1234-4000-8000-aabbccddeeff`), '')
+
+  const retry = await applyStorageArchive(options)
+  expect(retry.skipped).toEqual([])
+  expect(retry.moved.map((item) => item.name)).toEqual([name])
+  expect(existsSync(claim)).toBe(false)
+  expect(existsSync(source)).toBe(false)
+  expect(readFileSync(destination, 'utf8')).toBe('original')
+  expect(lstatSync(destination).nlink).toBe(1)
+  expect(markers()).toEqual([])
+})
+
+it('keeps the source and clears the pending record when the holding folder is removed', async () => {
+  const { runs, name, source, month, destination, options, markers } = pendingArchiveFixture()
+  const holding = join(runs, 'holding')
+  await interruptAfterLink(options, () => renameSync(month, holding))
+  expect(readFileSync(join(holding, name), 'utf8')).toBe('original')
+  rmSync(holding, { recursive: true })
+
+  const retry = await applyStorageArchive(options)
+  expect(retry.count).toBe(0)
+  expect(retry.skipped).toEqual([{ name, reason: 'Check the archive month and any backup folders for the earlier archive file.' }])
+  expect(readFileSync(source, 'utf8')).toBe('original')
+  expect(existsSync(destination)).toBe(false)
+  expect(markers()).toEqual([])
+  expect((await applyStorageArchive(options)).count).toBe(1)
+})
+
+it('keeps a replacement source and the earlier publication in a holding folder', async () => {
+  const { runs, name, source, month, destination, options, markers } = pendingArchiveFixture()
+  const holding = join(runs, 'holding')
+  await interruptAfterLink(options, () => renameSync(month, holding))
+  rmSync(source)
+  writeAgedFile(source, 'replacement', OLD_45_MS)
+
+  const retry = await applyStorageArchive(options)
+  expect(retry.count).toBe(0)
+  expect(retry.skipped).toEqual([{ name, reason: 'The source file was replaced. Check it and the earlier archive file before retrying.' }])
+  expect(readFileSync(source, 'utf8')).toBe('replacement')
+  expect(readFileSync(join(holding, name), 'utf8')).toBe('original')
+  expect(existsSync(destination)).toBe(false)
+  expect(markers()).toHaveLength(1)
 })

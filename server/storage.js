@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
-import { link, lstat, mkdir, open, readFile, readdir, realpath, stat, unlink, utimes } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { WORKTREES_FOLDER } from '../src/briefs/run.js'
 import { isHolderAlive, readLaneLock } from '../scripts/lane-lock.mjs'
@@ -19,7 +19,9 @@ export const DAYS_PROBLEM = 'Choose 1 to 365 days.'
 export const CONFIRM_PROBLEM = 'Confirm the archive before moving files.'
 export const FILES_PROBLEM = 'Choose the files to archive from a preview first.'
 export const ORIGIN_PROBLEM = 'Archiving storage needs a page Origin.'
-const BUSY_PROBLEM = 'A storage archive is already running.'
+const FILE_BUSY_REASON = 'Another archive request is working on this file.'
+const PUBLICATION_MISSING_REASON = 'Check the archive month and any backup folders for the earlier archive file.'
+const SOURCE_REPLACED_REASON = 'The source file was replaced. Check it and the earlier archive file before retrying.'
 export const ARCHIVE_PATH_PROBLEM = 'The archive folder must stay inside the runs folder.'
 export const NOT_ELIGIBLE_REASON = 'The file is no longer eligible.'
 export const DESTINATION_EXISTS_REASON = 'The destination already exists.'
@@ -671,14 +673,32 @@ function indexRecordingNames(recordingsDir) {
   return names
 }
 
+async function hasPendingDestination(runsDir, file, destination) {
+  try {
+    const marker = archiveMarker(runsDir, archiveFileKey(file.name))
+    const record = await readArchiveRecord(marker) ?? await readArchiveRecord(archiveMarker(runsDir, archiveHash(file.path)))
+    if (!record) return false
+    const source = await lstat(file.path)
+    const published = await lstat(destination)
+    const dir = await lstat(dirname(destination))
+    return archiveFileMatches(source, record.sourceDev, record.sourceIno) &&
+      dir.isDirectory() && dir.dev === record.dirDev && dir.ino === record.dirIno &&
+      (archiveFileMatches(published, record.fileDev, record.fileIno) ||
+        (record.copy && record.fileIno === undefined && published.isFile()))
+  } catch {
+    return false
+  }
+}
+
 async function buildGroupCandidates({ runsDir, groupFiles, month, kind, previewMonthCache, platform }) {
   const archiveDir = `${ARCHIVE_DIR_NAME}/${month}`
   const existingMonthDir = await safePreviewMonthDir(runsDir, month, previewMonthCache, platform)
   const groupCandidates = []
   for (const file of groupFiles) {
     const destination = join(runsDir, ARCHIVE_DIR_NAME, month, file.name)
-    if (existingMonthDir && (await pathExists(join(existingMonthDir, file.name)))) {
-      return null
+    if (existingMonthDir) {
+      const existing = join(existingMonthDir, file.name)
+      if (await pathExists(existing) && !await hasPendingDestination(runsDir, file, existing)) return null
     }
     groupCandidates.push({
       name: file.name,
@@ -841,6 +861,7 @@ export async function moveFileSafe(source, destination, options = {}) {
     throw refusal('Archive source is not a regular file.', 400)
   }
 
+  await options.recordPublication?.(info, info, false)
   let linked = false
   try {
     await linkFn(source, destination)
@@ -852,9 +873,11 @@ export async function moveFileSafe(source, destination, options = {}) {
   let created = linked ? info : null
   try {
     if (!linked) {
+      await options.recordPublication?.(null, info, true)
       const target = await open(destination, 'wx')
       try {
         created = await target.stat()
+        await options.recordPublication?.(created, info, true)
         const input = await open(source, 'r')
         try {
           const buffer = Buffer.allocUnsafe(64 * 1024)
@@ -871,7 +894,6 @@ export async function moveFileSafe(source, destination, options = {}) {
         } finally { await input.close() }
       } finally { await target.close() }
     }
-    if (options.recordPublication) await options.recordPublication(created, info)
     const first = await lstatFn(destination)
     if (!first.isFile() || first.dev !== created.dev || first.ino !== created.ino) throw archiveChangedError()
     if (expectedDir) {
@@ -912,53 +934,160 @@ export async function moveFileSafe(source, destination, options = {}) {
   }
 }
 
-async function clearUncertainPublication(marker, source, runsDir, realArchiveDir) {
-  let record
-  try {
-    record = JSON.parse(await readFile(marker, 'utf8'))
-  } catch (error) {
-    if (error?.code === 'ENOENT') return true
-    record = {}
-  }
-  if (!Number.isFinite(record?.fileIno)) {
-    try { await unlink(marker) } catch (error) { if (error?.code !== 'ENOENT') return false }
-    return true
-  }
-  try {
-    const currentSource = await lstat(source)
-    if (!currentSource.isFile() || currentSource.dev !== record.sourceDev || currentSource.ino !== record.sourceIno) return false
-    for (const root of [runsDir, realArchiveDir]) {
-      for (const entry of await readdir(root, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue
-        const dir = join(root, entry.name)
-        const dirInfo = await lstat(dir)
-        if (!dirInfo.isDirectory() || dirInfo.dev !== record.dirDev || dirInfo.ino !== record.dirIno) continue
-        const candidate = join(dir, basename(source))
-        const published = await lstatOrNull(candidate)
-        if (published) {
-          if (!published.isFile() || published.dev !== record.fileDev || published.ino !== record.fileIno) return false
-          await unlink(candidate)
-        }
-        await unlink(marker)
-        return true
-      }
-    }
-  } catch {}
-  return false
+function archiveHash(value) {
+  return createHash('sha256').update(value).digest('hex')
 }
 
-export async function applyStorageArchive(options = {}) {
-  const requestedFiles = cleanArchiveFiles(options.files)
-  const recordingIdentities = new Map()
-  const preview = await previewStorageArchive(options, recordingIdentities)
-  const requestedSet = new Set(requestedFiles)
-  const previewByName = new Map(preview.files.map((item) => [item.name, item]))
-  const toMove = preview.files.filter((item) => requestedSet.has(item.name))
-  const skipped = requestedFiles
-    .filter((name) => !previewByName.has(name))
-    .map((name) => ({ name, reason: NOT_ELIGIBLE_REASON }))
+function archiveFileKey(name) {
+  return archiveHash(process.platform === 'win32' ? name.toLowerCase() : name)
+}
 
-  const folders = resolveFolders(options)
+function archiveMarker(runsDir, key) {
+  return join(runsDir, `.archive-pending-${key}.json`)
+}
+
+function archiveOwnerGone(owner) {
+  const match = /^([1-9]\d*)-\d+-[a-f\d-]{36}$/.exec(owner)
+  if (!match) return false
+  try {
+    process.kill(Number(match[1]), 0)
+    return false
+  } catch (error) {
+    return error.code === 'ESRCH'
+  }
+}
+
+async function releaseArchiveClaim(claim, owner) {
+  if (owner) {
+    try { await unlink(join(claim, owner)) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  }
+  try { await rmdir(claim) } catch (error) {
+    if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error
+  }
+}
+
+async function claimArchiveFile(runsDir, key) {
+  const claim = join(runsDir, `.archive-claim-${key}`)
+  let entries
+  try { entries = await readdir(claim) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  if (entries) {
+    if (entries.length > 1 || (entries.length === 1 && !archiveOwnerGone(entries[0]))) return null
+    await releaseArchiveClaim(claim, entries[0])
+  }
+
+  const owner = `${process.pid}-${Date.now()}-${randomUUID()}`
+  const pending = `${claim}.${owner}`
+  await mkdir(pending)
+  let held = false
+  try {
+    /* Publish the owner and claim together. A stale remover can only unlink
+       its observed owner, and rmdir cannot remove a new owner's directory. */
+    await writeFile(join(pending, owner), '', { flag: 'wx' })
+    try {
+      await rename(pending, claim)
+    } catch (error) {
+      if (['EEXIST', 'ENOTEMPTY'].includes(error.code)) return null
+      if (['EACCES', 'EPERM'].includes(error.code) && await pathExists(claim)) return null
+      throw error
+    }
+    held = true
+    return () => releaseArchiveClaim(claim, owner)
+  } finally {
+    if (!held) await releaseArchiveClaim(pending, owner)
+  }
+}
+
+async function writeArchiveRecord(marker, record) {
+  const pending = `${marker}.${randomUUID()}.tmp`
+  try {
+    await writeFile(pending, JSON.stringify(record), { flag: 'wx' })
+    await rename(pending, marker)
+  } finally {
+    try { await unlink(pending) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  }
+}
+
+async function readArchiveRecord(marker) {
+  const info = await lstatOrNull(marker)
+  if (!info) return null
+  if (!info.isFile()) throw new Error(PUBLICATION_MISSING_REASON)
+  const record = JSON.parse(await readFile(marker, 'utf8'))
+  if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error(PUBLICATION_MISSING_REASON)
+  return record
+}
+
+function archiveFileMatches(info, dev, ino) {
+  return info?.isFile() && info.dev === dev && info.ino === ino
+}
+
+async function findPublicationMonth(record, runsDir, realArchiveDir) {
+  for (const root of [runsDir, realArchiveDir].filter(Boolean)) {
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const dir = join(root, entry.name)
+      const info = await lstatOrNull(dir)
+      if (info?.isDirectory() && info.dev === record.dirDev && info.ino === record.dirIno) return dir
+    }
+  }
+  return ''
+}
+
+async function recoverArchivePublication(marker, name, source, recordingSource, runsDir, realArchiveDir) {
+  let record
+  try {
+    record = await readArchiveRecord(marker)
+    if (!record) return ''
+  } catch (error) {
+    return error.code === 'ENOENT' ? '' : PUBLICATION_MISSING_REASON
+  }
+  try {
+    const sourcePath = record.recording ? recordingSource : source
+    const current = sourcePath ? await lstatOrNull(sourcePath) : null
+    if (Object.keys(record).length === 0) {
+      if (!current?.isFile() || current.nlink > 1) return PUBLICATION_MISSING_REASON
+      await unlink(marker)
+      return ''
+    }
+    const sameSource = archiveFileMatches(current, record.sourceDev, record.sourceIno)
+    if (current && !sameSource) return SOURCE_REPLACED_REASON
+
+    const dir = await findPublicationMonth(record, runsDir, realArchiveDir)
+    const candidate = dir ? join(dir, name) : ''
+    const published = candidate ? await lstatOrNull(candidate) : null
+    if (archiveFileMatches(published, record.fileDev, record.fileIno)) {
+      if (!sameSource) {
+        if (record.copy || !realArchiveDir || !MONTH_FOLDER.test(record.month) ||
+            relative(join(realArchiveDir, record.month), dir) !== '') return PUBLICATION_MISSING_REASON
+        await unlink(marker)
+        return ''
+      }
+      if (!archiveFileMatches(await lstatOrNull(sourcePath), record.sourceDev, record.sourceIno)) return SOURCE_REPLACED_REASON
+      const checkedDir = await lstatOrNull(dir)
+      const checkedFile = await lstatOrNull(candidate)
+      if (!checkedDir?.isDirectory() || checkedDir.dev !== record.dirDev || checkedDir.ino !== record.dirIno ||
+          !archiveFileMatches(checkedFile, record.fileDev, record.fileIno)) return PUBLICATION_MISSING_REASON
+      await unlink(candidate)
+      await unlink(marker)
+      return ''
+    }
+
+    /* With just one link left, the original source accounts for it. The
+       publication cannot still be in a holding folder we cannot see. */
+    const wasLink = record.fileDev === record.sourceDev && record.fileIno === record.sourceIno
+    const remaining = sameSource && wasLink ? await lstatOrNull(sourcePath) : null
+    if (archiveFileMatches(remaining, record.sourceDev, record.sourceIno) && remaining.nlink === 1) {
+      await unlink(marker)
+      return dir && !published ? '' : PUBLICATION_MISSING_REASON
+    }
+    if (sameSource && record.copy && dir && !published && record.fileIno === undefined) {
+      await unlink(marker)
+      return ''
+    }
+  } catch {}
+  return PUBLICATION_MISSING_REASON
+}
+
+async function moveArchiveFiles(options, folders, toMove, recordingIdentities, skipped) {
   const { runsDir } = folders
   const months = [...new Set(toMove.map((item) => item.archiveDir.slice(`${ARCHIVE_DIR_NAME}/`.length)))]
   const { realArchiveDir, monthDirs: verifiedMonthDirs, monthIdentities } = await ensureSafeArchiveDirs(runsDir, months, {
@@ -969,6 +1098,7 @@ export async function applyStorageArchive(options = {}) {
   for (const item of toMove) {
     const month = item.archiveDir.slice(`${ARCHIVE_DIR_NAME}/`.length)
     const monthDir = verifiedMonthDirs.get(month)
+    const dirInfo = monthIdentities.get(month)
     const destination = join(monthDir, item.name)
     const expected = recordingIdentities.get(item.source)
     const verifySource = expected ? async () => {
@@ -978,50 +1108,42 @@ export async function applyStorageArchive(options = {}) {
       if (!current.isFile() || current.dev !== expected.dev || current.ino !== expected.ino) throw recordingChangedError()
       return current
     } : undefined
-    const marker = join(runsDir, `.archive-pending-${createHash('sha256').update(item.source).digest('hex')}.json`)
-    if (!await clearUncertainPublication(marker, item.source, runsDir, realArchiveDir)) {
-      skipped.push({ name: item.name, reason: ARCHIVE_CHANGED_REASON })
-      continue
-    }
+    const marker = archiveMarker(runsDir, archiveFileKey(item.name))
     if (typeof options.beforeMove === 'function') {
       await options.beforeMove(item, destination)
     }
-    let markerFile
-    let attempted = false
     try {
-      markerFile = await open(marker, 'wx')
-      await markerFile.writeFile('{}')
       await moveFileSafe(item.source, destination, {
         linkFn: options.linkFn,
         realpathFn: options.realpathFn,
         realArchiveDir,
-        expectedDir: monthIdentities.get(month),
+        expectedDir: dirInfo,
         verifySource,
-        recordPublication: async (created, sourceInfo) => {
-          attempted = true
-          const dirInfo = monthIdentities.get(month)
-          const record = JSON.stringify({ sourceDev: sourceInfo.dev, sourceIno: sourceInfo.ino, dirDev: dirInfo.dev, dirIno: dirInfo.ino, fileDev: created.dev, fileIno: created.ino })
-          await markerFile.write(record, 0, 'utf8')
-        },
+        recordPublication: (created, sourceInfo, copy) => writeArchiveRecord(marker, {
+          month,
+          recording: Boolean(expected),
+          sourceDev: sourceInfo.dev,
+          sourceIno: sourceInfo.ino,
+          dirDev: dirInfo.dev,
+          dirIno: dirInfo.ino,
+          fileDev: created?.dev,
+          fileIno: created?.ino,
+          copy,
+        }),
       })
-      await markerFile.close()
-      markerFile = null
       await unlink(marker)
     } catch (error) {
-      if (markerFile) {
-        await markerFile.close()
-        if (!attempted) await unlink(marker)
-      }
       if (error?.code === 'EEXIST') {
-        skipped.push({ name: item.name, reason: DESTINATION_EXISTS_REASON })
+        await unlink(marker)
+        skipped.set(item.name, DESTINATION_EXISTS_REASON)
         continue
       }
       if (error?.code === 'ENOENT' || error?.code === 'ERECORDINGCHANGED') {
-        skipped.push({ name: item.name, reason: NOT_ELIGIBLE_REASON })
+        skipped.set(item.name, NOT_ELIGIBLE_REASON)
         continue
       }
       if (error?.code === 'EARCHIVECHANGED') {
-        skipped.push({ name: item.name, reason: ARCHIVE_CHANGED_REASON })
+        skipped.set(item.name, ARCHIVE_CHANGED_REASON)
         continue
       }
       throw error
@@ -1034,13 +1156,63 @@ export async function applyStorageArchive(options = {}) {
       destination,
     })
   }
+  return moved
+}
+
+export async function applyStorageArchive(options = {}) {
+  const requestedFiles = cleanArchiveFiles(options.files)
+  const days = cleanArchiveDays(options.days)
+  const folders = resolveFolders(options)
+  const { runsDir } = folders
+  const claims = new Map()
+  const skipped = new Map()
+  let moved = []
+  try {
+    const runsInfo = runsDir && await lstatOrNull(runsDir)
+    if (runsInfo) {
+      if (!runsInfo.isDirectory() && !runsInfo.isSymbolicLink()) throw refusal(ARCHIVE_PATH_PROBLEM, 400)
+      for (const name of requestedFiles) {
+        const release = await claimArchiveFile(runsDir, archiveFileKey(name))
+        if (release) claims.set(name, release)
+        else skipped.set(name, FILE_BUSY_REASON)
+      }
+    }
+    if (claims.size > 0) {
+      const { realArchiveDir } = await ensureSafeArchiveDirs(runsDir, [], {
+        platform: options.platform ?? process.platform,
+        realpathFn: options.realpathFn,
+      })
+      const recordingsDir = await realRecordingsDir(folders, options.realpathFn)
+      for (const name of claims.keys()) {
+        const source = join(runsDir, name)
+        const recordingSource = recordingsDir ? join(recordingsDir, name) : ''
+        const marker = archiveMarker(runsDir, archiveFileKey(name))
+        let reason = await recoverArchivePublication(marker, name, source, recordingSource, runsDir, realArchiveDir)
+        for (const legacySource of [source, recordingSource].filter(Boolean)) {
+          if (reason) break
+          const legacyMarker = archiveMarker(runsDir, archiveHash(legacySource))
+          reason = await recoverArchivePublication(legacyMarker, name, legacySource, '', runsDir, realArchiveDir)
+        }
+        if (reason) skipped.set(name, reason)
+      }
+      const recordingIdentities = new Map()
+      const preview = await previewStorageArchive({
+        ...options, runsFolder: runsDir, projectRoot: folders.projectDir, recordingsFolder: folders.explicitRecordings,
+      }, recordingIdentities)
+      const toMove = preview.files.filter((item) => claims.has(item.name) && !skipped.has(item.name))
+      moved = await moveArchiveFiles(options, folders, toMove, recordingIdentities, skipped)
+    }
+  } finally {
+    await Promise.all([...claims.values()].map((release) => release()))
+  }
+  const movedNames = new Set(moved.map((item) => item.name))
   return {
     ok: true,
-    days: preview.days,
+    days,
     count: moved.length,
     totalBytes: moved.reduce((sum, item) => sum + item.bytes, 0),
     moved,
-    skipped,
+    skipped: requestedFiles.filter((name) => !movedNames.has(name)).map((name) => ({ name, reason: skipped.get(name) ?? NOT_ELIGIBLE_REASON })),
   }
 }
 
@@ -1058,7 +1230,6 @@ export function createStorageApi({
   isHolderAliveFn,
   platform,
 } = {}) {
-  let archiving = false
 
   function sourceOptions(extra = {}) {
     const lanesApi = typeof lanesSource === 'function' ? lanesSource() : lanesSource
@@ -1132,11 +1303,6 @@ export function createStorageApi({
         sendJson(req, res, error.status ?? 400, { error: error.message })
         return true
       }
-      if (archiving) {
-        sendJson(req, res, 409, { error: BUSY_PROBLEM })
-        return true
-      }
-      archiving = true
       try {
         const result = await applyStorageArchive(sourceOptions({ days, files }))
         sendJson(req, res, 200, result)
@@ -1146,8 +1312,6 @@ export function createStorageApi({
           return true
         }
         throw error
-      } finally {
-        archiving = false
       }
       return true
     }
