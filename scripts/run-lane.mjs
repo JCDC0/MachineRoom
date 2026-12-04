@@ -1447,12 +1447,25 @@ function readUsage(path) {
   }
 }
 
-function hermesSessionFor(cwd, env, startedAt) {
+function sqliteUsesWal(path) {
+  const fd = openSync(path, 'r')
+  try {
+    /* SQLite stores its write and read format versions at offsets 18 and 19.
+       A value of 2 for both identifies a WAL database. */
+    const versions = Buffer.alloc(2)
+    return readSync(fd, versions, 0, versions.length, 18) === versions.length && versions[0] === 2 && versions[1] === 2
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function hermesSessionFor(cwd, env, startedAt, { afterExit = false } = {}) {
   const home = hermesHome({ env })
   let db
   try {
     const path = realpathSync.native(join(home, 'state.db'))
     if (dirname(path) !== realpathSync.native(home)) return ''
+    if (!afterExit && !sqliteUsesWal(path)) return ''
     const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
     db = new DatabaseSync(path, { readOnly: true })
     const folder = cwd.replaceAll('\\', '/').replace(/\/+$/, '')
@@ -2514,9 +2527,9 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     const namedAfter = process.platform === 'linux' ? Math.ceil(uptime() * 100) : Date.now()
     const harnessStartedAt = Date.now()
     const child = spawn(spawnSpec.file, spawnSpec.args, { cwd: command.cwd, env: childEnv, stdio: spawnSpec.input ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'], windowsHide: true })
-    const refreshSession = () => {
+    const refreshSession = (options) => {
       if (printedSessionId) saveSessionId(printedSessionId)
-      else if (harness === 'hermes' && !meta.sessionId) saveSessionId(hermesSessionFor(command.cwd, childEnv, harnessStartedAt))
+      else if (harness === 'hermes' && !meta.sessionId) saveSessionId(hermesSessionFor(command.cwd, childEnv, harnessStartedAt, options))
     }
     if (typeof onStart === 'function') onStart()
     const lockStart = queue && lockPath ? laneLockStartedAt(lockText(lockPath)) || startedAt : startedAt
@@ -2718,7 +2731,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     clearInterval(sessionPoll)
     readSessionChunk('stdout', '\n')
     readSessionChunk('stderr', '\n')
-    refreshSession()
+    refreshSession({ afterExit: harnessExited })
     if (closeTimer !== null) {
       clearTimeout(closeTimer)
       closeTimer = null
