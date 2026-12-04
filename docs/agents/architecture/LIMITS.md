@@ -4,6 +4,8 @@ What the room does not do, and the measurements behind each limit.
 
 ## Known limits
 
+- A credential store lock can wait up to 2 seconds per attempt (P869). The wait is synchronous, so a busy lock can hold up other requests and streams on the same bridge for that time.
+
 - P502: the owner measured the 21-lane reviews list at 4.8 to 5.1 seconds before caching. On 2026-11-17 a two-lane test fixture took 280 ms on its first list and 118 ms on its cached list; this is not a 21-lane comparison.
 
 - The folder ring leaves room for each default card's diagonal plus 80 units of drift. Child fans and rows use that same floor. An open card taller than the default can still cover a neighbour.

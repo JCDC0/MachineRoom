@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read the web search provider and key together, keep credential locks with their live owners, and return 503 when the store is busy (P869).
 - Keep uncertain archive publications safe to clean up on retry (P868). A marker that names no created file, left by a crash before the move recorded it, is cleared, so it no longer blocks that file's archive for good (P868 review fix).
 - Make the archive swap test detect the swap, read a live Hermes session only from a WAL database and a rollback-journal one after the harness exits, and wait for lane registration before interrupting (P866).
 - The scale probe warms the pipeline's index before it times Hermes and shell lines and reports the warm-up as its own load row (about 63 ms at 40,000 files), so the worst line (about 1 to 2 ms) no longer carries the one-time index build that made it miss its 90 ms budget at random (P866 review fix).
