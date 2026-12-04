@@ -1329,6 +1329,43 @@ describe('the SSE pending limit', () => {
     expect(page.events).toEqual([])
   })
 
+  it('replaces a legacy tree after a reset but skips it on a matching same-start resume', async () => {
+    const first = await sourceBridge(SESSION_AGENT, { initialTree: { root: 'project', files: ['old.js'], created: [] } })
+    const second = await sourceBridge(SESSION_AGENT, { initialTree: { root: 'project', files: ['new.js'], created: [] } })
+    const oldPage = await openSse(first.url, {}, '?tree=1&since=0')
+    const watch = await openSse(second.url, {}, '?tree=1&since=0')
+    cleanups.push(() => oldPage.close(), () => watch.close())
+    expect(frameOf(await oldPage.next())).toMatchObject({ version: 1, files: ['old.js'] })
+    expect(frameOf(await watch.next())).toMatchObject({ version: 1, files: ['new.js'] })
+    first.send(sessionFrame('test.old', {}))
+    const oldCursor = await oldPage.next()
+    second.send(sessionFrame('test.cursor', {}))
+    const cursor = await watch.next()
+    second.send(sessionFrame('test.missed', {}))
+    const missed = await watch.next()
+
+    const resumed = await openSse(second.url, { 'Last-Event-ID': cursor.id }, '?tree=1&since=1')
+    cleanups.push(() => resumed.close())
+    expect((await resumed.next()).id).toBe(missed.id)
+    second.send(sessionFrame('test.live', {}))
+    const live = await watch.next()
+    expect((await resumed.next()).id).toBe(live.id)
+    expect(resumed.events).toEqual([])
+
+    const reset = await openSse(second.url, { 'Last-Event-ID': oldCursor.id }, '?tree=1&since=1')
+    cleanups.push(() => reset.close())
+    expect((await reset.next()).event).toBe('reset')
+    expect((await reset.next()).id).toBe(cursor.id)
+    expect((await reset.next()).id).toBe(missed.id)
+    expect((await reset.next()).id).toBe(live.id)
+    const tree = await reset.next(() => true, 1000)
+    expect(tree.event).toBe('tree')
+    expect(frameOf(tree)).toMatchObject({ full: true, version: 1, files: ['new.js'] })
+    second.send(sessionFrame('test.after-reset', {}))
+    expect(frameOf(await reset.next()).type).toBe('test.after-reset')
+    expect(reset.events).toEqual([])
+  })
+
   it('serializes and encodes each tree shape once across clients on the same version', async () => {
     const tree = { root: 'project', files: ['src/a.js'], created: [] }
     const { url } = await sourceBridge(SESSION_AGENT, { initialTree: tree, readTree: async () => tree })
