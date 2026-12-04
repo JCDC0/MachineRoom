@@ -18,7 +18,7 @@ const MEASURED_MS = {
   'layoutRing (cold)': 5,
   'layoutRing (warm)': 5,
   'pipeline, Hermes read or shell line (mean)': 2.7,
-  'pipeline, Hermes read or shell line (worst)': 9,
+  'pipeline, Hermes read or shell line (worst median CPU time)': 9,
   packTree: 48,
 }
 

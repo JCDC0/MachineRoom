@@ -2479,7 +2479,9 @@ describe('a brief run record', { timeout: 30000 }, () => {
       return
     }
     const base = makeTempDir('machine-room-brief-record-')
-    const lane = join(checkoutRoot(), '.worktrees', `p328-brief-${process.pid}`)
+    const worktrees = join(checkoutRoot(), '.worktrees')
+    const repo = realpathSync.native(REPO_ROOT)
+    const lane = join(dirname(repo) === worktrees ? repo : worktrees, `p328-brief-${process.pid}`)
     const runs = join(base, 'runs')
     const indexPath = join(RECORDINGS, 'index.json')
     const recordingsExisted = existsSync(RECORDINGS)
@@ -3413,7 +3415,8 @@ describe('run-lane session attribution', () => {
       "console.error('\\u001b[36mSession: 20261126_123456_a1b2c3\\u001b[0m')",
     ]],
     ['hermes', '20261126_123456_d1e2f3', [
-      "const db = new DatabaseSync(join(process.env.HERMES_HOME, 'state.db'))",
+      "db = new DatabaseSync(join(process.env.HERMES_HOME, 'state.db'))",
+      "db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0')",
       "db.exec('CREATE TABLE sessions (id TEXT, cwd TEXT, started_at REAL, parent_session_id TEXT)')",
       "const add = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)')",
       'const now = Date.now() / 1000',
@@ -3421,7 +3424,6 @@ describe('run-lane session attribution', () => {
       "add.run('20261126_123456_d1e2f3', process.cwd(), now, null)",
       "add.run('other-worktree-session', join(process.cwd(), 'other'), now + 1, null)",
       "add.run('child-session', process.cwd(), now + 1, '20261126_123456_d1e2f3')",
-      'db.close()',
     ]],
   ])('saves the %s session %s in the sidecar while the harness is still running', async (harness, id, output) => {
     const folder = makeTempDir('mr-lane-session-id-')
@@ -3434,15 +3436,18 @@ describe('run-lane session attribution', () => {
       "import { readFileSync } from 'node:fs'",
       "import { join } from 'node:path'",
       "import { DatabaseSync } from 'node:sqlite'",
+      'let db',
       ...output,
       `const file = ${JSON.stringify(metaPath)}`,
       'for (let attempt = 0; attempt < 100; attempt += 1) {',
       "  if (JSON.parse(readFileSync(file, 'utf8')).sessionId) {",
+      '    db?.close()',
       "    console.log('The sidecar has the session id.')",
       '    process.exit(0)',
       '  }',
       '  await new Promise((done) => setTimeout(done, 50))',
       '}',
+      'db?.close()',
       'process.exit(1)',
       '',
     ].join('\n'))

@@ -680,19 +680,38 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
 
   it('keeps each interrupt sender on its own continuation record across multiple senders', async () => {
     const tmp = tempDir('mr-interrupt-senders-')
-    const callsFile = join(tmp, 'calls.jsonl')
     const releaseFile = join(tmp, 'release')
+    const callPath = (lane, number) => join(tmp, `${lane}-${number}.json`)
+    const readCall = (lane, number) => {
+      const path = callPath(lane, number)
+      return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+    }
+    const activeCall = (lane, number) => {
+      const call = readCall(lane, number)
+      if (!call) return null
+      try {
+        const lock = JSON.parse(readFileSync(join(rig.runs, `${lane}.lock`), 'utf8'))
+        return lock.child === call.pid && lock.startedAt && lock.log ? call : null
+      } catch (error) {
+        if (error?.code === 'ENOENT' || error instanceof SyntaxError) return null
+        throw error
+      }
+    }
     const script = [
-      "const { appendFileSync, existsSync, readFileSync } = require('node:fs')",
-      `const callsFile = ${JSON.stringify(callsFile)}`,
+      "const { existsSync, renameSync, writeFileSync } = require('node:fs')",
+      "const { join } = require('node:path')",
+      `const tmp = ${JSON.stringify(tmp)}`,
       `const releaseFile = ${JSON.stringify(releaseFile)}`,
       "const args = process.argv.slice(2)",
       "const titleIndex = args.indexOf('--title')",
       "const title = titleIndex !== -1 ? args[titleIndex + 1] : ''",
       "const lane = title.startsWith('helper-') ? 'helper' : 'opencode'",
-      "const existing = existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split(/\\r?\\n/).filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.lane === lane).length : 0",
-      "const callNumber = existing + 1",
-      "appendFileSync(callsFile, JSON.stringify({ lane, callNumber, ticket: process.env.MACHINEROOM_LANE_TICKET ?? '' }) + '\\n')",
+      'const callPath = (number) => join(tmp, `${lane}-${number}.json`)',
+      'let callNumber = 1',
+      'while (existsSync(callPath(callNumber))) callNumber += 1',
+      'const staging = `${callPath(callNumber)}.tmp`',
+      "writeFileSync(staging, JSON.stringify({ pid: process.pid, ticket: process.env.MACHINEROOM_LANE_TICKET ?? '' }))",
+      'renameSync(staging, callPath(callNumber))',
       "async function run() {",
       "  if (!(lane === 'opencode' && callNumber === 3)) {",
       "    while (!existsSync(releaseFile)) await new Promise((done) => setTimeout(done, 25))",
@@ -717,15 +736,14 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
 
     try {
       expect((await pagePost(rig.url, '/api/control/runs', { lane: 'opencode', task: 'Main task.', worktree: true, confirmed: true })).status).toBe(202)
-      expect((await pagePost(rig.url, '/api/control/runs', { lane: 'helper', task: 'Helper task.', worktree: true, confirmed: true })).status).toBe(202)
-
-      await waitFor(() => readLines(callsFile).find((line) => line.lane === 'opencode' && line.callNumber === 1), {
+      await waitFor(() => activeCall('opencode', 1), {
         timeoutMs: CLI_WAIT_MS,
-        what: 'opencode call 1',
+        what: 'the runner to register opencode call 1',
       })
-      const helperCall = await waitFor(() => readLines(callsFile).find((line) => line.lane === 'helper' && line.callNumber === 1), {
+      expect((await pagePost(rig.url, '/api/control/runs', { lane: 'helper', task: 'Helper task.', worktree: true, confirmed: true })).status).toBe(202)
+      const helperCall = await waitFor(() => activeCall('helper', 1), {
         timeoutMs: CLI_WAIT_MS,
-        what: 'helper call 1',
+        what: 'the runner to register helper call 1',
       })
 
       expect(
@@ -739,9 +757,9 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
         ).status
       ).toBe(202)
 
-      await waitFor(() => readLines(callsFile).find((line) => line.lane === 'opencode' && line.callNumber === 2), {
+      await waitFor(() => activeCall('opencode', 2), {
         timeoutMs: CONTINUATION_WAIT_MS,
-        what: 'opencode call 2',
+        what: 'the runner to register opencode call 2',
       })
 
       const firstRecordRaw = await waitFor(
@@ -762,7 +780,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       })
       expect(fromHelper.status).toBe(202)
 
-      await waitFor(() => readLines(callsFile).find((line) => line.lane === 'opencode' && line.callNumber === 3), {
+      await waitFor(() => readCall('opencode', 3), {
         timeoutMs: CONTINUATION_WAIT_MS,
         what: 'opencode call 3',
       })

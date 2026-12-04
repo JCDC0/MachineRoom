@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Make the archive swap test detect the swap, use WAL for live Hermes session lookup, repeat the scale probe timing, and wait for lane registration before interrupting (P866).
 - Scan new SSE chunks for event boundaries so the oversized legacy reconnect test passes on Linux (P865).
 - A Codex lane with `cli.network: true` runs its workspace-write sandbox with network on, so Codex lanes on Linux can run the bridge tests; Plan and Bypass are unchanged.
 - `bin/machineroom.mjs` is executable in git, so `machineroom` works after `npm link` on Linux, where npm links the file itself instead of making a Windows `.cmd` shim.

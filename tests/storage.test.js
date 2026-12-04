@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { link, lstat, readdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createBridge } from '../server/index.js'
 import {
@@ -1201,18 +1201,21 @@ it('keeps the source if the verified month is swapped before verification return
   writeAgedFile(source, 'source', OLD_45_MS)
   mkdirSync(month, { recursive: true })
   mkdirSync(other, { recursive: true })
-  let checks = 0
+  const verifiedMonth = join(await realpath(archive), '2026-09')
+  let swapped = false
   const result = await applyStorageArchive({
     runsFolder: fixture.runs, projectRoot: fixture.project, days: 30, files: [name], now: () => NOW_MS,
     realpathFn: async (path) => {
       const resolved = await realpath(path)
-      if (path === month && ++checks === 1) {
+      if (relative(verifiedMonth, path) === '' && !swapped) {
         renameSync(month, join(fixture.base, 'saved-month'))
         symlinkSync(other, month, process.platform === 'win32' ? 'junction' : 'dir')
+        swapped = true
       }
       return resolved
     },
   })
+  expect(swapped).toBe(true)
   expect(result.count).toBe(0)
   expect(result.skipped[0].reason).toBe(ARCHIVE_CHANGED_REASON)
   expect(existsSync(source)).toBe(true)
