@@ -34,6 +34,8 @@ nvm install
 nvm alias default 24
 ```
 
+nvm keeps `npm link` per Node version, so run `npm link` again after you switch to another one.
+
 Then from any project folder:
 
 ```

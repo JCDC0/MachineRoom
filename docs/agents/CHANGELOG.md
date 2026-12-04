@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `bin/machineroom.mjs` is executable in git, so `machineroom` works after `npm link` on Linux, where npm links the file itself instead of making a Windows `.cmd` shim.
 - Run on Linux Mint: the doctor and a check before `npm run dev`, `build`, `test` and `serve` name a Node older than 24 and how to install Node 24 with nvm, `.npmrc` sets `engine-strict`, and the README says Mint 22's apt Node 18 is too old.
 - The credential store lock waits up to 2 seconds for another writer and clears a lock older than 30 seconds, so a bridge that died mid-write cannot block every later key save; a busy store refuses with `EBUSY` (P862 review fix).
 - Keep Family Tree orchestrator rows and source read errors current (review 94 Findings 7 and 8; task P864).
