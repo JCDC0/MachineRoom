@@ -206,10 +206,9 @@ describe('Quick setup rollback with another writer', () => {
     if (use === 'rewritten by saveKeys') family.saveKeys(runsFolder, family.readKeys(runsFolder))
     if (use === 'value changed') {
       const file = join(runsFolder, 'keys.json')
-      const store = JSON.parse(readFileSync(file, 'utf8'))
-      const keys = store.keys ?? store
+      const keys = JSON.parse(readFileSync(file, 'utf8'))
       keys.OpenRouter = otherKey
-      writeFileSync(file, JSON.stringify(store))
+      writeFileSync(file, JSON.stringify(keys))
     }
     await vi.advanceTimersByTimeAsync(500)
     const keys = family.readKeys(runsFolder)
@@ -235,13 +234,24 @@ describe('Quick setup rollback with another writer', () => {
 
   it('does not schedule cleanup when the slot has lost its write mark', async () => {
     const { runsFolder, key, answers } = await failQuickSave({
-      beforeFailure(folder, value) {
-        writeFileSync(join(folder, 'keys.json'), JSON.stringify({ OpenRouter: value }))
+      beforeFailure(folder) {
+        writeFileSync(join(folder, '.keys-marks.json'), '{}')
       },
     })
     expect(answers).toEqual([{ status: 500, body: { error: 'The endpoint could not be saved. The new key slot was left in place.' } }])
     expect(vi.getTimerCount()).toBe(0)
     expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
+  })
+
+  it('keeps keys.json a plain name to value map and holds no value in the marks', () => {
+    const runsFolder = makeTempDir('quick-marks-format-')
+    folders.push(runsFolder)
+    const key = ['plain', 'format', 'value'].join('-')
+    family.writeKey(runsFolder, 'OpenRouter', key)
+    expect(JSON.parse(readFileSync(join(runsFolder, 'keys.json'), 'utf8'))).toEqual({ OpenRouter: key })
+    const marks = readFileSync(join(runsFolder, '.keys-marks.json'), 'utf8')
+    expect(Object.keys(JSON.parse(marks))).toEqual(['OpenRouter'])
+    expect(marks).not.toContain(key)
   })
 
   it('does not overwrite a default slot the key writer already filled', async () => {

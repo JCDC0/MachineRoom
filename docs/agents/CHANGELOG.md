@@ -5,7 +5,7 @@
 - Keep Hermes lane session attribution clear when database matches are ambiguous (P873). The session id in Hermes' own usage report for the run is still recorded, since it is not a database guess (P873 review fix).
 
 - Send the full tree after a legacy reset with a bare version (P872).
-- Restore the previous endpoint when Quick setup cannot save a reused key, and limit cleanup retries to slots the failed setup still owns (P874).
+- Restore the previous endpoint when Quick setup cannot save a reused key, and limit cleanup retries to slots the failed setup still owns (P874). The write marks live in `.keys-marks.json`, so `keys.json` stays the plain name to value map that older bridges read (P874 review fix).
 
 - Keep Family Tree setup edits separate from outside changes, including permission mode (P871).
 

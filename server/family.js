@@ -266,10 +266,13 @@ export function readKeys(runsFolder, { strict = false } = {}) {
   return parseKeyMap(readJsonFile(keysFileFor(runsFolder), strict), strict)
 }
 
+function keyMarksFileFor(runsFolder) {
+  return join(runsFolder, '.keys-marks.json')
+}
+
 export function readKeyStore(runsFolder) {
-  const parsed = readJsonFile(keysFileFor(runsFolder), true)
-  const keys = parseKeyMap(parsed, true)
-  const writeMarks = parseKeyMap(parsed?.keys && parsed.writeMarks, false)
+  const keys = readKeys(runsFolder, { strict: true })
+  const writeMarks = parseKeyMap(readJsonFile(keyMarksFileFor(runsFolder), false), false)
   return { keys, writeMarks }
 }
 
@@ -285,8 +288,9 @@ export function saveKeys(runsFolder, keys, { rename = renameSync, writtenSlots }
   }
   const file = keysFileFor(runsFolder)
   mkdirSync(dirname(file), { recursive: true })
-  const content = `${JSON.stringify({ keys, writeMarks }, null, 2)}\n`
-  writeFileAtomic(file, content, { rename, mode: 0o600 })
+  /* Marks go first: a crash between the writes leaves a new mark on an old value, which cleanup reads as another writer's. */
+  writeFileAtomic(keyMarksFileFor(runsFolder), `${JSON.stringify(writeMarks, null, 2)}\n`, { rename, mode: 0o600 })
+  writeFileAtomic(file, `${JSON.stringify(keys, null, 2)}\n`, { rename, mode: 0o600 })
   return writeMarks
 }
 
