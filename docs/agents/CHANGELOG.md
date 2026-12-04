@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Send the full tree after a legacy reset with a bare version (P872).
+
 - Keep Family Tree setup edits separate from outside changes, including permission mode (P871).
 
 - Keep Codex network access on the configured lane, ship and check the Node preflight, and name the scale probe median worst statistic (P870).

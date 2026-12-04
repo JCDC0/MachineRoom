@@ -2325,7 +2325,9 @@ export function createBridge(options = {}) {
         replayBytes -= bytes
       }
       if (orderedTrees) writeTree(res, since)
-      else if (wantsTree && !wantsTreeFetch && lastTree && (sinceText !== null || lastEventId)) writeTree(res, since)
+      else if (wantsTree && !wantsTreeFetch && lastTree && (sinceText !== null || lastEventId)) {
+        writeTree(res, reset && /^\d+$/.test(sinceText ?? '') ? null : since)
+      }
 
       if (sseWriter.isDropped(res)) return
 
