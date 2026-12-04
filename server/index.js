@@ -2312,7 +2312,7 @@ export function createBridge(options = {}) {
           replayBytes += bytes
         }
       }
-      let since = treeSinceVersion(sinceText, treeStart)
+      let since = reset && /^\d+$/.test(sinceText ?? '') ? null : treeSinceVersion(sinceText, treeStart)
       if (!orderedTrees && wantsTreeFetch && lastTree && (sinceText !== null || reset)) {
         writeTree(res, since, treeVersion, replayBytes)
       }
@@ -2326,7 +2326,7 @@ export function createBridge(options = {}) {
       }
       if (orderedTrees) writeTree(res, since)
       else if (wantsTree && !wantsTreeFetch && lastTree && (sinceText !== null || lastEventId)) {
-        writeTree(res, reset && /^\d+$/.test(sinceText ?? '') ? null : since)
+        writeTree(res, since)
       }
 
       if (sseWriter.isDropped(res)) return

@@ -3475,7 +3475,7 @@ describe('run-lane session attribution', () => {
       "add.run('other-worktree-session', join(process.cwd(), 'other'), now + 1, null)",
       "add.run('child-session', process.cwd(), now + 1, '20261126_123456_d1e2f3')",
     ]],
-  ])('saves the %s session %s in the sidecar while the harness is still running', async (harness, id, output) => {
+  ])('records the %s session %s at the right time', async (harness, id, output) => {
     const folder = makeTempDir('mr-lane-session-id-')
     const name = `${harness}-test-run`
     const metaPath = join(folder, `${name}.meta.json`)
@@ -3489,6 +3489,13 @@ describe('run-lane session attribution', () => {
       'let db',
       ...output,
       `const file = ${JSON.stringify(metaPath)}`,
+      ...(output.some((line) => line.includes('journal_mode = WAL')) ? [
+        'await new Promise((done) => setTimeout(done, 1300))',
+        "if (JSON.parse(readFileSync(file, 'utf8')).sessionId) process.exit(1)",
+        "console.log('The database candidate is tentative.')",
+        'db.close()',
+        'process.exit(0)',
+      ] : []),
       'for (let attempt = 0; attempt < 100; attempt += 1) {',
       "  if (JSON.parse(readFileSync(file, 'utf8')).sessionId) {",
       '    db?.close()',
@@ -3515,7 +3522,47 @@ describe('run-lane session attribution', () => {
         project: folder, task: prompt, usageFile: join(folder, `${name}.usage.json`),
       })
       expect(JSON.parse(readFileSync(metaPath, 'utf8'))).toMatchObject({ harness, sessionId: id })
-      expect(readFileSync(logPath, 'utf8')).toContain('The sidecar has the session id.')
+      expect(readFileSync(logPath, 'utf8')).toContain(output.some((line) => line.includes('journal_mode = WAL'))
+        ? 'The database candidate is tentative.' : 'The sidecar has the session id.')
+    } finally {
+      command.mockRestore()
+      vi.unstubAllEnvs()
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it.each([false, true])('does not claim a changed database candidate (replace: %s)', async (replace) => {
+    const folder = makeTempDir('mr-lane-tentative-')
+    const name = 'hermes-tentative-run'
+    const hermesHome = join(folder, 'hermes')
+    const script = join(folder, 'fake-harness.mjs')
+    mkdirSync(hermesHome)
+    writeFileSync(script, [
+      "import { join } from 'node:path'",
+      "import { readFileSync } from 'node:fs'",
+      "import { DatabaseSync } from 'node:sqlite'",
+      "const db = new DatabaseSync(join(process.env.HERMES_HOME, 'state.db'))",
+      "db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0')",
+      "db.exec('CREATE TABLE sessions (id TEXT, cwd TEXT, started_at REAL, parent_session_id TEXT)')",
+      "const add = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)')",
+      "add.run('unrelated-session', process.cwd(), Date.now() / 1000, null)",
+      'await new Promise((done) => setTimeout(done, 1300))',
+      ...(!replace ? [`if (JSON.parse(readFileSync(${JSON.stringify(join(folder, `${name}.meta.json`))}, 'utf8')).sessionId) process.exit(1)`] : []),
+      ...(replace ? ["db.exec('DELETE FROM sessions')"] : []),
+      "add.run('lane-session', process.cwd(), Date.now() / 1000, null)",
+      'db.close()',
+    ].join('\n'))
+    const command = vi.spyOn(harnessByKey.hermes, 'command').mockReturnValue({ file: process.execPath, args: [script], cwd: folder })
+    vi.stubEnv('MACHINEROOM_RUNS', folder)
+    vi.stubEnv('HERMES_HOME', hermesHome)
+    try {
+      const lane = { name: 'hermes', worktree: folder, cli: { harness: 'hermes', bin: process.execPath } }
+      const result = await startLane({
+        options: { lane: 'hermes', minutes: 1 }, lane, lanes: { hermes: lane }, wanted: [], prompt, name,
+        logPath: join(folder, `${name}.log`), project: folder, task: prompt, usageFile: join(folder, `${name}.usage.json`),
+      })
+      expect(result.code).toBe(0)
+      expect(JSON.parse(readFileSync(join(folder, `${name}.meta.json`), 'utf8')).sessionId).toBeUndefined()
     } finally {
       command.mockRestore()
       vi.unstubAllEnvs()
