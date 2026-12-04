@@ -742,6 +742,46 @@ describe('POST /api/endpoints/quick', () => {
     expect(readEndpoints(runsDir)).toEqual(original)
   })
 
+  it('restores the previous endpoint when saving its reused key fails', async () => {
+    const runsDir = makeTempDir('mr-quick-reused-key-')
+    cleanups.push(async () => removeTempDir(runsDir))
+    const oldKey = ['original', 'private', 'value'].join('-')
+    const newKey = ['replacement', 'private', 'value'].join('-')
+    saveEndpoints(runsDir, [endpointBody({
+      name: 'OpenRouter', provider: 'Custom', baseUrl: 'https://openrouter.ai/older/v1',
+    })])
+    saveKeys(runsDir, { openrouter: oldKey })
+    const endpointFile = join(runsDir, 'endpoints.json')
+    const original = readFileSync(endpointFile, 'utf8')
+    const actualSaveKeys = family.saveKeys
+    const save = vi.spyOn(family, 'saveKeys').mockImplementation((folder, keys, options) => {
+      return actualSaveKeys(folder, keys, {
+        ...options,
+        rename() { throw new Error('save failed') },
+      })
+    })
+    const answers = []
+    const fetchImpl = vi.fn()
+    const api = createEndpointsApi({
+      runsFolder: runsDir,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
+      fetchImpl,
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      save.mockRestore()
+    }
+    expect(answers).toEqual([{ status: 500, body: { error: 'The Direct API key could not be saved.' } }])
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(readKeys(runsDir)).toEqual({ openrouter: oldKey })
+    expect(readFileSync(endpointFile, 'utf8')).toBe(original)
+  })
+
   it('returns the saved endpoint when the model save cannot read the endpoint list', async () => {
     const runsDir = makeTempDir('mr-quick-model-read-')
     cleanups.push(async () => removeTempDir(runsDir))

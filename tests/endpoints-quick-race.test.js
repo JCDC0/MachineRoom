@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, renameSync, rmdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createEndpointsApi, readEndpoints, saveEndpoints } from '../server/endpoints.js'
@@ -18,6 +18,44 @@ const request = { method: 'POST', headers: { origin: 'http://localhost' } }
 const quickUrl = new URL('http://localhost/api/endpoints/quick')
 const endpointUrl = new URL('http://localhost/api/endpoints')
 const busyAnswer = { status: 503, body: { error: 'The key store is busy. Try again.' } }
+
+async function failQuickSave({ beforeFailure = () => {} } = {}) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const runsFolder = makeTempDir('quick-rollback-retry-')
+  folders.push(runsFolder)
+  const key = ['failed', 'setup', 'value'].join('-')
+  saveEndpoints(runsFolder, [])
+  const file = join(runsFolder, 'endpoints.json')
+  const original = join(runsFolder, 'saved-endpoints.json')
+  const actualWrite = family.writeFileAtomic
+  const spy = vi.spyOn(family, 'writeFileAtomic').mockImplementation((path, ...args) => {
+    if (path === file) {
+      renameSync(file, original)
+      mkdirSync(file)
+      beforeFailure(runsFolder, key)
+      throw new Error('save failed')
+    }
+    return actualWrite(path, ...args)
+  })
+  const answers = []
+  const api = createEndpointsApi({
+    runsFolder,
+    sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+    readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
+  })
+  try {
+    await api.handle(request, {}, quickUrl)
+  } finally {
+    spy.mockRestore()
+  }
+  return {
+    runsFolder, key, answers,
+    restoreEndpoints() {
+      rmdirSync(file)
+      renameSync(original, file)
+    },
+  }
+}
 
 describe('quick connect during endpoint edits', () => {
   it.each(['added', 'changed', 'deleted'])('keeps an endpoint %s while models load', async (change) => {
@@ -73,7 +111,7 @@ describe('Quick setup rollback with another writer', () => {
     })
     const actualSave = family.saveKeys
     let child
-    vi.spyOn(family, 'saveKeys').mockImplementation((folder, keys) => {
+    vi.spyOn(family, 'saveKeys').mockImplementation((folder, keys, options) => {
       if (!Object.hasOwn(keys, 'OpenRouter')) {
         child = spawnSync(process.execPath, ['--input-type=module', '-e', `
           import { createEndpointsApi } from './server/endpoints.js'
@@ -100,7 +138,7 @@ describe('Quick setup rollback with another writer', () => {
           process.stdout.write(JSON.stringify(answers))
         `, runsFolder], { encoding: 'utf8', timeout: 15000 })
       }
-      actualSave(folder, keys)
+      return actualSave(folder, keys, options)
     })
     const answers = []
     const api = createEndpointsApi({
@@ -144,37 +182,15 @@ describe('Quick setup rollback with another writer', () => {
     expect(readEndpoints(runsFolder).map(({ models }) => models)).toEqual(phase === 'endpoint' ? [] : [[]])
   })
 
-  it.each(['unused', 'endpoint', 'search', 'rewritten'])('rechecks a deferred slot after it was left %s', async (use) => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const runsFolder = makeTempDir('quick-rollback-retry-')
-    folders.push(runsFolder)
-    const key = ['failed', 'setup', 'value'].join('-')
-    saveEndpoints(runsFolder, [])
-    const file = join(runsFolder, 'endpoints.json')
-    const original = join(runsFolder, 'saved-endpoints.json')
-    const actualWrite = family.writeFileAtomic
-    const spy = vi.spyOn(family, 'writeFileAtomic').mockImplementation((path, ...args) => {
-      if (path === file) {
-        renameSync(file, original)
-        mkdirSync(file)
-        throw new Error('save failed')
-      }
-      return actualWrite(path, ...args)
-    })
-    const answers = []
-    const api = createEndpointsApi({
-      runsFolder,
-      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
-      readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
-    })
-    await api.handle(request, {}, quickUrl)
-    spy.mockRestore()
+  it.each(['unused', 'endpoint', 'search', 'rewritten by writeKey', 'rewritten by saveKeys', 'value changed'])('rechecks a deferred slot after it was left %s', async (use) => {
+    const { runsFolder, key, answers, restoreEndpoints } = await failQuickSave()
     expect(answers).toEqual([{ status: 500, body: { error: 'The endpoint could not be saved. The new key slot was left in place for a cleanup retry.' } }])
     expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
     await vi.advanceTimersByTimeAsync(250)
     expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
-    rmdirSync(file)
-    renameSync(original, file)
+    restoreEndpoints()
+    const otherKey = ['other', 'slot', 'value'].join('-')
+    family.writeKey(runsFolder, 'Other', otherKey)
     if (use === 'endpoint') {
       const second = createEndpointsApi({
         runsFolder,
@@ -186,11 +202,46 @@ describe('Quick setup rollback with another writer', () => {
       await second.handle(request, {}, endpointUrl)
     }
     if (use === 'search') writeSearchChoice(runsFolder, { provider: 'tavily', keyName: 'OpenRouter' })
-    if (use === 'rewritten') family.writeKey(runsFolder, 'OpenRouter', key)
+    if (use === 'rewritten by writeKey') family.writeKey(runsFolder, 'OpenRouter', key)
+    if (use === 'rewritten by saveKeys') family.saveKeys(runsFolder, family.readKeys(runsFolder))
+    if (use === 'value changed') {
+      const file = join(runsFolder, 'keys.json')
+      const store = JSON.parse(readFileSync(file, 'utf8'))
+      const keys = store.keys ?? store
+      keys.OpenRouter = otherKey
+      writeFileSync(file, JSON.stringify(store))
+    }
     await vi.advanceTimersByTimeAsync(500)
-    expect(family.readKeys(runsFolder).OpenRouter).toBe(use === 'unused' ? undefined : key)
+    const keys = family.readKeys(runsFolder)
+    expect(keys.Other).toBe(otherKey)
+    expect(keys.OpenRouter).toBe(use === 'unused' ? undefined : use === 'value changed' ? otherKey : key)
     expect(vi.getTimerCount()).toBe(0)
     expect(existsSync(join(runsFolder, '.credential-store.lock'))).toBe(false)
+  })
+
+  it('stops deferred cleanup after at most ten retries when the endpoint store stays unreadable', async () => {
+    const { runsFolder, key, answers } = await failQuickSave()
+    expect(answers[0].body.error).toContain('cleanup retry')
+    const lock = vi.spyOn(family, 'withCredentialStoreLock')
+    expect(vi.getTimerCount()).toBe(1)
+    for (let attempt = 0; attempt < 10 && vi.getTimerCount(); attempt++) {
+      await vi.advanceTimersToNextTimerAsync()
+    }
+    expect(lock.mock.calls.length).toBeGreaterThan(0)
+    expect(lock.mock.calls.length).toBeLessThanOrEqual(10)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
+  })
+
+  it('does not schedule cleanup when the slot has lost its write mark', async () => {
+    const { runsFolder, key, answers } = await failQuickSave({
+      beforeFailure(folder, value) {
+        writeFileSync(join(folder, 'keys.json'), JSON.stringify({ OpenRouter: value }))
+      },
+    })
+    expect(answers).toEqual([{ status: 500, body: { error: 'The endpoint could not be saved. The new key slot was left in place.' } }])
+    expect(vi.getTimerCount()).toBe(0)
+    expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
   })
 
   it('does not overwrite a default slot the key writer already filled', async () => {
