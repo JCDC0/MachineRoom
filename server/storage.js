@@ -946,9 +946,11 @@ function archiveMarker(runsDir, key) {
   return join(runsDir, `.archive-pending-${key}.json`)
 }
 
-function archiveOwnerGone(owner) {
-  const match = /^([1-9]\d*)-\d+-[a-f\d-]{36}$/.exec(owner)
-  if (!match) return false
+export const ARCHIVE_CLAIM_ORPHAN_MS = 30 * 60 * 1000
+
+function archiveOwnerGone(owner, now = Date.now()) {
+  const match = /^([1-9]\d*)-(\d+)-[a-f\d-]{36}$/.exec(owner)
+  if (!match || now - Number(match[2]) > ARCHIVE_CLAIM_ORPHAN_MS) return true
   try {
     process.kill(Number(match[1]), 0)
     return false

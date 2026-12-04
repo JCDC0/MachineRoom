@@ -17,6 +17,7 @@ import {
   ORIGIN_PROBLEM,
   STAT_CONCURRENCY,
   applyStorageArchive,
+  ARCHIVE_CLAIM_ORPHAN_MS,
   measureDirectoryBytes,
   measureStorage,
   moveFileSafe,
@@ -1369,6 +1370,18 @@ it('finds an interrupted hard link before the existing destination can hide the 
   expect(readFileSync(destination, 'utf8')).toBe('original')
   expect(lstatSync(destination).nlink).toBe(1)
   expect(markers()).toEqual([])
+})
+
+it('takes over a claim whose owner started past the orphan age even when its pid is alive', async () => {
+  const fixture = buildSyntheticFixture()
+  const name = 'agy-20260910-100000-003.log'
+  writeAgedFile(join(fixture.runs, name), 'source', OLD_45_MS)
+  const claim = join(fixture.runs, `.archive-claim-${createHash('sha256').update(name).digest('hex')}`)
+  mkdirSync(claim)
+  writeFileSync(join(claim, `${process.pid}-${Date.now() - ARCHIVE_CLAIM_ORPHAN_MS - 1000}-aabbccdd-1234-4000-8000-aabbccddeeff`), '')
+  const result = await applyStorageArchive({ runsFolder: fixture.runs, projectRoot: fixture.project, days: 30, files: [name], now: () => NOW_MS })
+  expect(result.count).toBe(1)
+  expect(existsSync(claim)).toBe(false)
 })
 
 it('keeps the source and clears the pending record when the holding folder is removed', async () => {

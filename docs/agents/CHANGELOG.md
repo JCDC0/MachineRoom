@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Give each archive file one owner through publication and recovery. Find interrupted links before the preview hides them, and say what to check when a publication is missing or its source was replaced (P876).
+- Give each archive file one owner through publication and recovery. Find interrupted links before the preview hides them, and say what to check when a publication is missing or its source was replaced (P876). A claim whose owner started more than 30 minutes ago is taken over even when its process id is alive, so a reused process id cannot block a file for good (P876 review fix).
 
 - Keep Hermes lane session attribution clear when database matches are ambiguous (P873). The session id in Hermes' own usage report for the run is still recorded, since it is not a database guess (P873 review fix).
 
