@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { link, lstat, readdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -1248,7 +1249,6 @@ it('removes the created link from a renamed month before a retry', async () => {
   expect(existsSync(join(renamed, name))).toBe(false)
 })
 
-
 it('cleans an uncertain publication moved beside the archive before retrying', async () => {
   const fixture = buildSyntheticFixture()
   const name = 'agy-20260910-100000-001.log'
@@ -1275,4 +1275,17 @@ it('cleans an uncertain publication moved beside the archive before retrying', a
   expect(readFileSync(join(month, name), 'utf8')).toBe('source')
   expect(existsSync(join(holding, name))).toBe(false)
   expect(readdirSync(fixture.runs).filter((entry) => entry.startsWith('.archive-pending-'))).toEqual([])
+})
+
+it('archives after a crash left a pending marker with no publication', async () => {
+  const fixture = buildSyntheticFixture()
+  const name = 'agy-20260910-100000-002.log'
+  const source = join(fixture.runs, name)
+  writeAgedFile(source, 'source', OLD_45_MS)
+  const marker = join(fixture.runs, `.archive-pending-${createHash('sha256').update(source).digest('hex')}.json`)
+  writeFileSync(marker, '{}')
+  const result = await applyStorageArchive({ runsFolder: fixture.runs, projectRoot: fixture.project, days: 30, files: [name], now: () => NOW_MS })
+  expect(result.count).toBe(1)
+  expect(existsSync(marker)).toBe(false)
+  expect(readFileSync(join(fixture.runs, 'archive', '2026-09', name), 'utf8')).toBe('source')
 })

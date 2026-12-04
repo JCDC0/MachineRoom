@@ -918,7 +918,11 @@ async function clearUncertainPublication(marker, source, runsDir, realArchiveDir
     record = JSON.parse(await readFile(marker, 'utf8'))
   } catch (error) {
     if (error?.code === 'ENOENT') return true
-    return false
+    record = {}
+  }
+  if (!Number.isFinite(record?.fileIno)) {
+    try { await unlink(marker) } catch (error) { if (error?.code !== 'ENOENT') return false }
+    return true
   }
   try {
     const currentSource = await lstat(source)
@@ -997,7 +1001,6 @@ export async function applyStorageArchive(options = {}) {
           attempted = true
           const dirInfo = monthIdentities.get(month)
           const record = JSON.stringify({ sourceDev: sourceInfo.dev, sourceIno: sourceInfo.ino, dirDev: dirInfo.dev, dirIno: dirInfo.ino, fileDev: created.dev, fileIno: created.ino })
-          await markerFile.truncate(0)
           await markerFile.write(record, 0, 'utf8')
         },
       })
