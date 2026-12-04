@@ -1247,3 +1247,32 @@ it('removes the created link from a renamed month before a retry', async () => {
   expect(existsSync(join(month, name))).toBe(true)
   expect(existsSync(join(renamed, name))).toBe(false)
 })
+
+
+it('cleans an uncertain publication moved beside the archive before retrying', async () => {
+  const fixture = buildSyntheticFixture()
+  const name = 'agy-20260910-100000-001.log'
+  const source = join(fixture.runs, name)
+  const month = join(fixture.runs, 'archive', '2026-09')
+  const holding = join(fixture.runs, 'holding')
+  writeAgedFile(source, 'source', OLD_45_MS)
+  const options = { runsFolder: fixture.runs, projectRoot: fixture.project, days: 30, files: [name], now: () => NOW_MS }
+  const result = await applyStorageArchive({
+    ...options,
+    linkFn: async (from, to) => {
+      await link(from, to)
+      renameSync(month, holding)
+      mkdirSync(month)
+    },
+  })
+  expect(result.count).toBe(0)
+  expect(result.skipped).toHaveLength(1)
+  expect(existsSync(source)).toBe(true)
+  expect(existsSync(join(holding, name))).toBe(true)
+  const retry = await applyStorageArchive(options)
+  expect(retry.count).toBe(1)
+  expect(existsSync(source)).toBe(false)
+  expect(readFileSync(join(month, name), 'utf8')).toBe('source')
+  expect(existsSync(join(holding, name))).toBe(false)
+  expect(readdirSync(fixture.runs).filter((entry) => entry.startsWith('.archive-pending-'))).toEqual([])
+})
