@@ -4,7 +4,7 @@
 
 - Keep Codex network access on the configured lane, ship and check the Node preflight, and name the scale probe median worst statistic (P870).
 
-- Read the web search provider and key together, keep credential locks with their live owners, and return 503 when the store is busy (P869).
+- Read the web search provider and key together, keep credential locks with their live owners, and return 503 when the store is busy (P869). A lock whose owner started more than 10 minutes ago is recovered even when its process id is alive, since Windows reuses process ids, and web search reads without the lock from a runs folder it cannot write and answers a busy store as a tool error (P869 review fix).
 - Keep uncertain archive publications safe to clean up on retry (P868). A marker that names no created file, left by a crash before the move recorded it, is cleared, so it no longer blocks that file's archive for good (P868 review fix).
 - Make the archive swap test detect the swap, read a live Hermes session only from a WAL database and a rollback-journal one after the harness exits, and wait for lane registration before interrupting (P866).
 - The scale probe warms the pipeline's index before it times Hermes and shell lines and reports the warm-up as its own load row (about 63 ms at 40,000 files), so the worst line (about 1 to 2 ms) no longer carries the one-time index build that made it miss its 90 ms budget at random (P866 review fix).

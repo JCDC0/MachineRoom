@@ -13,7 +13,7 @@ The worst row is the median of the slowest activity in each of five passes. The 
 
 ## Known limits
 
-- A credential store lock can wait up to 2 seconds per attempt (P869). The wait is synchronous, so a busy lock can hold up other requests and streams on the same bridge for that time.
+- A credential store lock can wait up to 2 seconds per attempt (P869). The wait is synchronous, so a busy lock can hold up other requests and streams on the same bridge for that time. A lock is recovered when its owner process is gone, when its owner record is unreadable and older than 30 seconds, or when its owner started more than 10 minutes ago (a reused process id). Web search from a runs folder it cannot write reads its choice and key without the lock, so a rotation in that moment can still mix them.
 
 - P502: the owner measured the 21-lane reviews list at 4.8 to 5.1 seconds before caching. On 2026-11-17 a two-lane test fixture took 280 ms on its first list and 118 ms on its cached list; this is not a 21-lane comparison.
 

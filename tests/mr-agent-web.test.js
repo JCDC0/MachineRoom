@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { webSearchTool } from '../scripts/mr-agent.mjs'
+import * as family from '../server/family.js'
 import { writeKey } from '../server/family.js'
 import * as searchSettings from '../server/search.js'
 import { writeSearchChoice } from '../server/search.js'
@@ -105,6 +106,29 @@ describe('the MachineRoom agent web tools', () => {
     expect(searchClient).toHaveBeenCalledExactlyOnceWith('machineroom', { choice, key: searchKey })
     expect(readChoice(runs).provider).toBe('brave')
     expect(outcome).toEqual({ text: 'Found it.', isError: false })
+  })
+
+  it('reads the search choice without the lock when the runs folder is read-only', async () => {
+    const runs = tempDir('mr-agent-search-readonly-')
+    const key = ['read', 'only', 'value'].join('-')
+    const choice = { provider: 'tavily', url: '', keyName: 'shared' }
+    writeSearchChoice(runs, choice)
+    writeKey(runs, 'shared', key)
+    vi.spyOn(family, 'withCredentialStoreLock').mockImplementation(() => {
+      throw Object.assign(new Error('denied'), { code: 'EPERM' })
+    })
+    const searchClient = vi.spyOn(searchSettings, 'searchWeb').mockImplementation(async () => ({ text: 'Found it.' }))
+    const outcome = await webSearchTool({ query: 'machineroom' }, { runsFolder: runs })
+    expect(searchClient).toHaveBeenCalledExactlyOnceWith('machineroom', { choice, key })
+    expect(outcome).toEqual({ text: 'Found it.', isError: false })
+  })
+
+  it('answers a busy key store as a tool error', async () => {
+    const runs = tempDir('mr-agent-search-busy-')
+    vi.spyOn(family, 'withCredentialStoreLock').mockImplementation(() => {
+      throw Object.assign(new Error('The key store is busy. Try again.'), { code: 'EBUSY' })
+    })
+    expect(await webSearchTool({ query: 'machineroom' }, { runsFolder: runs })).toEqual({ text: 'The key store is busy. Try again.', isError: true })
   })
 
   it('calls web_search through the saved provider and returns the result', async () => {

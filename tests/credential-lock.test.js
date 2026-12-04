@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { CREDENTIAL_LOCK_STALE_MS, CREDENTIAL_LOCK_WAIT_MS, keyFromFile, withCredentialStoreLock, writeKey } from '../server/family.js'
+import { CREDENTIAL_LOCK_ORPHAN_MS, CREDENTIAL_LOCK_STALE_MS, CREDENTIAL_LOCK_WAIT_MS, keyFromFile, withCredentialStoreLock, writeKey } from '../server/family.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -87,6 +87,14 @@ it('keeps a live owner past the stale age', () => {
   expect(() => writeKey(folder, 'demo', value)).toThrow(busy)
   expect(fs.existsSync(record)).toBe(true)
   expect(keyFromFile(folder, 'demo')).toBe('')
+})
+
+it('recovers a lock whose owner pid was reused long after it started', () => {
+  const folder = tempFolder()
+  const record = putOwner(lockOf(folder), process.pid, Date.now() - CREDENTIAL_LOCK_ORPHAN_MS - 1000)
+  writeKey(folder, 'demo', value)
+  expect(fs.existsSync(record)).toBe(false)
+  expect(keyFromFile(folder, 'demo')).toBe(value)
 })
 
 it('keeps a fresh holder when two contenders inspect the same abandoned lock', () => {

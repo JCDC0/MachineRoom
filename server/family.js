@@ -117,6 +117,7 @@ export function writeFileAtomic(file, content, { rename = renameSync, mode } = {
 
 export const CREDENTIAL_LOCK_WAIT_MS = 2000
 export const CREDENTIAL_LOCK_STALE_MS = 30000
+export const CREDENTIAL_LOCK_ORPHAN_MS = 10 * 60 * 1000
 export const CREDENTIAL_BUSY_PROBLEM = 'The key store is busy. Try again.'
 const credentialLockWait = new Int32Array(new SharedArrayBuffer(4))
 
@@ -152,7 +153,7 @@ function credentialLockAvailable(lock) {
   }
   try {
     if (owner && owner.token === token && Number.isInteger(owner.pid) && owner.pid > 0 && owner.pid <= 0x7fffffff && Number.isFinite(owner.startedAt)) {
-      if (!ownerProcessGone(owner.pid)) return false
+      if (Date.now() - owner.startedAt <= CREDENTIAL_LOCK_ORPHAN_MS && !ownerProcessGone(owner.pid)) return false
     } else if (Date.now() - statSync(record).mtimeMs <= CREDENTIAL_LOCK_STALE_MS) {
       return false
     }

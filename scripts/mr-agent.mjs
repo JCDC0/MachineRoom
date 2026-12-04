@@ -1049,7 +1049,11 @@ export async function webSearchTool(args, web) {
       return { choice, key: slotKey(folder, choice.keyName) }
     }, { create: false })
   } catch (error) {
-    if (error?.code !== 'ENOENT') throw error
+    if (error?.code === 'EBUSY') return { text: error.message, isError: true }
+    if (['EACCES', 'EPERM', 'EROFS'].includes(error?.code)) {
+      const choice = readSearchChoice(folder)
+      snapshot = { choice, key: slotKey(folder, choice.keyName) }
+    } else if (error?.code !== 'ENOENT') throw error
   }
   if (!snapshot || snapshot.choice.provider === '') return { text: SEARCH_OFF, isError: false }
   const outcome = await searchWeb(query, snapshot)
