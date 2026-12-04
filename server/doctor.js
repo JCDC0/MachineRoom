@@ -6,6 +6,7 @@ import { readTree } from './index.js'
 import { codexProgramFor, listHarnesses } from './agents-config.js'
 import { harnessStatus } from './harness-settings.js'
 import { lanesFolder, readAllLanes, runsFolder } from './lanes-source.js'
+import { nodeVersionLine } from './node-version.js'
 import { printedRunsFolder } from './printed-path.js'
 import { programPath } from './programPath.js'
 
@@ -229,6 +230,7 @@ export function runDoctor(options = {}) {
   for (const line of gitLines(settings.projectRoot, env)) add(line)
   add(agentGuideLine(settings.projectRoot))
   add(viewerLine(settings.dist, env))
+  add(nodeVersionLine({ version: options.nodeVersion, platform }))
   add(runsLine(settings.runsFolder, env))
   for (const line of laneLines(settings.lanesFile, env, settings.runsFolder, platform)) add(line)
 

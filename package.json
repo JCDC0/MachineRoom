@@ -70,9 +70,12 @@
     "README.md"
   ],
   "scripts": {
+    "predev": "node scripts/check-node.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/check-node.mjs",
     "build": "vite build",
     "preview": "vite preview",
+    "pretest": "node scripts/check-node.mjs",
     "test": "node scripts/test.mjs",
     "fixtures": "node scripts/build-fixtures.mjs",
     "decide-eval": "node scripts/decide-eval.mjs",
@@ -91,6 +94,7 @@
     "scale-probe": "node scripts/scale-probe.mjs",
     "scale-live": "node scripts/scale-live.mjs",
     "screenshots": "node scripts/screenshots.mjs",
+    "preserve": "node scripts/check-node.mjs",
     "serve": "node bin/machine-room.mjs"
   },
   "dependencies": {

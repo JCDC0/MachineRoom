@@ -27,6 +27,13 @@ npm run build
 npm link
 ```
 
+On Linux Mint 22 (and Ubuntu 24.04), apt installs Node 18, which is too old: the build stops with `Node 18.19.1 is too old.` Install Node 24 with [nvm](https://github.com/nvm-sh/nvm) instead, then run the commands above again. The repository's `.nvmrc` names the version:
+
+```
+nvm install
+nvm alias default 24
+```
+
 Then from any project folder:
 
 ```
