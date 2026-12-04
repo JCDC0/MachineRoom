@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { CREDENTIAL_BUSY_PROBLEM, decodePathPart, keyFromFile, keyStoreVersion, readKeys, saveKeys, sendCredentialSaveError, withCredentialStoreLock, writeFileAtomic } from './family.js'
+import { CREDENTIAL_BUSY_PROBLEM, decodePathPart, keyFromFile, readKeys, readKeyStore, saveKeys, sendCredentialSaveError, withCredentialStoreLock, writeFileAtomic } from './family.js'
 import { readSearchChoice } from './search.js'
 
 export const MAX_ENDPOINTS = 20
@@ -51,6 +51,7 @@ const QUICK_CONFIRM_PROBLEM = 'Confirm saving the Direct API key first.'
 const QUICK_KEY_PROBLEM = 'The key must be 1 to 500 characters.'
 const QUICK_KEY_SAVE_PROBLEM = 'The Direct API key could not be saved.'
 const ENDPOINT_SAVE_PROBLEM = 'The endpoint could not be saved.'
+const QUICK_CLEANUP_RETRIES = 10
 const CREDENTIAL_STORE_PROBLEM = 'The credential store is busy or unavailable. Try again.'
 const REPLACE_KEY_PROVIDER_PROBLEM = 'The key can only be replaced on the endpoint it belongs to.'
 const REPLACE_KEY_SLOT_PROBLEM = 'This endpoint has no key slot to replace.'
@@ -277,24 +278,26 @@ function keyDigest(key) {
   return createHash('sha256').update(key).digest('hex')
 }
 
-function removeQuickSlot(runsDir, keyName, digest, version) {
+function removeQuickSlot(runsDir, keyName, digest, writeMark) {
+  if (!writeMark) return false
+  const { keys, writeMarks } = readKeyStore(runsDir)
+  if (writeMarks[keyName] !== writeMark || !Object.hasOwn(keys, keyName) || keyDigest(keys[keyName]) !== digest) return false
   const endpoints = writableEndpoints(runsDir)
   const search = readSearchChoice(runsDir, { strict: true })
   if (search.keyName === keyName || endpoints.some((entry) => slotFor(entry) === keyName)) return false
-  const keys = readKeys(runsDir, { strict: true })
-  if (keyStoreVersion(runsDir) !== version) return false
-  if (!Object.hasOwn(keys, keyName) || keyDigest(keys[keyName]) !== digest) return false
   delete keys[keyName]
-  saveKeys(runsDir, keys)
+  saveKeys(runsDir, keys, { writtenSlots: [] })
   return true
 }
 
-function retryQuickSlot(runsDir, keyName, digest, version, delay = 250) {
+function retryQuickSlot(runsDir, keyName, digest, writeMark, remaining = QUICK_CLEANUP_RETRIES, delay = 250) {
   setTimeout(() => {
     try {
-      withCredentialStoreLock(runsDir, () => removeQuickSlot(runsDir, keyName, digest, version), { create: false })
+      withCredentialStoreLock(runsDir, () => removeQuickSlot(runsDir, keyName, digest, writeMark), { create: false })
     } catch (error) {
-      if (error.code !== 'ENOENT') retryQuickSlot(runsDir, keyName, digest, version, Math.min(delay * 2, 30000))
+      if (error.code !== 'ENOENT' && remaining > 1) {
+        retryQuickSlot(runsDir, keyName, digest, writeMark, remaining - 1, Math.min(delay * 2, 30000))
+      }
     }
   }, delay).unref()
 }
@@ -468,7 +471,7 @@ export function createEndpointsApi(options = {}) {
       try {
         const keys = readKeys(runsDir, { strict: true })
         keys[keyName] = key
-        saveKeys(runsDir, keys)
+        saveKeys(runsDir, keys, { writtenSlots: [keyName] })
       } catch {
         return { status: 500, error: QUICK_KEY_SAVE_PROBLEM }
       }
@@ -509,27 +512,26 @@ export function createEndpointsApi(options = {}) {
     else endpoints[index] = endpoint
 
     keys[keyName] = key
-    let version
+    let writeMark
     if (!reuse) {
       try {
-        saveKeys(runsDir, keys)
+        writeMark = saveKeys(runsDir, keys, { writtenSlots: [keyName] })[keyName]
       } catch {
         return { status: 500, error: QUICK_KEY_SAVE_PROBLEM }
       }
-      try {
-        version = keyStoreVersion(runsDir)
-      } catch {}
     }
+    let previousEndpoints
     try {
+      if (reuse) previousEndpoints = readFileSync(endpointsFile(runsDir))
       saveEndpoints(runsDir, endpoints)
     } catch {
       let error = ENDPOINT_SAVE_PROBLEM
       if (!reuse) {
         const digest = keyDigest(key)
         try {
-          if (!version || !removeQuickSlot(runsDir, keyName, digest, version)) error += ' The new key slot was left in place.'
+          if (!removeQuickSlot(runsDir, keyName, digest, writeMark)) error += ' The new key slot was left in place.'
         } catch {
-          retryQuickSlot(runsDir, keyName, digest, version)
+          retryQuickSlot(runsDir, keyName, digest, writeMark)
           error += ' The new key slot was left in place for a cleanup retry.'
         }
       }
@@ -537,8 +539,13 @@ export function createEndpointsApi(options = {}) {
     }
     if (reuse) {
       try {
-        saveKeys(runsDir, keys)
+        saveKeys(runsDir, keys, { writtenSlots: [keyName] })
       } catch {
+        try {
+          writeFileAtomic(endpointsFile(runsDir), previousEndpoints)
+        } catch {
+          return { status: 500, error: `${QUICK_KEY_SAVE_PROBLEM} The previous endpoint could not be restored.` }
+        }
         return { status: 500, error: QUICK_KEY_SAVE_PROBLEM }
       }
     }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Restore the previous endpoint when Quick setup cannot save a reused key, and limit cleanup retries to slots the failed setup still owns (P874).
+
 - Keep Family Tree setup edits separate from outside changes, including permission mode (P871).
 
 - Keep Codex network access on the configured lane, ship and check the Node preflight, and name the scale probe median worst statistic (P870).

@@ -266,21 +266,28 @@ export function readKeys(runsFolder, { strict = false } = {}) {
   return parseKeyMap(readJsonFile(keysFileFor(runsFolder), strict), strict)
 }
 
-export function keyStoreVersion(runsFolder) {
-  try {
-    const { dev, ino, birthtimeNs, ctimeNs, mtimeNs, size } = statSync(keysFileFor(runsFolder), { bigint: true })
-    return `${dev}:${ino}:${birthtimeNs}:${ctimeNs}:${mtimeNs}:${size}`
-  } catch (error) {
-    if (error.code === 'ENOENT') return null
-    throw error
-  }
+export function readKeyStore(runsFolder) {
+  const parsed = readJsonFile(keysFileFor(runsFolder), true)
+  const keys = parseKeyMap(parsed, true)
+  const writeMarks = parseKeyMap(parsed?.keys && parsed.writeMarks, false)
+  return { keys, writeMarks }
 }
 
-export function saveKeys(runsFolder, keys, { rename = renameSync } = {}) {
+export function saveKeys(runsFolder, keys, { rename = renameSync, writtenSlots } = {}) {
+  const previous = writtenSlots ? readKeyStore(runsFolder) : null
+  const written = new Set(writtenSlots)
+  const writeMarks = Object.create(null)
+  for (const [name, value] of Object.entries(keys)) {
+    const mark = previous && !written.has(name) && previous.keys[name] === value
+      ? previous.writeMarks[name]
+      : randomUUID()
+    if (mark) writeMarks[name] = mark
+  }
   const file = keysFileFor(runsFolder)
   mkdirSync(dirname(file), { recursive: true })
-  const content = `${JSON.stringify(keys, null, 2)}\n`
+  const content = `${JSON.stringify({ keys, writeMarks }, null, 2)}\n`
   writeFileAtomic(file, content, { rename, mode: 0o600 })
+  return writeMarks
 }
 
 export function readKey(runsFolder, name) {
@@ -299,7 +306,7 @@ export function writeKey(runsFolder, name, value) {
   withCredentialStoreLock(runsFolder, () => {
     const keys = readKeys(runsFolder, { strict: true })
     keys[name] = value
-    saveKeys(runsFolder, keys)
+    saveKeys(runsFolder, keys, { writtenSlots: [name] })
   })
 }
 
@@ -843,7 +850,7 @@ export function createFamilyApi(options = {}) {
           const keys = readKeys(runsDir, { strict: true })
           if (!Object.hasOwn(keys, name)) return false
           delete keys[name]
-          saveKeys(runsDir, keys)
+          saveKeys(runsDir, keys, { writtenSlots: [] })
           return true
         })
       } catch (error) {
