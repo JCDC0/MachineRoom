@@ -237,6 +237,59 @@ describe('FamilyTree rows', () => {
     })
   })
 
+  it('keeps an outside mode change when saving only effort', async () => {
+    const { client } = makeClient()
+    const listeners = new Set()
+    let mode = 'bypass'
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'frontend' ? { ...node, harness: 'claude', model: 'sonnet', effort: 'high' } : node) })
+    client.orchestrators = async () => [{ id: 'frontend', harness: 'claude', model: 'sonnet', effort: 'high', mode }]
+    client.setOrchestratorEffort = vi.fn(async () => ({ ok: true }))
+    client.setOrchestratorMode = vi.fn(async (payload) => { mode = payload.mode; return { ok: true } })
+    await withDom(async ({ container, root }) => {
+      await mount(root, client)
+      await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
+      expect(container.querySelector('[aria-label="Mode for Frontend"]').value).toBe('bypass')
+      mode = 'plan'
+      await act(async () => {
+        listeners.forEach((fn) => fn({ topic: 'orchestrator' }))
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      })
+      expect(container.querySelector('[aria-label="Mode for Frontend"]').value).toBe('plan')
+      await type(root, container.querySelector('[aria-label="Effort for Frontend"]'), 'low')
+      await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
+      await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
+      expect(client.setOrchestratorEffort).toHaveBeenCalledWith({ id: 'frontend', effort: 'low', confirmed: true })
+      expect(client.setOrchestratorMode).not.toHaveBeenCalled()
+      expect(mode).toBe('plan')
+    })
+  })
+
+  it('keeps a chosen model when outside answers match it and then change again', async () => {
+    const { client } = makeClient()
+    const listeners = new Set()
+    let model = 'a'
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'frontend' ? { ...node, harness: 'claude', model: 'a' } : node) })
+    client.harnesses = async () => ({ harnesses: [{ key: 'claude', name: 'Claude Code', available: true, models: ['a', 'b', 'c'].map((id) => ({ id, label: id.toUpperCase() })), efforts: ['low', 'high'] }] })
+    client.harnessModels = async () => ({ models: ['a', 'b', 'c'].map((id) => ({ id, label: id.toUpperCase() })) })
+    client.orchestrators = async () => [{ id: 'frontend', harness: 'claude', model, effort: 'high', mode: 'bypass' }]
+    await withDom(async ({ container, root }) => {
+      await mount(root, client)
+      await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
+      await click(root, container.querySelector('button[aria-label="Model for Frontend"]'))
+      await click(root, container.querySelector('.mr-picker-pick[title="b"]'))
+      for (const next of ['b', 'c']) {
+        model = next
+        await act(async () => {
+          listeners.forEach((fn) => fn({ topic: 'orchestrator' }))
+          await new Promise((resolve) => setTimeout(resolve, 120))
+        })
+      }
+      expect(container.querySelector('button[aria-label="Model for Frontend"]').textContent.toLowerCase()).toContain('b')
+    })
+  })
+
   for (const delayed of [false, true]) {
     it(`keeps a roster failure ${delayed ? 'after' : 'before'} a successful progress read`, async () => {
       const { client } = makeClient()

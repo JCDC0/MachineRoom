@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep Family Tree setup edits separate from outside changes, including permission mode (P871).
+
 - Keep Codex network access on the configured lane, ship and check the Node preflight, and name the scale probe median worst statistic (P870).
 
 - Keep uncertain archive publications safe to clean up on retry (P868). A marker that names no created file, left by a crash before the move recorded it, is cleared, so it no longer blocks that file's archive for good (P868 review fix).
