@@ -327,6 +327,94 @@ describe('FamilyTree rows', () => {
     })
   })
 
+  it('saves a chosen mode after switching harnesses', async () => {
+    const { client } = makeClient()
+    client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'frontend' ? { ...node, harness: 'claude', model: 'sonnet' } : node) })
+    client.orchestrators = async () => [{ id: 'frontend', harness: 'claude', model: 'sonnet', effort: 'high', mode: 'bypass' }]
+    client.harnesses = async () => ({ harnesses: [...HARNESSES.harnesses, { key: 'codex', name: 'Codex', available: true, models: [], efforts: [] }] })
+    const calls = []
+    client.setOrchestratorHarness = vi.fn(async (payload) => { calls.push(['harness', payload.harness]) })
+    client.setOrchestratorMode = vi.fn(async (payload) => { calls.push(['mode', payload.mode]) })
+    await withDom(async ({ container, root }) => {
+      await mount(root, client)
+      await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
+      await type(root, container.querySelector('[aria-label="Harness for Frontend"]'), 'codex')
+      await type(root, container.querySelector('[aria-label="Mode for Frontend"]'), 'bypass')
+      await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
+      await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
+      expect(calls).toEqual([['harness', 'codex'], ['mode', 'bypass']])
+    })
+  })
+
+  it('saves a pending model that diverges again while confirmation is open', async () => {
+    const { client } = makeClient()
+    const listeners = new Set()
+    let model = 'a'
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'frontend' ? { ...node, harness: 'claude', model: 'a', effort: 'high' } : node) })
+    client.harnesses = async () => ({ harnesses: [{ key: 'claude', name: 'Claude Code', available: true, models: ['a', 'b', 'c'].map((id) => ({ id, label: id })), efforts: ['low', 'high'] }] })
+    client.harnessModels = async () => ({ models: ['a', 'b', 'c'].map((id) => ({ id, label: id })) })
+    client.orchestrators = async () => [{ id: 'frontend', harness: 'claude', model, effort: 'high', mode: 'bypass' }]
+    client.setOrchestratorModel = vi.fn(async () => ({}))
+    client.setOrchestratorEffort = vi.fn(async () => ({}))
+    const outsideSave = async (next) => {
+      model = next
+      await act(async () => {
+        listeners.forEach((fn) => fn({ topic: 'orchestrator' }))
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      })
+    }
+    await withDom(async ({ container, root }) => {
+      await mount(root, client)
+      await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
+      await click(root, container.querySelector('[aria-label="Model for Frontend"]'))
+      await click(root, container.querySelector('.mr-picker-pick[title="b"]'))
+      await type(root, container.querySelector('[aria-label="Effort for Frontend"]'), 'low')
+      await outsideSave('b')
+      await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
+      await outsideSave('c')
+      await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
+      expect(client.setOrchestratorModel).toHaveBeenCalledWith({ id: 'frontend', model: 'b', expectedHarness: 'claude', confirmed: true })
+    })
+  })
+
+  it('clears a pending model already saved outside when confirming', async () => {
+    const { client } = makeClient()
+    const listeners = new Set()
+    let model = 'a'
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'frontend' ? { ...node, harness: 'claude', model: 'a', effort: 'high' } : node) })
+    client.harnesses = async () => ({ harnesses: [{ key: 'claude', name: 'Claude Code', available: true, models: ['a', 'b', 'c'].map((id) => ({ id, label: id })), efforts: ['low', 'high'] }] })
+    client.harnessModels = async () => ({ models: ['a', 'b', 'c'].map((id) => ({ id, label: id })) })
+    client.orchestrators = async () => [{ id: 'frontend', harness: 'claude', model, effort: 'high', mode: 'bypass' }]
+    client.setOrchestratorModel = vi.fn(async () => ({}))
+    client.setOrchestratorEffort = vi.fn().mockRejectedValueOnce(new Error('Effort failed.')).mockResolvedValue({})
+    const outsideSave = async (next) => {
+      model = next
+      await act(async () => {
+        listeners.forEach((fn) => fn({ topic: 'orchestrator' }))
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      })
+    }
+    await withDom(async ({ container, root }) => {
+      await mount(root, client)
+      await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
+      await click(root, container.querySelector('[aria-label="Model for Frontend"]'))
+      await click(root, container.querySelector('.mr-picker-pick[title="b"]'))
+      await type(root, container.querySelector('[aria-label="Effort for Frontend"]'), 'low')
+      await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
+      await outsideSave('b')
+      await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
+      expect(client.setOrchestratorModel).not.toHaveBeenCalled()
+      await outsideSave('c')
+      expect(container.querySelector('[aria-label="Model for Frontend"]').textContent).toContain('c')
+      await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
+      await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
+      expect(client.setOrchestratorModel).not.toHaveBeenCalled()
+      expect(client.setOrchestratorEffort).toHaveBeenCalledTimes(2)
+    })
+  })
+
   it('keeps an outside mode change when saving only effort', async () => {
     const { client } = makeClient()
     const listeners = new Set()

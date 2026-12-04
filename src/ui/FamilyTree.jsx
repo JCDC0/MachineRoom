@@ -969,6 +969,8 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   const modelHarness = useRef(null)
   const editingNodeRef = useRef(null)
   editingNodeRef.current = editingNode
+  const orchestratorsRef = useRef(null)
+  orchestratorsRef.current = orchestrators
   useEffect(() => {
     const previous = previousEditingNode.current
     previousEditingNode.current = editingNode
@@ -1341,10 +1343,18 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     const effort = cleanText(nodeDraft.effort, 20)
     const availableModes = sub ? modesFor(harness.key) : []
     const mode = sub ? chosenSubMode(harness.key, nodeDraft.mode) : ''
-    const harnessChanged = editedSetup.current.harness && harness.key !== node.harness
-    const modelChanged = editedSetup.current.model && model !== (node.model ?? '')
-    const effortChanged = editedSetup.current.effort && effort !== (node.effort ?? '')
-    const modeChanged = sub && availableModes.length > 0 && editedSetup.current.mode && mode !== chosenSubMode(node.harness, subEntry(orchestrators, node.id)?.mode)
+    function changes(current, currentOrchestrators) {
+      const harnessChanged = editedSetup.current.harness && harness.key !== current.harness
+      return {
+        harnessChanged,
+        modelChanged: editedSetup.current.model && model !== (current.model ?? ''),
+        effortChanged: editedSetup.current.effort && effort !== (current.effort ?? ''),
+        modeChanged: sub && availableModes.length > 0 && editedSetup.current.mode && mode !== (harnessChanged
+          ? defaultMode(harness.key)
+          : chosenSubMode(current.harness, subEntry(currentOrchestrators, current.id)?.mode)),
+      }
+    }
+    const { harnessChanged, modelChanged, effortChanged, modeChanged } = changes(node, orchestrators)
     if (!harnessChanged && !modelChanged && !effortChanged && !modeChanged) return
     if (harnessChanged && typeof client?.setOrchestratorHarness !== 'function') {
       setActionError('This bridge cannot set a harness.')
@@ -1372,6 +1382,13 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       label: 'Save',
       busyText: 'Saving the orchestrator...',
       run: async () => {
+        const current = editingNodeRef.current
+        if (!current || current.id !== node.id) throw new Error('The editor is no longer open.')
+        const { harnessChanged, modelChanged, effortChanged, modeChanged } = changes(current, orchestratorsRef.current)
+        if (harnessChanged && typeof client?.setOrchestratorHarness !== 'function') throw new Error('This bridge cannot set a harness.')
+        if (modelChanged && !harnessChanged && typeof client?.setOrchestratorModel !== 'function') throw new Error('This bridge cannot set a model.')
+        if (effortChanged && typeof client?.setOrchestratorEffort !== 'function') throw new Error('This bridge cannot set an effort.')
+        if (modeChanged && typeof saveMode !== 'function') throw new Error('This bridge cannot set a mode.')
         if (modelChanged && !harnessChanged && editingNodeRef.current?.harness !== modelHarness.current) {
           throw new Error('The harness changed while editing. Reopen the editor and choose a model again.')
         }
