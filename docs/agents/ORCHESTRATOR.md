@@ -171,7 +171,7 @@ Step 8. Push, only at the owner's yes for that push.
 On Linux Mint:
 
 - Node 24 comes from nvm (`nvm use` reads `.nvmrc`); the apt Node 18 cannot build. `codex` is `~/.local/bin/codex`, a link to the ChatGPT app's `/usr/lib/chatgpt/resources/codex`.
-- The fleet file is `~/.config/machineroom/fleet/lanes.json`, made from `docs/agents/lanes.json` by `node ~/.config/machineroom/fleet/make-fleet.mjs` (run it again after the fleet changes): the Codex lanes and the orchestrator, Linux worktrees under `.worktrees/`, and `cli.network: true`, because Codex's Linux sandbox refuses even a localhost server without it. Start a lane with `MACHINEROOM_LANES_DIR=~/.config/machineroom/fleet MACHINEROOM_RUNS=~/.local/state/machineroom/testbench npm run -s run-lane -- LANE BRIEF`.
+- The fleet file is `~/.config/machineroom/fleet/lanes.json`, made from `docs/agents/lanes.json` by `node ~/.config/machineroom/fleet/make-fleet.mjs` (run it again after the fleet changes): the Codex lanes and the orchestrator, Linux worktrees under `.worktrees/`, and `cli.network: true`, because Codex's Linux sandbox refuses even a localhost server without it (it acts only in workspace-write mode, and a lane made in the Family Tree never copies it from its template lane, P870). Start a lane with `MACHINEROOM_LANES_DIR=~/.config/machineroom/fleet MACHINEROOM_RUNS=~/.local/state/machineroom/testbench npm run -s run-lane -- LANE BRIEF`.
 - Briefs for lanes here say `npm` and `npx`, not `npm.cmd` and `npx.cmd`. The two 40,000-file speed tests in `tests/scale.test.js` miss their budgets on this laptop while it is busy; compare with CI before you treat them as a regression.
 
 On Windows:
