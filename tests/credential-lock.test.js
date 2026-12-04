@@ -2,12 +2,22 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createEndpointsApi, readEndpoints, saveEndpoints } from '../server/endpoints.js'
 import { CREDENTIAL_LOCK_ORPHAN_MS, CREDENTIAL_LOCK_STALE_MS, CREDENTIAL_LOCK_WAIT_MS, keyFromFile, withCredentialStoreLock, writeKey } from '../server/family.js'
+import { readSearchChoice, writeSearchChoice } from '../server/search.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal()
-  return { ...actual, statSync: vi.fn(actual.statSync), rmdirSync: vi.fn(actual.rmdirSync) }
+  return {
+    ...actual,
+    mkdirSync: vi.fn(actual.mkdirSync),
+    readFileSync: vi.fn(actual.readFileSync),
+    renameSync: vi.fn(actual.renameSync),
+    statSync: vi.fn(actual.statSync),
+    rmdirSync: vi.fn(actual.rmdirSync),
+    writeFileSync: vi.fn(actual.writeFileSync),
+  }
 })
 
 const folders = []
@@ -23,8 +33,7 @@ function tempFolder() {
   return folder
 }
 
-function putOwner(lock, pid, startedAt = Date.now()) {
-  const token = randomUUID()
+function putOwner(lock, pid, startedAt = Date.now(), token = randomUUID()) {
   const record = join(lock, token)
   fs.mkdirSync(lock)
   fs.writeFileSync(record, JSON.stringify({ token, pid, startedAt }))
@@ -40,10 +49,23 @@ function reportDeadProcess(onProbe = () => {}) {
   })
 }
 
+function afterOwnerAged(update) {
+  const time = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + CREDENTIAL_LOCK_ORPHAN_MS + 1000)
+  try {
+    update()
+  } finally {
+    time.mockRestore()
+  }
+}
+
 afterEach(() => {
   vi.restoreAllMocks()
+  fs.mkdirSync.mockReset()
+  fs.readFileSync.mockReset()
+  fs.renameSync.mockReset()
   fs.statSync.mockReset()
   fs.rmdirSync.mockReset()
+  fs.writeFileSync.mockReset()
   folders.splice(0).forEach(removeTempDir)
 })
 
@@ -95,6 +117,134 @@ it('recovers a lock whose owner pid was reused long after it started', () => {
   writeKey(folder, 'demo', value)
   expect(fs.existsSync(record)).toBe(false)
   expect(keyFromFile(folder, 'demo')).toBe(value)
+})
+
+it('refuses to save a key after another writer takes over the aged lock', () => {
+  const folder = tempFolder()
+  const file = join(folder, 'keys.json')
+  const replacement = ['replacement', 'value'].join('-')
+  writeKey(folder, 'demo', value)
+  const read = fs.readFileSync.getMockImplementation()
+  fs.readFileSync.mockImplementation((path, ...args) => {
+    const saved = read(path, ...args)
+    if (path === file) {
+      fs.readFileSync.mockReset()
+      afterOwnerAged(() => writeKey(folder, 'demo', replacement))
+    }
+    return saved
+  })
+
+  expect(() => writeKey(folder, 'demo', ['displaced', 'value'].join('-'))).toThrow(busy)
+  expect(keyFromFile(folder, 'demo')).toBe(replacement)
+  expect(fs.readdirSync(folder).sort()).toEqual(['.keys-marks.json', 'keys.json'])
+})
+
+it('checks ownership again between writing key marks and keys', () => {
+  const folder = tempFolder()
+  const marks = join(folder, '.keys-marks.json')
+  const replacement = ['replacement', 'value'].join('-')
+  const rename = fs.renameSync.getMockImplementation()
+  fs.renameSync.mockImplementation((from, to) => {
+    rename(from, to)
+    if (to === marks) {
+      fs.renameSync.mockReset()
+      afterOwnerAged(() => writeKey(folder, 'demo', replacement))
+    }
+  })
+
+  expect(() => writeKey(folder, 'demo', value)).toThrow(busy)
+  expect(keyFromFile(folder, 'demo')).toBe(replacement)
+})
+
+it('refuses to publish an endpoint when the lock changes after staging the write', async () => {
+  const folder = tempFolder()
+  const endpoint = { name: 'Demo', provider: 'Custom', baseUrl: 'https://example.com/v1', keyName: 'demo', models: [] }
+  const replacement = { ...endpoint, baseUrl: 'https://example.org/v1', approvedOrigin: 'https://example.org' }
+  const sendJson = vi.fn()
+  const api = createEndpointsApi({
+    runsFolder: folder,
+    sendJson,
+    readJsonBody: async () => ({ ...endpoint, confirmed: true }),
+  })
+  const filePrefix = `${join(folder, 'endpoints.json')}.`
+  const write = fs.writeFileSync.getMockImplementation()
+  fs.writeFileSync.mockImplementation((path, ...args) => {
+    write(path, ...args)
+    if (path.startsWith(filePrefix)) {
+      fs.writeFileSync.mockReset()
+      afterOwnerAged(() => withCredentialStoreLock(folder, (assertHeld) => saveEndpoints(folder, [replacement], { assertHeld })))
+    }
+  })
+
+  const req = { method: 'POST', headers: { origin: 'http://localhost' } }
+  const res = {}
+  await api.handle(req, res, { pathname: '/api/endpoints' })
+  expect(sendJson).toHaveBeenCalledExactlyOnceWith(req, res, 503, { error: 'The key store is busy. Try again.' })
+  expect(readEndpoints(folder)).toEqual([expect.objectContaining(replacement)])
+  expect(fs.readdirSync(folder)).toEqual(['endpoints.json'])
+})
+
+it('keeps the empty lock a legacy bridge creates during acquisition', () => {
+  const folder = tempFolder()
+  const lock = lockOf(folder)
+  const mkdir = fs.mkdirSync.getMockImplementation()
+  const rename = fs.renameSync.getMockImplementation()
+  let legacyStarted = false
+  function startLegacy() {
+    if (legacyStarted) return
+    mkdir(lock)
+    legacyStarted = true
+  }
+  fs.mkdirSync.mockImplementation((path, ...args) => {
+    if (path === lock) startLegacy()
+    return mkdir(path, ...args)
+  })
+  fs.renameSync.mockImplementation((from, to) => {
+    if (to === lock) {
+      startLegacy()
+      /* Model POSIX rename replacing an empty directory on Windows too. */
+      fs.rmdirSync(lock)
+    }
+    return rename(from, to)
+  })
+
+  expect(() => writeKey(folder, 'demo', value)).toThrow(busy)
+  expect(legacyStarted).toBe(true)
+  expect(fs.readdirSync(lock)).toEqual([])
+  expect(keyFromFile(folder, 'demo')).toBe('')
+})
+
+it.each(['dead', 'old', 'empty'])('removes %s staging left by an older writer', (kind) => {
+  const folder = tempFolder()
+  const token = randomUUID()
+  const staging = `${lockOf(folder)}.${token}`
+  if (kind === 'empty') {
+    fs.mkdirSync(staging)
+    fs.utimesSync(staging, old(), old())
+  } else {
+    putOwner(staging, kind === 'dead' ? deadPid : process.pid, kind === 'dead' ? Date.now() : +old(), token)
+  }
+  reportDeadProcess()
+  const liveToken = randomUUID()
+  const live = putOwner(`${lockOf(folder)}.${liveToken}`, process.pid, Date.now(), liveToken)
+
+  writeKey(folder, 'demo', value)
+  expect(fs.existsSync(staging)).toBe(false)
+  expect(fs.existsSync(live)).toBe(true)
+})
+
+it('refuses the search write fallback after another writer takes over', () => {
+  const folder = tempFolder()
+  const replacement = { provider: 'duckduckgo', url: '', keyName: '' }
+  const displaced = { provider: 'tavily', url: '', keyName: 'demo' }
+  expect(() => writeSearchChoice(folder, displaced, {
+    rename() {
+      afterOwnerAged(() => writeSearchChoice(folder, replacement))
+      throw Object.assign(new Error('Access denied'), { code: 'EPERM' })
+    },
+  })).toThrow(busy)
+  expect(readSearchChoice(folder)).toEqual(replacement)
+  expect(fs.readdirSync(folder)).toEqual(['search.json'])
 })
 
 it('keeps a fresh holder when two contenders inspect the same abandoned lock', () => {

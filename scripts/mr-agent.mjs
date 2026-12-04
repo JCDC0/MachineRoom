@@ -1044,15 +1044,25 @@ export async function webSearchTool(args, web) {
   const folder = web.runsFolder
   let snapshot
   try {
-    snapshot = withCredentialStoreLock(folder, () => {
+    snapshot = withCredentialStoreLock(folder, (assertHeld) => {
       const choice = readSearchChoice(folder)
-      return { choice, key: slotKey(folder, choice.keyName) }
+      const key = slotKey(folder, choice.keyName)
+      assertHeld()
+      return { choice, key }
     }, { create: false })
   } catch (error) {
     if (error?.code === 'EBUSY') return { text: error.message, isError: true }
     if (['EACCES', 'EPERM', 'EROFS'].includes(error?.code)) {
       const choice = readSearchChoice(folder)
-      snapshot = { choice, key: slotKey(folder, choice.keyName) }
+      const key = slotKey(folder, choice.keyName)
+      if (choice.keyName) {
+        const repeated = readSearchChoice(folder)
+        const repeatedKey = slotKey(folder, repeated.keyName)
+        if (choice.provider !== repeated.provider || choice.url !== repeated.url || choice.keyName !== repeated.keyName || key !== repeatedKey) {
+          return { text: 'Web search settings changed while reading. Try again.', isError: true }
+        }
+      }
+      snapshot = { choice, key }
     } else if (error?.code !== 'ENOENT') throw error
   }
   if (!snapshot || snapshot.choice.provider === '') return { text: SEARCH_OFF, isError: false }

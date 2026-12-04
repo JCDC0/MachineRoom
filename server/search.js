@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isIP } from 'node:net'
@@ -69,14 +70,19 @@ export function readSearchChoice(runsFolder, { strict = false } = {}) {
 
 export function writeSearchChoice(runsFolder, choice, { rename = renameSync } = {}) {
   const file = searchFileFor(runsFolder)
-  withCredentialStoreLock(dirname(file), () => {
+  withCredentialStoreLock(dirname(file), (assertHeld) => {
     const content = `${JSON.stringify(choice, null, 2)}\n`
-    const temporary = `${file}.tmp`
-    writeFileSync(temporary, content, 'utf8')
+    const temporary = `${file}.${randomUUID()}.tmp`
+    assertHeld()
+    writeFileSync(temporary, content, { encoding: 'utf8', flag: 'wx' })
     try {
-      rename(temporary, file)
-    } catch {
-      writeFileSync(file, content, 'utf8')
+      assertHeld()
+      try {
+        rename(temporary, file)
+      } catch {
+        assertHeld()
+        writeFileSync(file, content, 'utf8')
+      }
     } finally {
       try {
         unlinkSync(temporary)

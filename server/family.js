@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { SESSION_HARNESSES } from '../src/harnesses/index.js'
 import { isSessionTopKey, laneStarterSession, laneStarterTop, topKeyFor } from '../src/model/laneStarter.js'
@@ -102,10 +102,12 @@ export function readLabels(file, { strict = false } = {}) {
   return {}
 }
 
-export function writeFileAtomic(file, content, { rename = renameSync, mode } = {}) {
+export function writeFileAtomic(file, content, { rename = renameSync, mode, assertHeld } = {}) {
   const temporary = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+  assertHeld?.()
   writeFileSync(temporary, content, { encoding: 'utf8', flag: 'wx', ...(mode === undefined ? {} : { mode }) })
   try {
+    assertHeld?.()
     rename(temporary, file)
   } catch (error) {
     try {
@@ -120,6 +122,12 @@ export const CREDENTIAL_LOCK_STALE_MS = 30000
 export const CREDENTIAL_LOCK_ORPHAN_MS = 10 * 60 * 1000
 export const CREDENTIAL_BUSY_PROBLEM = 'The key store is busy. Try again.'
 const credentialLockWait = new Int32Array(new SharedArrayBuffer(4))
+const CREDENTIAL_LOCK_NAME = '.credential-store.lock'
+const OWNER_RECORD = /^[a-f\d-]{36}$/
+
+function credentialBusy() {
+  return Object.assign(new Error(CREDENTIAL_BUSY_PROBLEM), { code: 'EBUSY' })
+}
 
 export function sendCredentialSaveError(sendJson, req, res, error, fallback) {
   const busy = error?.code === 'EBUSY'
@@ -135,33 +143,57 @@ function ownerProcessGone(pid) {
   }
 }
 
-function credentialLockAvailable(lock) {
+function credentialLockAvailable(lock, stagingToken) {
   let entries
   try {
+    if (!lstatSync(lock).isDirectory()) return false
     entries = readdirSync(lock)
   } catch (error) {
     return error.code === 'ENOENT'
   }
   const [token] = entries
-  if (entries.length > 1 || (token && !/^[a-f\d-]{36}$/.test(token))) return false
+  if (entries.length > 1 || (token && (!OWNER_RECORD.test(token) || (stagingToken && token !== stagingToken)))) return false
   const record = token ? join(lock, token) : lock
   let owner
+  let content
   if (token) {
     try {
-      owner = JSON.parse(readFileSync(record, 'utf8'))
+      content = readFileSync(record, 'utf8')
+      owner = JSON.parse(content)
     } catch {}
   }
   try {
     if (owner && owner.token === token && Number.isInteger(owner.pid) && owner.pid > 0 && owner.pid <= 0x7fffffff && Number.isFinite(owner.startedAt)) {
-      if (Date.now() - owner.startedAt <= CREDENTIAL_LOCK_ORPHAN_MS && !ownerProcessGone(owner.pid)) return false
-    } else if (Date.now() - statSync(record).mtimeMs <= CREDENTIAL_LOCK_STALE_MS) {
+      const maxAge = stagingToken ? CREDENTIAL_LOCK_STALE_MS : CREDENTIAL_LOCK_ORPHAN_MS
+      if (Date.now() - owner.startedAt <= maxAge && !ownerProcessGone(owner.pid)) return false
+    } else if (token && Date.now() - statSync(record).mtimeMs <= CREDENTIAL_LOCK_STALE_MS) {
       return false
     }
-    if (token) unlinkSync(record)
+    if (token) {
+      if (content !== undefined && readFileSync(record, 'utf8') !== content) return false
+      unlinkSync(record)
+    } else if (Date.now() - statSync(lock).mtimeMs <= CREDENTIAL_LOCK_STALE_MS) {
+      return false
+    }
     rmdirSync(lock)
     return true
   } catch {
     return false
+  }
+}
+
+function cleanCredentialStaging(folder) {
+  let entries
+  try {
+    entries = readdirSync(folder, { withFileTypes: true })
+  } catch {
+    return
+  }
+  const prefix = `${CREDENTIAL_LOCK_NAME}.`
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue
+    const token = entry.name.slice(prefix.length)
+    if (OWNER_RECORD.test(token)) credentialLockAvailable(join(folder, entry.name), token)
   }
 }
 
@@ -170,8 +202,8 @@ function releaseCredentialLock(directory, token, content) {
   try {
     if (content !== undefined && readFileSync(record, 'utf8') !== content) return
     unlinkSync(record)
-  } catch (error) {
-    if (content !== undefined || error.code !== 'ENOENT') return
+  } catch {
+    return
   }
   try {
     rmdirSync(directory)
@@ -180,36 +212,44 @@ function releaseCredentialLock(directory, token, content) {
 
 export function withCredentialStoreLock(runsFolder, update, { create = true } = {}) {
   const folder = runsFolder || '.'
-  const lock = join(folder, '.credential-store.lock')
-  const token = randomUUID()
-  const content = JSON.stringify({ token, pid: process.pid, startedAt: Date.now() })
-  const pending = `${lock}.${token}`
+  const lock = join(folder, CREDENTIAL_LOCK_NAME)
   if (create) mkdirSync(folder, { recursive: true })
-  mkdirSync(pending, { mode: 0o700 })
-  let held = pending
-  try {
-    writeFileSync(join(pending, token), content, { flag: 'wx', mode: 0o600 })
-    const deadline = performance.now() + CREDENTIAL_LOCK_WAIT_MS
-    /* Publish the directory with its owner already inside. A delayed remover
-       can only unlink its observed owner, and rmdir cannot remove a new owner. */
-    while (performance.now() < deadline) {
-      if (credentialLockAvailable(lock) && performance.now() < deadline) {
-        try {
-          renameSync(pending, lock)
-          held = lock
-          break
-        } catch (error) {
-          if (!['EEXIST', 'ENOTEMPTY', 'EACCES', 'EPERM', 'EBUSY'].includes(error.code)) throw error
-        }
-      }
+  cleanCredentialStaging(folder)
+  const deadline = performance.now() + CREDENTIAL_LOCK_WAIT_MS
+  while (performance.now() < deadline) {
+    try {
+      mkdirSync(lock, { mode: 0o700 })
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      if (credentialLockAvailable(lock)) continue
       const remaining = deadline - performance.now()
       if (remaining > 0) Atomics.wait(credentialLockWait, 0, 0, Math.min(25, remaining))
+      continue
     }
-    if (held !== lock) throw Object.assign(new Error(CREDENTIAL_BUSY_PROBLEM), { code: 'EBUSY' })
-    return update()
-  } finally {
-    releaseCredentialLock(held, token, held === lock ? content : undefined)
+    const token = randomUUID()
+    const record = join(lock, token)
+    const content = JSON.stringify({ token, pid: process.pid, startedAt: Date.now() })
+    function assertHeld() {
+      try {
+        const entries = readdirSync(lock)
+        if (entries.length === 1 && entries[0] === token && readFileSync(record, 'utf8') === content) return
+      } catch {}
+      throw credentialBusy()
+    }
+    let published = false
+    try {
+      writeFileSync(record, content, { flag: 'wx', mode: 0o600 })
+      published = true
+      assertHeld()
+      return update(assertHeld)
+    } catch (error) {
+      if (!published && error.code === 'ENOENT') throw credentialBusy()
+      throw error
+    } finally {
+      releaseCredentialLock(lock, token, published ? content : undefined)
+    }
   }
+  throw credentialBusy()
 }
 
 export function saveLabels(file, labels, { rename = renameSync } = {}) {
@@ -276,7 +316,7 @@ export function readKeyStore(runsFolder) {
   return { keys, writeMarks }
 }
 
-export function saveKeys(runsFolder, keys, { rename = renameSync, writtenSlots } = {}) {
+export function saveKeys(runsFolder, keys, { rename = renameSync, writtenSlots, assertHeld } = {}) {
   const previous = writtenSlots ? readKeyStore(runsFolder) : null
   const written = new Set(writtenSlots)
   const writeMarks = Object.create(null)
@@ -287,10 +327,10 @@ export function saveKeys(runsFolder, keys, { rename = renameSync, writtenSlots }
     if (mark) writeMarks[name] = mark
   }
   const file = keysFileFor(runsFolder)
-  mkdirSync(dirname(file), { recursive: true })
+  if (!assertHeld) mkdirSync(dirname(file), { recursive: true })
   /* Marks go first: a crash between the writes leaves a new mark on an old value, which cleanup reads as another writer's. */
-  writeFileAtomic(keyMarksFileFor(runsFolder), `${JSON.stringify(writeMarks, null, 2)}\n`, { rename, mode: 0o600 })
-  writeFileAtomic(file, `${JSON.stringify(keys, null, 2)}\n`, { rename, mode: 0o600 })
+  writeFileAtomic(keyMarksFileFor(runsFolder), `${JSON.stringify(writeMarks, null, 2)}\n`, { rename, mode: 0o600, assertHeld })
+  writeFileAtomic(file, `${JSON.stringify(keys, null, 2)}\n`, { rename, mode: 0o600, assertHeld })
   return writeMarks
 }
 
@@ -307,10 +347,10 @@ export function keyFromFile(runsFolder, name) {
 }
 
 export function writeKey(runsFolder, name, value) {
-  withCredentialStoreLock(runsFolder, () => {
+  withCredentialStoreLock(runsFolder, (assertHeld) => {
     const keys = readKeys(runsFolder, { strict: true })
     keys[name] = value
-    saveKeys(runsFolder, keys, { writtenSlots: [name] })
+    saveKeys(runsFolder, keys, { writtenSlots: [name], assertHeld })
   })
 }
 
@@ -850,11 +890,11 @@ export function createFamilyApi(options = {}) {
 
       let deleted
       try {
-        deleted = withCredentialStoreLock(runsDir, () => {
+        deleted = withCredentialStoreLock(runsDir, (assertHeld) => {
           const keys = readKeys(runsDir, { strict: true })
           if (!Object.hasOwn(keys, name)) return false
           delete keys[name]
-          saveKeys(runsDir, keys, { writtenSlots: [] })
+          saveKeys(runsDir, keys, { writtenSlots: [], assertHeld })
           return true
         })
       } catch (error) {
