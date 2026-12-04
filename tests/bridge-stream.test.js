@@ -83,7 +83,8 @@ function parseSseBlock(block) {
 function openSse(url, headers = {}, query = '', onEvent = null) {
   const events = []
   const waiters = []
-  let buffer = ''
+  const blockChunks = []
+  let trailingNewline = ''
   let req = null
 
   function pushEvent(evt) {
@@ -106,14 +107,17 @@ function openSse(url, headers = {}, query = '', onEvent = null) {
       let ended = false
       res.setEncoding('utf8')
       res.on('data', (chunk) => {
-        buffer += chunk
-        const parts = buffer.split('\n\n')
-        buffer = parts.pop() ?? ''
-        for (const part of parts) {
-          const trimmed = part.trim()
+        const blocks = (trailingNewline + chunk).split('\n\n')
+        const remainder = blocks.pop()
+        for (const block of blocks) {
+          blockChunks.push(block)
+          const trimmed = blockChunks.join('').trim()
+          blockChunks.length = 0
           if (!trimmed || trimmed.startsWith(':')) continue
           pushEvent(parseSseBlock(trimmed))
         }
+        trailingNewline = remainder.endsWith('\n') ? '\n' : ''
+        blockChunks.push(trailingNewline ? remainder.slice(0, -1) : remainder)
       })
       res.on('end', () => {
         ended = true

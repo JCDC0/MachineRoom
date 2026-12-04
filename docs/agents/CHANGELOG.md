@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Scan new SSE chunks for event boundaries so the oversized legacy reconnect test passes on Linux (P865).
 - A Codex lane with `cli.network: true` runs its workspace-write sandbox with network on, so Codex lanes on Linux can run the bridge tests; Plan and Bypass are unchanged.
 - `bin/machineroom.mjs` is executable in git, so `machineroom` works after `npm link` on Linux, where npm links the file itself instead of making a Windows `.cmd` shim.
 - Run on Linux Mint: the doctor and a check before `npm run dev`, `build`, `test` and `serve` name a Node older than 24 and how to install Node 24 with nvm, `.npmrc` sets `engine-strict`, and the README says Mint 22's apt Node 18 is too old.
