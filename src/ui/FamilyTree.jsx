@@ -965,6 +965,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   const hasLanes = tree.nodes.some((node) => node.kind === 'lane' && !isManualLane(node))
   const editingNode = editing ? tree.nodes.find((node) => node.id === editing) ?? null : null
   const previousEditingNode = useRef(null)
+  const editedSetup = useRef({})
   useEffect(() => {
     const previous = previousEditingNode.current
     previousEditingNode.current = editingNode
@@ -973,11 +974,14 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       if (!current) return current
       const next = { ...current }
       for (const key of ['harness', 'model', 'effort']) {
-        if (current[key] === previous[key]) next[key] = editingNode[key]
+        if (!editedSetup.current[key]) next[key] = editingNode[key]
+      }
+      if (editingNode.kind === 'sub' && !editedSetup.current.mode) {
+        next.mode = chosenSubMode(next.harness, subEntry(orchestrators, editingNode.id)?.mode)
       }
       return next
     })
-  }, [editingNode])
+  }, [editingNode, orchestrators])
 
   const editorHarness = useMemo(() => {
     if (!editingNode) return null
@@ -1201,6 +1205,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
 
   function openNode(node) {
     if (!node) return
+    editedSetup.current = {}
     if (editing === node.id) {
       setEditing(null)
       setNodeDraft(null)
@@ -1234,6 +1239,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   }
 
   function closeEditor() {
+    editedSetup.current = {}
     setEditing(null)
     setNodeDraft(null)
     setOrchestrator(null)
@@ -1262,6 +1268,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   function chooseNodeHarness(key) {
     const harness = nodeHarnessOptions(editingNode).find((row) => row.key === key)
     if (!harness) return
+    editedSetup.current = { ...editedSetup.current, harness: true, model: true }
     setNodeDraft((current) => ({
       ...(current ?? {}),
       harness: harness.key,
@@ -1328,12 +1335,10 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     }
     const effort = cleanText(nodeDraft.effort, 20)
     const availableModes = sub ? modesFor(harness.key) : []
-    const currentSub = sub ? subEntry(orchestrators, node.id) : null
-    const previousMode = sub ? chosenSubMode(node.harness, currentSub?.mode) : ''
     const mode = sub ? chosenSubMode(harness.key, nodeDraft.mode) : ''
-    const harnessChanged = harness.key !== node.harness || model !== node.model
-    const effortChanged = effort !== (node.effort || '')
-    const modeChanged = sub && availableModes.length > 0 && mode !== previousMode
+    const harnessChanged = editedSetup.current.harness || editedSetup.current.model
+    const effortChanged = editedSetup.current.effort
+    const modeChanged = sub && availableModes.length > 0 && editedSetup.current.mode
     if (!harnessChanged && !effortChanged && !modeChanged) return
     if (harnessChanged && typeof client?.setOrchestratorHarness !== 'function') {
       setActionError('This bridge cannot set a harness.')
@@ -1379,9 +1384,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
             confirmed: true,
           })
         }
-        setNodeDraft((current) =>
-          current ? { ...current, harness: harness.key, model, effort, ...(sub ? { mode } : {}) } : current
-        )
+        editedSetup.current = {}
         await refresh()
       },
     })
@@ -2271,7 +2274,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
                 value={nodeDraft.model}
                 choices={choices}
                 client={client}
-                onChange={(model) => setNodeDraft({ ...nodeDraft, model })}
+                onChange={(model) => { editedSetup.current.model = true; setNodeDraft({ ...nodeDraft, model }) }}
                 onRefresh={editorModels.refresh}
                 loading={editorModels.loading}
                 error={editorModels.error}
@@ -2287,7 +2290,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
                   className="mr-side-select mono"
                   aria-label={`Mode for ${node.label}`}
                   value={chosenSubMode(harness.key, nodeDraft.mode)}
-                  onChange={(event) => setNodeDraft({ ...nodeDraft, mode: event.target.value })}
+                  onChange={(event) => { editedSetup.current.mode = true; setNodeDraft({ ...nodeDraft, mode: event.target.value }) }}
                 >
                   {subModes.map((entry) => (
                     <option key={entry.id} value={entry.id}>
@@ -2304,7 +2307,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
                   className="mr-side-select mono"
                   aria-label={`Effort for ${node.label}`}
                   value={nodeDraft.effort}
-                  onChange={(event) => setNodeDraft({ ...nodeDraft, effort: event.target.value })}
+                  onChange={(event) => { editedSetup.current.effort = true; setNodeDraft({ ...nodeDraft, effort: event.target.value }) }}
                 >
                   <option value="">default</option>
                   {efforts.map((level) => (

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep Family Tree setup edits separate from outside changes, including permission mode (P871).
+
 - Keep Codex network access on the configured lane, ship and check the Node preflight, and name the scale probe median worst statistic (P870).
 
 - Read the web search provider and key together, keep credential locks with their live owners, and return 503 when the store is busy (P869). A lock whose owner started more than 10 minutes ago is recovered even when its process id is alive, since Windows reuses process ids, and web search reads without the lock from a runs folder it cannot write and answers a busy store as a tool error (P869 review fix).
