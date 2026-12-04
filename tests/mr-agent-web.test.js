@@ -108,19 +108,57 @@ describe('the MachineRoom agent web tools', () => {
     expect(outcome).toEqual({ text: 'Found it.', isError: false })
   })
 
-  it('reads the search choice without the lock when the runs folder is read-only', async () => {
+  it.each(['shared', ''])('reads the search choice without the lock in a read-only folder (slot %j)', async (slot) => {
     const runs = tempDir('mr-agent-search-readonly-')
-    const key = ['read', 'only', 'value'].join('-')
-    const choice = { provider: 'tavily', url: '', keyName: 'shared' }
+    const key = slot ? ['read', 'only', 'value'].join('-') : ''
+    const choice = { provider: slot ? 'tavily' : 'duckduckgo', url: '', keyName: slot }
     writeSearchChoice(runs, choice)
-    writeKey(runs, 'shared', key)
+    if (slot) writeKey(runs, slot, key)
     vi.spyOn(family, 'withCredentialStoreLock').mockImplementation(() => {
       throw Object.assign(new Error('denied'), { code: 'EPERM' })
     })
+    const readChoice = vi.spyOn(searchSettings, 'readSearchChoice')
     const searchClient = vi.spyOn(searchSettings, 'searchWeb').mockImplementation(async () => ({ text: 'Found it.' }))
     const outcome = await webSearchTool({ query: 'machineroom' }, { runsFolder: runs })
+    expect(readChoice).toHaveBeenCalledTimes(slot ? 2 : 1)
     expect(searchClient).toHaveBeenCalledExactlyOnceWith('machineroom', { choice, key })
     expect(outcome).toEqual({ text: 'Found it.', isError: false })
+  })
+
+  it.each(['provider', 'key'])('sends nothing when the %s changes during a read-only search', async (changed) => {
+    const runs = tempDir('mr-agent-search-readonly-rotation-')
+    const slot = 'shared'
+    const searchKey = ['old', 'search', 'value'].join('-')
+    const replacement = ['rotated', 'search', 'value'].join('-')
+    writeSearchChoice(runs, { provider: 'tavily', url: '', keyName: slot })
+    writeKey(runs, slot, searchKey)
+    vi.spyOn(family, 'withCredentialStoreLock').mockImplementationOnce(() => {
+      throw Object.assign(new Error('denied'), { code: 'EROFS' })
+    })
+    if (changed === 'key') {
+      const readKey = family.keyFromFile
+      vi.spyOn(family, 'keyFromFile').mockImplementationOnce((folder, name) => {
+        const key = readKey(folder, name)
+        writeKey(runs, slot, replacement)
+        return key
+      })
+    } else {
+      const readChoice = searchSettings.readSearchChoice
+      vi.spyOn(searchSettings, 'readSearchChoice').mockImplementationOnce((folder) => {
+        const choice = readChoice(folder)
+        writeSearchChoice(runs, { provider: 'brave', url: '', keyName: 'other' })
+        writeKey(runs, 'other', replacement)
+        writeKey(runs, slot, replacement)
+        return choice
+      })
+    }
+    const searchClient = vi.spyOn(searchSettings, 'searchWeb').mockImplementation(async () => ({ text: 'Found it.' }))
+
+    expect(await webSearchTool({ query: 'machineroom' }, { runsFolder: runs })).toEqual({
+      text: 'Web search settings changed while reading. Try again.',
+      isError: true,
+    })
+    expect(searchClient).not.toHaveBeenCalled()
   })
 
   it('answers a busy key store as a tool error', async () => {

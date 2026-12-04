@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Keep Hermes database session candidates tentative until exit and reset bare tree cursors for fetch streams (P880).
+- Check credential lock ownership before writing, respect fresh locks from older bridges, clear abandoned staging, and check keyed search settings twice on read-only folders (P878).
 - Give each archive file one owner through publication and recovery. Find interrupted links before the preview hides them, and say what to check when a publication is missing or its source was replaced (P876). A claim whose owner started more than 30 minutes ago is taken over even when its process id is alive, so a reused process id cannot block a file for good (P876 review fix).
 - Save Family Tree edits once and check the harness before a model-only change.
 

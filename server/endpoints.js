@@ -251,11 +251,11 @@ function writableEndpoints(runsFolder) {
   return readEndpointStore(runsFolder, { strict: true, keepLegacy: true })
 }
 
-export function saveEndpoints(runsFolder, endpoints, { rename = renameSync } = {}) {
+export function saveEndpoints(runsFolder, endpoints, { rename = renameSync, assertHeld } = {}) {
   const file = endpointsFile(runsFolder)
-  mkdirSync(dirname(file), { recursive: true })
+  if (!assertHeld) mkdirSync(dirname(file), { recursive: true })
   const content = `${JSON.stringify({ endpoints }, null, 2)}\n`
-  writeFileAtomic(file, content, { rename })
+  writeFileAtomic(file, content, { rename, assertHeld })
 }
 
 function resolveEndpoint(runsFolder, name) {
@@ -278,7 +278,7 @@ function keyDigest(key) {
   return createHash('sha256').update(key).digest('hex')
 }
 
-function removeQuickSlot(runsDir, keyName, digest, writeMark) {
+function removeQuickSlot(runsDir, keyName, digest, writeMark, assertHeld) {
   if (!writeMark) return false
   const { keys, writeMarks } = readKeyStore(runsDir)
   if (writeMarks[keyName] !== writeMark || !Object.hasOwn(keys, keyName) || keyDigest(keys[keyName]) !== digest) return false
@@ -286,14 +286,14 @@ function removeQuickSlot(runsDir, keyName, digest, writeMark) {
   const search = readSearchChoice(runsDir, { strict: true })
   if (search.keyName === keyName || endpoints.some((entry) => slotFor(entry) === keyName)) return false
   delete keys[keyName]
-  saveKeys(runsDir, keys, { writtenSlots: [] })
+  saveKeys(runsDir, keys, { writtenSlots: [], assertHeld })
   return true
 }
 
 function retryQuickSlot(runsDir, keyName, digest, writeMark, remaining = QUICK_CLEANUP_RETRIES, delay = 250) {
   setTimeout(() => {
     try {
-      withCredentialStoreLock(runsDir, () => removeQuickSlot(runsDir, keyName, digest, writeMark), { create: false })
+      withCredentialStoreLock(runsDir, (assertHeld) => removeQuickSlot(runsDir, keyName, digest, writeMark, assertHeld), { create: false })
     } catch (error) {
       if (error.code !== 'ENOENT' && remaining > 1) {
         retryQuickSlot(runsDir, keyName, digest, writeMark, remaining - 1, Math.min(delay * 2, 30000))
@@ -420,10 +420,10 @@ export function createEndpointsApi(options = {}) {
   }
 
   function saveFetched(endpoint, fetched, preserveModels = false) {
-    return withCredentialStoreLock(runsDir, () => saveFetchedLocked(endpoint, fetched, preserveModels))
+    return withCredentialStoreLock(runsDir, (assertHeld) => saveFetchedLocked(endpoint, fetched, preserveModels, assertHeld))
   }
 
-  function saveFetchedLocked(endpoint, fetched, preserveModels) {
+  function saveFetchedLocked(endpoint, fetched, preserveModels, assertHeld) {
     const current = writableEndpoints(runsDir)
     const currentEndpoint = current.find((entry) => entry.name === endpoint.name)
     if (!currentEndpoint || ['provider', 'baseUrl', 'keyName', 'approvedOrigin'].some((field) => currentEndpoint[field] !== endpoint[field])) return null
@@ -436,12 +436,12 @@ export function createEndpointsApi(options = {}) {
         currentEndpoint.models = details.map((detail) => detail.id)
         currentEndpoint.modelDetails = details
       }
-      saveEndpoints(runsDir, current)
+      saveEndpoints(runsDir, current, { assertHeld })
     }
     return currentEndpoint
   }
 
-  function setupQuickEndpoint(body, preset, key) {
+  function setupQuickEndpoint(body, preset, key, assertHeld) {
     let endpoints
     try {
       endpoints = writableEndpoints(runsDir)
@@ -471,8 +471,9 @@ export function createEndpointsApi(options = {}) {
       try {
         const keys = readKeys(runsDir, { strict: true })
         keys[keyName] = key
-        saveKeys(runsDir, keys, { writtenSlots: [keyName] })
-      } catch {
+        saveKeys(runsDir, keys, { writtenSlots: [keyName], assertHeld })
+      } catch (error) {
+        if (error.code === 'EBUSY') throw error
         return { status: 500, error: QUICK_KEY_SAVE_PROBLEM }
       }
       return { endpoint: existing }
@@ -515,35 +516,38 @@ export function createEndpointsApi(options = {}) {
     let writeMark
     if (!reuse) {
       try {
-        writeMark = saveKeys(runsDir, keys, { writtenSlots: [keyName] })[keyName]
-      } catch {
+        writeMark = saveKeys(runsDir, keys, { writtenSlots: [keyName], assertHeld })[keyName]
+      } catch (error) {
+        if (error.code === 'EBUSY') throw error
         return { status: 500, error: QUICK_KEY_SAVE_PROBLEM }
       }
     }
     let previousEndpoints
     try {
       if (reuse) previousEndpoints = readFileSync(endpointsFile(runsDir))
-      saveEndpoints(runsDir, endpoints)
-    } catch {
+      saveEndpoints(runsDir, endpoints, { assertHeld })
+    } catch (failure) {
       let error = ENDPOINT_SAVE_PROBLEM
       if (!reuse) {
         const digest = keyDigest(key)
         try {
-          if (!removeQuickSlot(runsDir, keyName, digest, writeMark)) error += ' The new key slot was left in place.'
+          if (!removeQuickSlot(runsDir, keyName, digest, writeMark, assertHeld)) error += ' The new key slot was left in place.'
         } catch {
           retryQuickSlot(runsDir, keyName, digest, writeMark)
           error += ' The new key slot was left in place for a cleanup retry.'
         }
       }
+      if (failure.code === 'EBUSY') throw failure
       return { status: 500, error }
     }
     if (reuse) {
       try {
-        saveKeys(runsDir, keys, { writtenSlots: [keyName] })
+        saveKeys(runsDir, keys, { writtenSlots: [keyName], assertHeld })
       } catch {
         try {
-          writeFileAtomic(endpointsFile(runsDir), previousEndpoints)
-        } catch {
+          writeFileAtomic(endpointsFile(runsDir), previousEndpoints, { assertHeld })
+        } catch (error) {
+          if (error.code === 'EBUSY') throw error
           return { status: 500, error: `${QUICK_KEY_SAVE_PROBLEM} The previous endpoint could not be restored.` }
         }
         return { status: 500, error: QUICK_KEY_SAVE_PROBLEM }
@@ -633,7 +637,7 @@ export function createEndpointsApi(options = {}) {
       }
       let answer
       try {
-        answer = withCredentialStoreLock(runsDir, () => {
+        answer = withCredentialStoreLock(runsDir, (assertHeld) => {
           const endpoints = writableEndpoints(runsDir)
           const index = endpoints.findIndex((entry) => entry.name.trim() === body.name.trim())
           const savedEndpoint = endpoints[index]
@@ -648,7 +652,7 @@ export function createEndpointsApi(options = {}) {
           if (!savedEndpoint && endpoints.length >= MAX_ENDPOINTS) return { error: TOO_MANY_PROBLEM }
           if (!savedEndpoint) endpoints.push(endpoint)
           else endpoints[index] = endpoint
-          saveEndpoints(runsDir, endpoints)
+          saveEndpoints(runsDir, endpoints, { assertHeld })
           return { endpoint, endpoints: endpoints.filter((entry) => endpointProblem(entry) === null) }
         })
       } catch (error) {
@@ -688,7 +692,7 @@ export function createEndpointsApi(options = {}) {
       }
       let setup
       try {
-        setup = withCredentialStoreLock(runsDir, () => setupQuickEndpoint(body, preset, key))
+        setup = withCredentialStoreLock(runsDir, (assertHeld) => setupQuickEndpoint(body, preset, key, assertHeld))
       } catch (error) {
         sendCredentialSaveError(sendJson, req, res, error, CREDENTIAL_STORE_PROBLEM)
         return true
@@ -783,12 +787,12 @@ export function createEndpointsApi(options = {}) {
       }
       let endpoints
       try {
-        endpoints = withCredentialStoreLock(runsDir, () => {
+        endpoints = withCredentialStoreLock(runsDir, (assertHeld) => {
           const current = writableEndpoints(runsDir)
           const index = current.findIndex((entry) => entry.name === name && endpointProblem(entry) === null)
           if (index === -1) return null
           current.splice(index, 1)
-          saveEndpoints(runsDir, current)
+          saveEndpoints(runsDir, current, { assertHeld })
           return current.filter((entry) => endpointProblem(entry) === null)
         })
       } catch (error) {
