@@ -105,18 +105,13 @@ async function timeItAsync(fn, runs = 5) {
   return { ms: median(times), result }
 }
 
-function perCall(items, fn, cpuTimes) {
+function perCall(items, fn) {
   let worst = 0
   const started = performance.now()
   for (const item of items) {
-    const cpuAt = cpuTimes && process.threadCpuUsage()
     const at = performance.now()
     fn(item)
     worst = Math.max(worst, performance.now() - at)
-    if (cpuTimes) {
-      const { user, system } = process.threadCpuUsage(cpuAt)
-      cpuTimes.push((user + system) / 1000)
-    }
   }
   const total = performance.now() - started
   return { total, mean: total / Math.max(items.length, 1), worst }
@@ -358,14 +353,14 @@ export async function runProbe(options = {}) {
   const frames = hermesFrames(tree, { seed: settings.seed })
   const passes = Array.from({ length: 5 }, () => {
     const pipeline = createPipeline({ agents: AGENTS, tree })
-    const cpuTimes = []
-    const { mean, worst } = perCall(frames, (frame) => pipeline.push(frame), cpuTimes)
-    return { mean, worst, cpuTimes }
+    const warmedAt = performance.now()
+    pipeline.warm()
+    const warmMs = performance.now() - warmedAt
+    return { warmMs, ...perCall(frames, (frame) => pipeline.push(frame)) }
   })
-  const worstMedianCpu = Math.max(...frames.map((_, index) => median(passes.map((pass) => pass.cpuTimes[index]))))
-  row('pipeline, Hermes read or shell line (mean)', 'activity', passes[0].mean)
-  row('pipeline, Hermes read or shell line (median of five wall-time maxima)', 'activity', median(passes.map((pass) => pass.worst)))
-  row('pipeline, Hermes read or shell line (worst median CPU time)', 'activity', worstMedianCpu)
+  row('pipeline, index warm-up', 'load', median(passes.map((pass) => pass.warmMs)))
+  row('pipeline, Hermes read or shell line (mean)', 'activity', median(passes.map((pass) => pass.mean)))
+  row('pipeline, Hermes read or shell line (worst)', 'activity', median(passes.map((pass) => pass.worst)))
 
   return { settings, scale, rows, treeRoot: rootDir }
 }

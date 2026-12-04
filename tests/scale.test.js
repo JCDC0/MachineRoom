@@ -17,8 +17,9 @@ const MEASURED_MS = {
   'planFolderView, one new file': 10.6,
   'layoutRing (cold)': 5,
   'layoutRing (warm)': 5,
+  'pipeline, index warm-up': 63,
   'pipeline, Hermes read or shell line (mean)': 2.7,
-  'pipeline, Hermes read or shell line (worst median CPU time)': 9,
+  'pipeline, Hermes read or shell line (worst)': 9,
   packTree: 48,
 }
 
