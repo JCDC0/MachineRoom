@@ -2501,6 +2501,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     }
     const sessionTails = {}
     let printedSessionId = ''
+    let tentativeSessionId = ''
     const readSessionChunk = (stream, text) => {
       if (!sessionIdFromLine || printedSessionId) return
       const lines = ((sessionTails[stream] ?? '') + text).split(/\r\n?|\n/)
@@ -2532,12 +2533,17 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     const child = spawn(spawnSpec.file, spawnSpec.args, { cwd: command.cwd, env: childEnv, stdio: spawnSpec.input ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'], windowsHide: true })
     const refreshSession = (options) => {
       if (printedSessionId) saveSessionId(printedSessionId)
-      else if (harness === 'hermes' && (!meta.sessionId || options?.afterExit)) {
+      else if (harness === 'hermes') {
         const id = hermesSessionFor(command.cwd, childEnv, harnessStartedAt, options)
-        if (id === null && options?.afterExit) {
-          if (meta.sessionId) saveSessionId(null)
-          console.log('More than one Hermes session matches this run in the Hermes database. Only a session id that Hermes reports is recorded.')
-        } else if (id) saveSessionId(id)
+        if (options?.afterExit) {
+          if (id === null) {
+            console.log('More than one Hermes session matches this run in the Hermes database. Only a session id that Hermes reports is recorded.')
+          } else if (id && (!tentativeSessionId || id === tentativeSessionId)) {
+            saveSessionId(id)
+          }
+        } else if (!tentativeSessionId && validSessionId(id)) {
+          tentativeSessionId = id
+        }
       }
     }
     if (typeof onStart === 'function') onStart()

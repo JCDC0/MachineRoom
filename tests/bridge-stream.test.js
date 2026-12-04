@@ -1366,6 +1366,22 @@ describe('the SSE pending limit', () => {
     expect(reset.events).toEqual([])
   })
 
+  it('replaces a bare tree cursor on a tree-fetch reset from another bridge', async () => {
+    const first = await sourceBridge(SESSION_AGENT, { initialTree: { root: 'project', files: ['old.js'], created: [] } })
+    const second = await sourceBridge(SESSION_AGENT, { initialTree: { root: 'project', files: ['new.js'], created: [] } })
+    const oldPage = await openSse(first.url, {}, '?tree=1&since=0')
+    cleanups.push(() => oldPage.close())
+    expect(frameOf(await oldPage.next())).toMatchObject({ version: 1, files: ['old.js'] })
+    first.send(sessionFrame('test.old', {}))
+    const cursor = await oldPage.next()
+    const page = await openSse(second.url, { 'Last-Event-ID': cursor.id }, '?tree=1&treeFetch=1&since=1')
+    cleanups.push(() => page.close())
+    expect((await page.next()).event).toBe('reset')
+    const tree = await page.next(() => true, 1000)
+    expect(tree.event).toBe('tree')
+    expect(frameOf(tree)).toMatchObject({ full: true, version: 1, files: ['new.js'] })
+  })
+
   it('serializes and encodes each tree shape once across clients on the same version', async () => {
     const tree = { root: 'project', files: ['src/a.js'], created: [] }
     const { url } = await sourceBridge(SESSION_AGENT, { initialTree: tree, readTree: async () => tree })
