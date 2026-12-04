@@ -108,6 +108,21 @@ describe('codex harness command builder', () => {
     expect(cmd.args.at(-1)).toBe('Audit')
   })
 
+  it('turns on sandbox network only for a lane with network true in workspace-write', () => {
+    const flag = ['-c', 'sandbox_workspace_write.network_access=true']
+    const has = (args) => args.some((arg, i) => arg === flag[0] && args[i + 1] === flag[1])
+    const run = (cli, mode) => codexHarness.command({ cli: { bin: 'codex', ...cli }, prompt: 'Go', folder: '/sandbox', mode }).args
+    const edits = run({ network: true, effort: 'high', addDirs: ['/one'] })
+    expect(has(edits)).toBe(true)
+    expect(edits.indexOf('sandbox_workspace_write.network_access=true')).toBeGreaterThan(edits.indexOf('model_reasoning_effort=high'))
+    expect(edits.at(-1)).toBe('Go')
+    expect(has(run({ network: true }, 'auto'))).toBe(true)
+    expect(has(run({ network: true }, 'plan'))).toBe(false)
+    expect(has(run({ network: true }, 'bypass'))).toBe(false)
+    expect(has(run({ network: 'true' }))).toBe(false)
+    expect(has(run({}))).toBe(false)
+  })
+
   it('expands environment variables in an addDirs entry', () => {
     const cmd = codexHarness.command({
       cli: { bin: 'codex', addDirs: ['%LOCALAPPDATA%\\MachineRoom\\.git'] },

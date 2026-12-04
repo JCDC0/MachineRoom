@@ -107,10 +107,12 @@ export const codexHarness = {
     const effort = reasoning ?? cli?.effort
     const args = ['exec', '--json']
     if (cli?.model) args.push('--model', String(cli.model))
-    if (mode === 'bypass') args.push('--dangerously-bypass-approvals-and-sandbox')
-    else args.push('--sandbox', mode === 'plan' ? 'read-only' : 'workspace-write')
+    const sandbox = mode === 'bypass' ? '' : mode === 'plan' ? 'read-only' : 'workspace-write'
+    if (sandbox) args.push('--sandbox', sandbox)
+    else args.push('--dangerously-bypass-approvals-and-sandbox')
     args.push('--skip-git-repo-check')
     if (effort) args.push('-c', `model_reasoning_effort=${effort}`)
+    if (cli?.network === true && sandbox === 'workspace-write') args.push('-c', 'sandbox_workspace_write.network_access=true')
     for (const dir of Array.isArray(cli?.addDirs) ? cli.addDirs : []) {
       if (typeof dir === 'string') args.push('--add-dir', expandBin(dir, env))
     }
