@@ -1660,10 +1660,10 @@ export function createMockClient({ latencyMs = 120, runMs = latencyMs * 50, now 
         }
         if (confirmed !== true) throw new Error('Confirm the model change first.')
         const chat = chatStore(id)
-        const harness = (id && id !== 'orchestrator')
-          ? (ladder.subs.find((s) => s.id === id)?.harness ?? 'opencode')
-          : 'claude'
-        const allowed = state.models.some((m) => m.id === model && m.harness === harness)
+        const harness = chatHarness(id)
+        const expectedHarness = typeof idOrOptions === 'object' && idOrOptions !== null ? idOrOptions.expectedHarness : undefined
+        if (expectedHarness !== undefined && expectedHarness !== harness) throw new Error('The harness changed while editing. Reopen the editor and choose a model again.')
+        const allowed = (model === '' && expectedHarness !== undefined && harness !== 'machineroom') || state.models.some((m) => m.id === model && m.harness === harness)
         if (!allowed) throw new Error('Choose a model listed for this harness.')
         chat.model = model
         chat.contextWindow = resolveContextWindow(model, harness, chat.contextWindow)
