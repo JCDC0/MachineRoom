@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { decodePathPart, keyFromFile, keyStoreVersion, readKeys, saveKeys, withCredentialStoreLock, writeFileAtomic } from './family.js'
+import { CREDENTIAL_BUSY_PROBLEM, decodePathPart, keyFromFile, keyStoreVersion, readKeys, saveKeys, sendCredentialSaveError, withCredentialStoreLock, writeFileAtomic } from './family.js'
 import { readSearchChoice } from './search.js'
 
 export const MAX_ENDPOINTS = 20
@@ -644,8 +644,8 @@ export function createEndpointsApi(options = {}) {
           saveEndpoints(runsDir, endpoints)
           return { endpoint, endpoints: endpoints.filter((entry) => endpointProblem(entry) === null) }
         })
-      } catch {
-        sendJson(req, res, 500, { error: ENDPOINT_SAVE_PROBLEM })
+      } catch (error) {
+        sendCredentialSaveError(sendJson, req, res, error, ENDPOINT_SAVE_PROBLEM)
         return true
       }
       if (!answer.error && typeof notify === 'function') notify({ topic: 'endpoints' })
@@ -682,8 +682,8 @@ export function createEndpointsApi(options = {}) {
       let setup
       try {
         setup = withCredentialStoreLock(runsDir, () => setupQuickEndpoint(body, preset, key))
-      } catch {
-        sendJson(req, res, 500, { error: CREDENTIAL_STORE_PROBLEM })
+      } catch (error) {
+        sendCredentialSaveError(sendJson, req, res, error, CREDENTIAL_STORE_PROBLEM)
         return true
       }
       if (setup.error) {
@@ -704,7 +704,11 @@ export function createEndpointsApi(options = {}) {
       let saveError = ''
       try {
         currentEndpoint = saveFetched(endpoint, fetched)
-      } catch {
+      } catch (error) {
+        if (error?.code === 'EBUSY') {
+          sendJson(req, res, 503, { error: CREDENTIAL_BUSY_PROBLEM })
+          return true
+        }
         currentEndpoint = endpoint
         saveError = 'The endpoint was saved, but the model list was not saved.'
       }
@@ -780,8 +784,8 @@ export function createEndpointsApi(options = {}) {
           saveEndpoints(runsDir, current)
           return current.filter((entry) => endpointProblem(entry) === null)
         })
-      } catch {
-        sendJson(req, res, 500, { error: 'The endpoint could not be deleted.' })
+      } catch (error) {
+        sendCredentialSaveError(sendJson, req, res, error, 'The endpoint could not be deleted.')
         return true
       }
       if (!endpoints) {

@@ -2,7 +2,10 @@ import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { webSearchTool } from '../scripts/mr-agent.mjs'
+import { writeKey } from '../server/family.js'
+import * as searchSettings from '../server/search.js'
 import { writeSearchChoice } from '../server/search.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
@@ -56,6 +59,7 @@ function runAgent(args, env) {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const server of servers) {
     server.closeAllConnections?.()
     await new Promise((done) => server.close(() => done()))
@@ -65,6 +69,44 @@ afterEach(async () => {
 })
 
 describe('the MachineRoom agent web tools', () => {
+  it('keeps a search provider and its key together while another room rotates the slot', async () => {
+    const runs = tempDir('mr-agent-search-rotation-')
+    const slot = 'shared'
+    const searchKey = ['old', 'search', 'value'].join('-')
+    const endpointKey = ['new', 'endpoint', 'value'].join('-')
+    const choice = { provider: 'tavily', url: '', keyName: slot }
+    writeSearchChoice(runs, choice)
+    writeKey(runs, slot, searchKey)
+
+    function rotate() {
+      writeSearchChoice(runs, { provider: 'brave', url: '', keyName: 'other' })
+      writeKey(runs, slot, endpointKey)
+    }
+
+    const readChoice = searchSettings.readSearchChoice
+    let blocked
+    const snapshotRead = vi.spyOn(searchSettings, 'readSearchChoice').mockImplementation((folder) => {
+      const saved = readChoice(folder)
+      try {
+        rotate()
+      } catch (error) {
+        blocked = error.code
+      }
+      return saved
+    })
+    const searchClient = vi.spyOn(searchSettings, 'searchWeb').mockImplementation(async () => {
+      rotate()
+      return { text: 'Found it.' }
+    })
+
+    const outcome = await webSearchTool({ query: 'machineroom' }, { runsFolder: runs })
+    expect(snapshotRead).toHaveBeenCalledOnce()
+    expect(blocked).toBe('EBUSY')
+    expect(searchClient).toHaveBeenCalledExactlyOnceWith('machineroom', { choice, key: searchKey })
+    expect(readChoice(runs).provider).toBe('brave')
+    expect(outcome).toEqual({ text: 'Found it.', isError: false })
+  })
+
   it('calls web_search through the saved provider and returns the result', async () => {
     const search = await fakeServer((req, res) => {
       res.setHeader('content-type', 'application/json')

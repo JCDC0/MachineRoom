@@ -17,6 +17,7 @@ afterEach(() => {
 const request = { method: 'POST', headers: { origin: 'http://localhost' } }
 const quickUrl = new URL('http://localhost/api/endpoints/quick')
 const endpointUrl = new URL('http://localhost/api/endpoints')
+const busyAnswer = { status: 503, body: { error: 'The key store is busy. Try again.' } }
 
 describe('quick connect during endpoint edits', () => {
   it.each(['added', 'changed', 'deleted'])('keeps an endpoint %s while models load', async (change) => {
@@ -80,8 +81,8 @@ describe('Quick setup rollback with another writer', () => {
           import { createSearchApi } from './server/search.js'
           const runsFolder = process.argv[1]
           const request = { method: 'POST', headers: { origin: 'http://localhost' } }
-          const statuses = []
-          const sendJson = (_req, _res, status) => statuses.push(status)
+          const answers = []
+          const sendJson = (_req, _res, status, body) => answers.push({ status, body })
           const endpoints = createEndpointsApi({ runsFolder, sendJson, readJsonBody: async () => ({
             name: 'Other', provider: 'Custom', baseUrl: 'https://other.example/v1', keyName: 'OpenRouter', models: [], confirmed: true,
           }) })
@@ -92,11 +93,11 @@ describe('Quick setup rollback with another writer', () => {
           await search.handle(request, {}, new URL('http://localhost/api/search-provider'))
           try {
             writeKey(runsFolder, 'OpenRouter', ['other', 'writer', 'value'].join('-'))
-            statuses.push('written')
+            answers.push('written')
           } catch (error) {
-            statuses.push(error.code)
+            answers.push(error.code)
           }
-          process.stdout.write(JSON.stringify(statuses))
+          process.stdout.write(JSON.stringify(answers))
         `, runsFolder], { encoding: 'utf8', timeout: 15000 })
       }
       actualSave(folder, keys)
@@ -109,7 +110,7 @@ describe('Quick setup rollback with another writer', () => {
     })
     await api.handle(request, {}, quickUrl)
     expect(child?.status).toBe(0)
-    expect(JSON.parse(child.stdout)).toEqual([500, 500, 'EBUSY'])
+    expect(JSON.parse(child.stdout)).toEqual([busyAnswer, busyAnswer, 'EBUSY'])
     expect(answers).toEqual([{ status: 500, body: { error: 'The endpoint could not be saved.' } }])
     expect(readEndpoints(runsFolder)).toEqual([])
     expect(readSearchChoice(runsFolder).provider).toBe('')
@@ -117,6 +118,31 @@ describe('Quick setup rollback with another writer', () => {
     family.writeKey(runsFolder, 'OpenRouter', key)
     expect(family.readKeys(runsFolder).OpenRouter).toBe(key)
   }, 20000)
+
+  it.each(['endpoint', 'model list'])('returns 503 when Quick setup cannot lock the store to save the %s', async (phase) => {
+    const runsFolder = makeTempDir('quick-save-busy-')
+    folders.push(runsFolder)
+    const answers = []
+    const actualLock = family.withCredentialStoreLock
+    let busy = phase === 'endpoint'
+    vi.spyOn(family, 'withCredentialStoreLock').mockImplementation((...args) => {
+      if (busy) throw Object.assign(new Error('Busy'), { code: 'EBUSY' })
+      return actualLock(...args)
+    })
+    const api = createEndpointsApi({
+      runsFolder,
+      sendJson: (_req, _res, status, body) => answers.push({ status, body }),
+      readJsonBody: async () => ({ provider: 'OpenRouter', key: ['quick', 'value'].join('-'), confirmed: true }),
+      fetchImpl: async () => {
+        busy = true
+        return { ok: true, json: async () => ({ data: [{ id: 'new-model' }] }) }
+      },
+    })
+
+    await api.handle(request, {}, quickUrl)
+    expect(answers).toEqual([busyAnswer])
+    expect(readEndpoints(runsFolder).map(({ models }) => models)).toEqual(phase === 'endpoint' ? [] : [[]])
+  })
 
   it.each(['unused', 'endpoint', 'search', 'rewritten'])('rechecks a deferred slot after it was left %s', async (use) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

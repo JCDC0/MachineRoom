@@ -2,7 +2,7 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { dirname, join } from 'node:path'
-import { withCredentialStoreLock } from './family.js'
+import { sendCredentialSaveError, withCredentialStoreLock } from './family.js'
 
 const SEARCH_PROVIDERS = ['searxng', 'tavily', 'brave', 'duckduckgo']
 export const SEARCH_OFF = 'Web search is off. Pick a provider in Settings.'
@@ -143,8 +143,8 @@ export function createSearchApi({ runsFolder = '', sendJson, readJsonBody } = {}
     }
     try {
       writeSearchChoice(runsFolder, cleaned.choice)
-    } catch {
-      sendJson(req, res, 500, { error: SEARCH_SAVE_PROBLEM })
+    } catch (error) {
+      sendCredentialSaveError(sendJson, req, res, error, SEARCH_SAVE_PROBLEM)
       return true
     }
     sendJson(req, res, 200, cleaned.choice)

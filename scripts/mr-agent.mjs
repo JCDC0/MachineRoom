@@ -4,7 +4,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, re
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
-import { keyFromFile } from '../server/family.js'
+import { keyFromFile, withCredentialStoreLock } from '../server/family.js'
 import { killTree } from '../server/processTree.js'
 import { runsFolder } from '../server/lanes-source.js'
 import { gitPath, programPath } from '../server/programPath.js'
@@ -1032,30 +1032,27 @@ function shellTool(args, cwd) {
   })
 }
 
-async function slotKey(folder, name) {
-  const slot = String(name ?? '').trim()
+function slotKey(folder, slot) {
   if (slot === '') return ''
-  try {
-    const family = await import('../server/family.js')
-    if (typeof family.readKey === 'function') {
-      const value = await family.readKey(folder, slot)
-      if (typeof value === 'string' && value !== '') return value
-    }
-  } catch {}
-  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(slot)) {
-    const value = process.env[slot]
-    if (typeof value === 'string' && value !== '') return value
-  }
-  return ''
+  const stored = keyFromFile(folder, slot)
+  return stored || (/^[A-Za-z_][A-Za-z0-9_]*$/.test(slot) ? process.env[slot] ?? '' : '')
 }
 
-async function webSearchTool(args, web) {
+export async function webSearchTool(args, web) {
   const query = typeof args.query === 'string' ? args.query.trim() : ''
   if (query === '') return { text: 'web_search needs a query.', isError: true }
-  const choice = readSearchChoice(web.runsFolder)
-  if (choice.provider === '') return { text: SEARCH_OFF, isError: false }
-  const key = choice.keyName === '' ? '' : await slotKey(web.runsFolder, choice.keyName)
-  const outcome = await searchWeb(query, { choice, key })
+  const folder = web.runsFolder
+  let snapshot
+  try {
+    snapshot = withCredentialStoreLock(folder, () => {
+      const choice = readSearchChoice(folder)
+      return { choice, key: slotKey(folder, choice.keyName) }
+    }, { create: false })
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+  if (!snapshot || snapshot.choice.provider === '') return { text: SEARCH_OFF, isError: false }
+  const outcome = await searchWeb(query, snapshot)
   return { text: outcome.text, isError: Boolean(outcome.error) }
 }
 
