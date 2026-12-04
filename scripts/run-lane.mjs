@@ -2499,7 +2499,6 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
         return false
       }
     }
-    let ambiguousSession = false
     const sessionTails = {}
     let printedSessionId = ''
     const readSessionChunk = (stream, text) => {
@@ -2536,9 +2535,8 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       else if (harness === 'hermes' && (!meta.sessionId || options?.afterExit)) {
         const id = hermesSessionFor(command.cwd, childEnv, harnessStartedAt, options)
         if (id === null && options?.afterExit) {
-          ambiguousSession = true
           if (meta.sessionId) saveSessionId(null)
-          console.log('More than one Hermes session matches this run. No session was recorded.')
+          console.log('More than one Hermes session matches this run in the Hermes database. Only a session id that Hermes reports is recorded.')
         } else if (id) saveSessionId(id)
       }
     }
@@ -2794,7 +2792,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     const report = harness === 'hermes' ? readUsage(usageFile) : null
     let toolLines = { count: 0, session: '' }
     if (harness === 'hermes') {
-      if (!printedSessionId && !ambiguousSession) saveSessionId(report?.session_id)
+      if (!printedSessionId) saveSessionId(report?.session_id)
       printUsage(usageFile)
       toolLines = captureToolLines(command.file, report?.session_id, logPath, secrets)
       console.log(`tool lines: ${toolLines.count}`)

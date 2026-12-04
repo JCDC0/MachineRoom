@@ -3407,7 +3407,8 @@ describe('run-lane session attribution', () => {
     ['one matching session', false, false, 'database-session'],
     ['two matching sessions', true, false, undefined],
     ['a printed session', true, true, 'printed-session'],
-  ])('attributes a rollback database with %s', async (_label, second, printed, expected) => {
+    ['two matching sessions and a usage report', true, false, 'usage-session', true],
+  ])('attributes a rollback database with %s', async (_label, second, printed, expected, usage = false) => {
     const folder = makeTempDir('mr-lane-rollback-')
     const name = 'hermes-rollback-run'
     const hermesHome = join(folder, 'hermes')
@@ -3425,6 +3426,7 @@ describe('run-lane session attribution', () => {
       "add.run('other-session', join(process.cwd(), 'other'), Date.now() / 1000, null)",
       ...(second ? ["add.run('second-session', process.cwd(), Date.now() / 1000, null)"] : []),
       ...(printed ? ["console.log('Session: printed-session')"] : []),
+      ...(usage ? [";(await import('node:fs')).writeFileSync(join(process.cwd(), 'hermes-rollback-run.usage.json'), JSON.stringify({ session_id: 'usage-session' }))"] : []),
       'db.close()',
     ].join('\n'))
     const command = vi.spyOn(harnessByKey.hermes, 'command').mockReturnValue({
@@ -3441,7 +3443,7 @@ describe('run-lane session attribution', () => {
         project: folder, task: prompt, usageFile: join(folder, `${name}.usage.json`),
       })
       expect(JSON.parse(readFileSync(join(folder, `${name}.meta.json`), 'utf8')).sessionId).toBe(expected)
-      const notices = output.mock.calls.filter(([line]) => line === 'More than one Hermes session matches this run. No session was recorded.')
+      const notices = output.mock.calls.filter(([line]) => line === 'More than one Hermes session matches this run in the Hermes database. Only a session id that Hermes reports is recorded.')
       expect(notices).toHaveLength(second && !printed ? 1 : 0)
     } finally {
       output.mockRestore()
