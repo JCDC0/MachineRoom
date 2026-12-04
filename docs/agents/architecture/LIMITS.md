@@ -2,6 +2,15 @@
 
 What the room does not do, and the measurements behind each limit.
 
+## Scale probe measurements
+
+| Stage at 40,000 files | Measured time |
+| --- | --- |
+| pipeline, index warm-up | 63 ms |
+| pipeline, Hermes read or shell line (median worst of 5 passes) | 1 to 2 ms |
+
+The worst row is the median of the slowest activity in each of five passes. The test retains its 90 ms threshold.
+
 ## Known limits
 
 - P502: the owner measured the 21-lane reviews list at 4.8 to 5.1 seconds before caching. On 2026-11-17 a two-lane test fixture took 280 ms on its first list and 118 ms on its cached list; this is not a 21-lane comparison.

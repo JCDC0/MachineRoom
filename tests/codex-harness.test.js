@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { readAllLanes } from '../server/agents-config.js'
 import { codexHarness } from '../src/harnesses/codex.js'
 import { createCodexParser } from '../src/model/parsers/codex.js'
 
@@ -12,6 +13,18 @@ const ctx = {
 const lines = (...items) => items.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join('\n') + '\n'
 
 describe('codex harness command builder', () => {
+  it('keeps network access on its configured lane across template reordering', () => {
+    const enabled = { cli: { harness: 'codex', bin: 'codex', network: true } }
+    const disabled = { cli: { harness: 'codex', bin: 'codex' } }
+    const agents = [{ key: 'made', name: 'Made', harness: 'codex', model: 'model' }]
+    for (const lanesJson of [{ enabled, disabled }, { disabled, enabled }]) {
+      const lanes = readAllLanes({ lanesJson, agents })
+      const args = (lane) => codexHarness.command({ cli: lane.cli, prompt: 'Go', mode: 'auto' }).args
+      expect(args(lanes.enabled)).toContain('sandbox_workspace_write.network_access=true')
+      expect(args(lanes.made)).not.toContain('sandbox_workspace_write.network_access=true')
+    }
+  })
+
   it('uses the workspace sandbox when no mode is passed', () => {
     const args = codexHarness.command({ cli: {}, prompt: 'Do it.' }).args
     expect(args.slice(args.indexOf('--sandbox'), args.indexOf('--sandbox') + 2)).toEqual(['--sandbox', 'workspace-write'])

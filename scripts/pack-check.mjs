@@ -55,6 +55,7 @@ export const SPAWNED_SCRIPTS = [
 
 const PACK_SCRIPTS = new Set([
   'scripts/acp-run.mjs',
+  'scripts/check-node.mjs',
   'scripts/lane-lock.mjs',
   'scripts/mcp-bridge.mjs',
   'scripts/mr-agent.mjs',
@@ -114,7 +115,7 @@ export function isForbidden(path) {
   return false
 }
 
-export function findPackProblems({ packed = [], imports = [], missing = [], runtimeReads = [], spawned = [] } = {}) {
+export function findPackProblems({ packed = [], imports = [], missing = [], runtimeReads = [], spawned = [], preScripts = [] } = {}) {
   const packedSet = new Set(packed.map((path) => toPosix(path)))
   const missingSet = new Set(missing)
   const problems = []
@@ -135,6 +136,9 @@ export function findPackProblems({ packed = [], imports = [], missing = [], runt
     if (!packedSet.has(path)) {
       problems.push(`The pack list leaves out ${path}, which the bridge spawns.`)
     }
+  }
+  for (const path of [...new Set(preScripts)].sort()) {
+    if (!packedSet.has(path)) problems.push(`The pack list leaves out ${path}, which a pre-script names.`)
   }
   for (const path of [...packedSet].sort()) {
     if (isForbidden(path)) problems.push(`The pack list holds ${path}, which must not ship.`)
@@ -224,6 +228,11 @@ export function packCheck(root = ROOT, { run = runPack } = {}) {
   } catch {
     return { code: 1, lines: ['npm pack gave no file list.'] }
   }
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const preScripts = Object.entries(manifest.scripts ?? {})
+    .filter(([name, command]) => name.startsWith('pre') && typeof command === 'string')
+    .flatMap(([, command]) => [...command.matchAll(/(?:^|[\s"'=])((?:\.[/\\])?[\w.-]+(?:[/\\][\w.-]+)*\.[\w-]+)/g)]
+      .map((match) => match[1].replaceAll('\\', '/').replace(/^\.\//, '')))
   const walked = walkImports([ENTRY, ...SPAWNED_SCRIPTS], root)
   const problems = findPackProblems({
     packed: report.files,
@@ -231,13 +240,14 @@ export function packCheck(root = ROOT, { run = runPack } = {}) {
     missing: walked.missing,
     runtimeReads: RUNTIME_READS,
     spawned: SPAWNED_SCRIPTS,
+    preScripts,
   })
   if (problems.length > 0) return { code: 1, lines: problems }
   return {
     code: 0,
     lines: [
       `Pack check passed: ${report.count} files, ${formatSize(report.size)} packed.`,
-      'The check read the pack list, every import, the run-time reads, the spawned scripts and the files that must not ship.',
+      'The check read the pack list, every import, the run-time reads, the spawned scripts, pre-scripts and the files that must not ship.',
     ],
   }
 }
