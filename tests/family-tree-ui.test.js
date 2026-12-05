@@ -346,6 +346,53 @@ describe('FamilyTree rows', () => {
     })
   })
 
+  it('compares an explicit Auto choice with the mode returned after a harness switch', async () => {
+    for (const returnedMode of ['plan', undefined, 'auto']) {
+      const { client } = makeClient()
+      client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'frontend' ? { ...node, harness: 'claude', model: 'sonnet' } : node) })
+      client.orchestrators = async () => [{ id: 'frontend', harness: 'claude', model: 'sonnet', mode: 'plan' }]
+      client.harnesses = async () => ({ harnesses: [...HARNESSES.harnesses, { key: 'codex', name: 'Codex', available: true, models: [], efforts: [] }] })
+      client.setOrchestratorHarness = vi.fn(async () => ({ mode: returnedMode }))
+      client.setOrchestratorMode = vi.fn(async () => ({}))
+      await withDom(async ({ container, root }) => {
+        await mount(root, client)
+        await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
+        await type(root, container.querySelector('[aria-label="Harness for Frontend"]'), 'codex')
+        await type(root, container.querySelector('[aria-label="Mode for Frontend"]'), 'edits')
+        await type(root, container.querySelector('[aria-label="Mode for Frontend"]'), 'auto')
+        await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
+        await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
+        if (returnedMode === 'auto') expect(client.setOrchestratorMode).not.toHaveBeenCalled()
+        else expect(client.setOrchestratorMode).toHaveBeenCalledWith({ id: 'frontend', mode: 'auto', confirmed: true })
+      })
+    }
+  })
+
+  it('retries a failed explicit mode after saving the harness', async () => {
+    const { client } = makeClient()
+    let harness = 'claude'
+    client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'frontend' ? { ...node, harness, model: harness === 'claude' ? 'sonnet' : '' } : node) })
+    client.orchestrators = async () => [{ id: 'frontend', harness, mode: 'plan' }]
+    client.harnesses = async () => ({ harnesses: [...HARNESSES.harnesses, { key: 'codex', name: 'Codex', available: true, models: [], efforts: [] }] })
+    client.setOrchestratorHarness = vi.fn(async () => { harness = 'codex'; return { mode: 'plan' } })
+    client.setOrchestratorMode = vi.fn().mockRejectedValueOnce(new Error('Mode failed.')).mockResolvedValue({})
+    await withDom(async ({ container, root }) => {
+      await mount(root, client)
+      await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
+      await type(root, container.querySelector('[aria-label="Harness for Frontend"]'), 'codex')
+      await type(root, container.querySelector('[aria-label="Mode for Frontend"]'), 'edits')
+      await type(root, container.querySelector('[aria-label="Mode for Frontend"]'), 'auto')
+      await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
+      await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
+      expect(container.textContent).toContain('Mode failed.')
+      await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
+      await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
+      expect(client.setOrchestratorHarness).toHaveBeenCalledTimes(1)
+      expect(client.setOrchestratorMode).toHaveBeenCalledTimes(2)
+      expect(client.setOrchestratorMode).toHaveBeenLastCalledWith({ id: 'frontend', mode: 'auto', confirmed: true })
+    })
+  })
+
   it('saves a pending model that diverges again while confirmation is open', async () => {
     const { client } = makeClient()
     const listeners = new Set()
