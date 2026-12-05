@@ -1985,7 +1985,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     return Number.isFinite(lockMs) && Number.isFinite(itemMs) && lockMs === itemMs
   }
 
-  function currentRunName(item, activeLane, runKey) {
+  function currentRunName(item, activeLane, runKey, checkOpenRuns) {
     const candidates = activeLane !== runKey ? [activeLane, runKey] : [runKey]
     for (const key of candidates) {
       const info = readLockInfo(key)
@@ -1993,6 +1993,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         return logRunName(info.log)
       }
     }
+    if (!checkOpenRuns) return ''
     try {
       const source = typeof lanesSource === 'function' ? lanesSource() : lanesSource
       const open = source && typeof source.openRuns === 'function' ? source.openRuns() : []
@@ -2009,9 +2010,13 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
   }
 
   async function waitForRunName(item, activeLane, runKey) {
+    let nextOpenRunsAt = 0
     for (;;) {
       if (stopped || item.closed || item.stopping) return ''
-      const found = currentRunName(item, activeLane, runKey)
+      const now = performance.now()
+      const checkOpenRuns = now >= nextOpenRunsAt
+      if (checkOpenRuns) nextOpenRunsAt = now + 1000
+      const found = currentRunName(item, activeLane, runKey, checkOpenRuns)
       if (found) return found
       await new Promise((done) => {
         const timer = setTimeout(done, 20)
