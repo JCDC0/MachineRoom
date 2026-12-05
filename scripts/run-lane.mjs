@@ -2404,7 +2404,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     const startedBy = options.startedBy || sessionStartedBy(process.env)
     const sessionStarter = cleanStartedBy(startedBy)
     const startedAt = Number.isFinite(Number(givenStartedAt)) && Number(givenStartedAt) > 0 ? Number(givenStartedAt) : Date.now()
-    const meta = {
+    let meta = {
       lane: options.lane, briefHash, briefs: project ? [] : wanted.map((brief) => brief.id),
       ...(sessionIdFromLine ? {} : { sessionId }),
       startedAt: new Date(startedAt).toISOString(), branch: checkpoint?.branch ?? '',
@@ -2472,9 +2472,10 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     let sessionPoll = null
     const validSessionId = (id) => typeof id === 'string' && /^[\w-]{1,128}$/.test(id)
       && maskKeys(id).text === id && !secrets.some((secret) => id.includes(secret))
-    const saveSessionId = (id) => {
+    const saveSessionId = (id, field = 'sessionId') => {
       if (id !== null && !validSessionId(id)) return false
-      if (meta.sessionId === id) return true
+      const confirmed = field === 'sessionId'
+      if ((meta[field] ?? null) === id && (!confirmed || !meta.tentativeSessionId)) return true
       const temp = `${metaPath}.${process.pid}.tmp`
       try {
         let current = meta
@@ -2483,12 +2484,12 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
           if (disk && typeof disk === 'object' && !Array.isArray(disk)) current = disk
         } catch {}
         const next = { ...current }
-        if (id === null) delete next.sessionId
-        else next.sessionId = id
+        if (confirmed) delete next.tentativeSessionId
+        if (id === null) delete next[field]
+        else next[field] = id
         writeFileSync(temp, `${JSON.stringify(next)}\n`)
         renameSync(temp, metaPath)
-        if (id === null) delete meta.sessionId
-        else meta.sessionId = id
+        meta = next
         clearInterval(sessionPoll)
         sessionPoll = null
         return true
@@ -2531,19 +2532,14 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     const namedAfter = process.platform === 'linux' ? Math.ceil(uptime() * 100) : Date.now()
     const harnessStartedAt = Date.now()
     const child = spawn(spawnSpec.file, spawnSpec.args, { cwd: command.cwd, env: childEnv, stdio: spawnSpec.input ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'], windowsHide: true })
-    const refreshSession = (options) => {
+    const refreshSession = () => {
       if (printedSessionId) saveSessionId(printedSessionId)
       else if (harness === 'hermes') {
-        const id = hermesSessionFor(command.cwd, childEnv, harnessStartedAt, options)
-        if (options?.afterExit) {
-          if (id === null) {
-            console.log('More than one Hermes session matches this run in the Hermes database. Only a session id that Hermes reports is recorded.')
-          } else if (id && (!tentativeSessionId || id === tentativeSessionId)) {
-            saveSessionId(id)
-          }
-        } else if (!tentativeSessionId && validSessionId(id)) {
-          tentativeSessionId = id
+        if (!tentativeSessionId) {
+          const id = hermesSessionFor(command.cwd, childEnv, harnessStartedAt)
+          if (validSessionId(id)) tentativeSessionId = id
         }
+        if (tentativeSessionId) saveSessionId(tentativeSessionId, 'tentativeSessionId')
       }
     }
     if (typeof onStart === 'function') onStart()
@@ -2746,7 +2742,17 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     clearInterval(sessionPoll)
     readSessionChunk('stdout', '\n')
     readSessionChunk('stderr', '\n')
-    refreshSession({ afterExit: harnessExited })
+    const report = harness === 'hermes' ? readUsage(usageFile) : null
+    if (printedSessionId) saveSessionId(printedSessionId)
+    else if (harness === 'hermes') {
+      const id = harnessExited ? hermesSessionFor(command.cwd, childEnv, harnessStartedAt, { afterExit: true }) : ''
+      if (id === null) {
+        console.log('More than one Hermes session matches this run in the Hermes database. Only a session id that Hermes reports is recorded.')
+      }
+      const databaseId = id && id === tentativeSessionId ? id : null
+      const usageId = report?.session_id
+      saveSessionId(validSessionId(usageId) ? usageId : databaseId)
+    }
     if (closeTimer !== null) {
       clearTimeout(closeTimer)
       closeTimer = null
@@ -2795,10 +2801,8 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     console.log(`exit code: ${result.code === null ? 'none' : result.code}${stopNote ? ` (${stopNote})` : ''}`)
     console.log(`minutes: ${minutes}`)
     console.log(`log: ${printedRunsFolder(logPath)}`)
-    const report = harness === 'hermes' ? readUsage(usageFile) : null
     let toolLines = { count: 0, session: '' }
     if (harness === 'hermes') {
-      if (!printedSessionId) saveSessionId(report?.session_id)
       printUsage(usageFile)
       toolLines = captureToolLines(command.file, report?.session_id, logPath, secrets)
       console.log(`tool lines: ${toolLines.count}`)

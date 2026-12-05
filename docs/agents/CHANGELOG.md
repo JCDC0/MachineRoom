@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Hide tentative Hermes lane sessions from the owner feed, stop live database reads after the first match, and prefer reported IDs at exit (P888).
+
 - Keep chosen Family Tree modes across harness switches and recheck pending edits when confirming a save (P887).
 
 - Correct live setup, credential, search, session, archive and reconnect details against the code (P884).

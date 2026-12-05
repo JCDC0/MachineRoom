@@ -257,19 +257,21 @@ export function createHermesSessionsReader(options = {}) {
         metaFiles.delete(name)
         continue
       }
-      const cached = metaFiles.get(name)
-      if (cached && cached.mtimeMs === mtimeMs) {
-        if (cached.sessionId) skipped.add(cached.sessionId)
-        continue
+      let cached = metaFiles.get(name)
+      if (!cached || cached.mtimeMs !== mtimeMs) {
+        try {
+          const meta = JSON.parse(readFileSync(path, 'utf8'))
+          const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
+          const tentativeSessionId = typeof meta?.tentativeSessionId === 'string' && meta.tentativeSessionId !== '' ? meta.tentativeSessionId : null
+          cached = { mtimeMs, sessionId, tentativeSessionId }
+          metaFiles.set(name, cached)
+        } catch {
+          metaFiles.delete(name)
+          continue
+        }
       }
-      try {
-        const meta = JSON.parse(readFileSync(path, 'utf8'))
-        const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
-        metaFiles.set(name, { mtimeMs, sessionId })
-        if (sessionId) skipped.add(sessionId)
-      } catch {
-        metaFiles.delete(name)
-      }
+      if (cached.sessionId) skipped.add(cached.sessionId)
+      if (cached.tentativeSessionId) skipped.add(cached.tentativeSessionId)
     }
     for (const name of metaFiles.keys()) {
       if (!seen.has(name)) metaFiles.delete(name)
