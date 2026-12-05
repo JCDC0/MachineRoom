@@ -5,6 +5,7 @@
 - Recover credential locks with abandoned owners and scan staging once per process (P889).
 
 - Recover interrupted archive copies and clear abandoned archive staging entries (P886).
+- Hide tentative Hermes lane sessions from the owner feed, stop live database reads after the first match, and prefer reported IDs at exit (P888).
 
 - Keep chosen Family Tree modes across harness switches and recheck pending edits when confirming a save (P887).
 

@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -304,6 +304,28 @@ describe('the Hermes session reader', () => {
     expect(frames).toEqual([])
     expect(stats).toEqual([metaPath])
     expect(reader.metaFiles().get('lane-1.meta.json').sessionId).toBe('ses-lane')
+  })
+
+  it('hides a tentative lane session until its metadata drops the candidate', () => {
+    const { projectRoot, runsFolder, dbPath } = setup()
+    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder })
+    const metaPath = join(runsFolder, 'lane-1.meta.json')
+    const tempPath = `${metaPath}.tmp`
+    reader.tick()
+    writeFileSync(tempPath, JSON.stringify({ tentativeSessionId: 'ses-candidate' }))
+    renameSync(tempPath, metaPath)
+
+    for (const id of ['ses-candidate', 'ses-owner']) {
+      addSession(dbPath, { id, cwd: projectRoot })
+      addMessage(dbPath, { sessionId: id, role: 'assistant', calls: [call('read_file', { path: 'src/math.js' }, id)] })
+    }
+    reader.tick()
+    expect([...new Set(frames.map((frame) => frame.payload.session))]).toEqual(['ses-owner'])
+
+    writeFileSync(tempPath, JSON.stringify({ sessionId: 'ses-reported' }))
+    renameSync(tempPath, metaPath)
+    reader.tick()
+    expect(logFrames(frames).map((frame) => frame.payload.session)).toEqual(['ses-owner', 'ses-candidate'])
   })
 
   it('ignores a session whose last activity is before the bridge start', () => {

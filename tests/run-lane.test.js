@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import fs, { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { basename, delimiter, dirname, join, resolve, win32 } from 'node:path'
 import { Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -3404,9 +3405,10 @@ describe('a lane log that cannot be written', () => {
 
 describe('run-lane session attribution', () => {
   it.each([
-    ['one matching session', false, false, 'database-session'],
+    ['one matching session with no live candidate', false, false, undefined],
     ['two matching sessions', true, false, undefined],
     ['a printed session', true, true, 'printed-session'],
+    ['a printed session and a usage report', true, true, 'printed-session', true],
     ['two matching sessions and a usage report', true, false, 'usage-session', true],
   ])('attributes a rollback database with %s', async (_label, second, printed, expected, usage = false) => {
     const folder = makeTempDir('mr-lane-rollback-')
@@ -3453,6 +3455,19 @@ describe('run-lane session attribution', () => {
     }
   })
 
+  const databaseSession = '20261126_123456_d1e2f3'
+  const walOutput = [
+    "db = new DatabaseSync(join(process.env.HERMES_HOME, 'state.db'))",
+    "db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0')",
+    "db.exec('CREATE TABLE sessions (id TEXT, cwd TEXT, started_at REAL, parent_session_id TEXT)')",
+    "const add = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)')",
+    'const now = Date.now() / 1000',
+    "add.run('old-session', process.cwd(), now - 60, null)",
+    `add.run('${databaseSession}', process.cwd(), now, null)`,
+    "add.run('other-worktree-session', join(process.cwd(), 'other'), now + 1, null)",
+    `add.run('child-session', process.cwd(), now + 1, '${databaseSession}')`,
+  ]
+
   it.each([
     ['agy', 'first-conversation', [
       'process.stdout.write(\'{"event":"step_update","step_update":{"conversation_id":"first-\')',
@@ -3464,44 +3479,41 @@ describe('run-lane session attribution', () => {
       "console.log('hermes --resume latest')",
       "console.error('\\u001b[36mSession: 20261126_123456_a1b2c3\\u001b[0m')",
     ]],
-    ['hermes', '20261126_123456_d1e2f3', [
-      "db = new DatabaseSync(join(process.env.HERMES_HOME, 'state.db'))",
-      "db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0')",
-      "db.exec('CREATE TABLE sessions (id TEXT, cwd TEXT, started_at REAL, parent_session_id TEXT)')",
-      "const add = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)')",
-      'const now = Date.now() / 1000',
-      "add.run('old-session', process.cwd(), now - 60, null)",
-      "add.run('20261126_123456_d1e2f3', process.cwd(), now, null)",
-      "add.run('other-worktree-session', join(process.cwd(), 'other'), now + 1, null)",
-      "add.run('child-session', process.cwd(), now + 1, '20261126_123456_d1e2f3')",
-    ]],
-  ])('records the %s session %s at the right time', async (harness, id, output) => {
+    ['hermes', databaseSession, walOutput],
+    ['hermes', 'usage-session', walOutput, true],
+  ])('records the %s session %s at the right time', async (harness, id, output, usage = false) => {
     const folder = makeTempDir('mr-lane-session-id-')
     const name = `${harness}-test-run`
     const metaPath = join(folder, `${name}.meta.json`)
+    const usagePath = join(folder, `${name}.usage.json`)
     const script = join(folder, 'fake-harness.mjs')
     const hermesHome = join(folder, 'hermes')
     mkdirSync(hermesHome)
     writeFileSync(script, [
-      "import { readFileSync } from 'node:fs'",
+      "import { readFileSync, writeFileSync } from 'node:fs'",
       "import { join } from 'node:path'",
       "import { DatabaseSync } from 'node:sqlite'",
       'let db',
       ...output,
       `const file = ${JSON.stringify(metaPath)}`,
-      ...(output.some((line) => line.includes('journal_mode = WAL')) ? [
-        'await new Promise((done) => setTimeout(done, 1300))',
-        "if (JSON.parse(readFileSync(file, 'utf8')).sessionId) process.exit(1)",
-        "console.log('The database candidate is tentative.')",
-        'db.close()',
-        'process.exit(0)',
-      ] : []),
       'for (let attempt = 0; attempt < 100; attempt += 1) {',
-      "  if (JSON.parse(readFileSync(file, 'utf8')).sessionId) {",
-      '    db?.close()',
-      "    console.log('The sidecar has the session id.')",
-      '    process.exit(0)',
-      '  }',
+      "  const meta = JSON.parse(readFileSync(file, 'utf8'))",
+      ...(output === walOutput ? [
+        `  if (meta.tentativeSessionId === '${databaseSession}') {`,
+        '    await new Promise((done) => setTimeout(done, 1100))',
+        "    const live = JSON.parse(readFileSync(file, 'utf8'))",
+        `    if (live.sessionId || live.tentativeSessionId !== '${databaseSession}') process.exit(1)`,
+        ...(usage ? [`    writeFileSync(${JSON.stringify(usagePath)}, JSON.stringify({ session_id: 'usage-session' }))`] : []),
+        "    console.log('The database candidate is tentative.')",
+        '    db.close()',
+        '    process.exit(0)',
+        '  }',
+      ] : [
+        '  if (meta.sessionId) {',
+        "    console.log('The sidecar has the session id.')",
+        '    process.exit(0)',
+        '  }',
+      ]),
       '  await new Promise((done) => setTimeout(done, 50))',
       '}',
       'db?.close()',
@@ -3511,20 +3523,33 @@ describe('run-lane session attribution', () => {
     const command = vi.spyOn(harnessByKey[harness], 'command').mockReturnValue({
       file: process.execPath, args: [script], cwd: folder,
     })
+    const builtin = output === walOutput ? vi.spyOn(process, 'getBuiltinModule') : null
+    const rename = usage ? vi.spyOn(fs, 'renameSync') : null
+    if (rename) syncBuiltinESMExports()
     vi.stubEnv('MACHINEROOM_RUNS', folder)
     vi.stubEnv('HERMES_HOME', hermesHome)
     try {
       const lane = { name: harness, worktree: folder, cli: { harness, bin: process.execPath } }
       const logPath = join(folder, `${name}.log`)
-      await startLane({
+      const result = await startLane({
         options: { lane: harness, minutes: 1 },
         lane, lanes: { [harness]: lane }, wanted: [], prompt, name, logPath,
-        project: folder, task: prompt, usageFile: join(folder, `${name}.usage.json`),
+        project: folder, task: prompt, usageFile: usagePath,
       })
-      expect(JSON.parse(readFileSync(metaPath, 'utf8'))).toMatchObject({ harness, sessionId: id })
-      expect(readFileSync(logPath, 'utf8')).toContain(output.some((line) => line.includes('journal_mode = WAL'))
+      const meta = JSON.parse(readFileSync(metaPath, 'utf8'))
+      expect(result.code).toBe(0)
+      expect(meta).toMatchObject({ harness, sessionId: id })
+      expect(meta).not.toHaveProperty('tentativeSessionId')
+      expect(readFileSync(logPath, 'utf8')).toContain(output === walOutput
         ? 'The database candidate is tentative.' : 'The sidecar has the session id.')
+      if (builtin) expect(builtin.mock.calls.filter(([name]) => name === 'node:sqlite')).toHaveLength(2)
+      if (rename) expect(rename.mock.calls.filter(([, to]) => to === metaPath)).toHaveLength(2)
     } finally {
+      builtin?.mockRestore()
+      if (rename) {
+        rename.mockRestore()
+        syncBuiltinESMExports()
+      }
       command.mockRestore()
       vi.unstubAllEnvs()
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -3546,8 +3571,13 @@ describe('run-lane session attribution', () => {
       "db.exec('CREATE TABLE sessions (id TEXT, cwd TEXT, started_at REAL, parent_session_id TEXT)')",
       "const add = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)')",
       "add.run('unrelated-session', process.cwd(), Date.now() / 1000, null)",
-      'await new Promise((done) => setTimeout(done, 1300))',
-      ...(!replace ? [`if (JSON.parse(readFileSync(${JSON.stringify(join(folder, `${name}.meta.json`))}, 'utf8')).sessionId) process.exit(1)`] : []),
+      `const file = ${JSON.stringify(join(folder, `${name}.meta.json`))}`,
+      'for (let attempt = 0; attempt < 100; attempt += 1) {',
+      "  if (JSON.parse(readFileSync(file, 'utf8')).tentativeSessionId === 'unrelated-session') break",
+      '  await new Promise((done) => setTimeout(done, 50))',
+      '}',
+      "const meta = JSON.parse(readFileSync(file, 'utf8'))",
+      "if (meta.sessionId || meta.tentativeSessionId !== 'unrelated-session') process.exit(1)",
       ...(replace ? ["db.exec('DELETE FROM sessions')"] : []),
       "add.run('lane-session', process.cwd(), Date.now() / 1000, null)",
       'db.close()',
@@ -3562,7 +3592,9 @@ describe('run-lane session attribution', () => {
         logPath: join(folder, `${name}.log`), project: folder, task: prompt, usageFile: join(folder, `${name}.usage.json`),
       })
       expect(result.code).toBe(0)
-      expect(JSON.parse(readFileSync(join(folder, `${name}.meta.json`), 'utf8')).sessionId).toBeUndefined()
+      const meta = JSON.parse(readFileSync(join(folder, `${name}.meta.json`), 'utf8'))
+      expect(meta).not.toHaveProperty('sessionId')
+      expect(meta).not.toHaveProperty('tentativeSessionId')
     } finally {
       command.mockRestore()
       vi.unstubAllEnvs()
