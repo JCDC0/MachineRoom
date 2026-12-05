@@ -451,6 +451,104 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       { timeoutMs: CLI_WAIT_MS, what: 'the continuation to finish' })
   })
 
+  it('interrupts a readiness retry after the first log closes', async () => {
+    const tmp = tempDir('mr-interrupt-retry-')
+    const callsFile = join(tmp, 'calls.jsonl')
+    const releaseFile = join(tmp, 'release')
+    const script = [
+      "const { appendFileSync, existsSync, readFileSync } = require('node:fs')",
+      `const callsFile = ${JSON.stringify(callsFile)}`,
+      `const releaseFile = ${JSON.stringify(releaseFile)}`,
+      "const calls = existsSync(callsFile) ? readFileSync(callsFile, 'utf8').trim().split(/\\r?\\n/).length : 0",
+      "appendFileSync(callsFile, JSON.stringify({ callNumber: calls + 1, prompt: process.argv.at(-1) }) + '\\n')",
+      "if (calls === 0) { console.log('Standalone server exited before reporting readiness'); process.exit(1) }",
+      "const timer = setInterval(() => { if (existsSync(releaseFile)) clearInterval(timer) }, 25)",
+    ].join('\n')
+    const rig = await makeBridgeRig({ laneReplies: 'interrupt', script })
+    const started = await pagePost(rig.url, '/api/control/runs', {
+      lane: 'opencode', task: 'Retry this task.', confirmed: true,
+    })
+    expect(started.status).toBe(202)
+    await waitFor(() => readLines(callsFile).length === 2, { timeoutMs: CLI_WAIT_MS, what: 'the retry' })
+    const lockPath = join(rig.runs, 'opencode.lock')
+    const lock = await waitFor(() => {
+      if (!existsSync(lockPath)) return null
+      const value = JSON.parse(readFileSync(lockPath, 'utf8'))
+      return value.log?.endsWith('-retry.log') ? value : null
+    }, { timeoutMs: CLI_WAIT_MS, what: 'the retry lock' })
+    const first = await waitFor(() => readRecords(rig.runs).find((record) => record.retried), { timeoutMs: CLI_WAIT_MS })
+    const firstName = runNameOf(first)
+    await waitFor(() => !fsHooks.source.openRuns().some((run) => run.name === firstName),
+      { timeoutMs: CLI_WAIT_MS, what: 'the first log to close' })
+    expect(lock.startedAt).toBe(first.startedAt)
+    const sent = await tokenPost(rig.url, '/api/orchestrator/messages',
+      { to: 'lane:opencode', text: 'Continue the retry.' }, rig.token('orchestrator'))
+    expect(sent.status).toBe(202)
+    const continuation = await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 3),
+      { timeoutMs: CONTINUATION_WAIT_MS, what: 'the retry continuation' })
+    expect(continuation.prompt.split('Continue the retry.')).toHaveLength(2)
+    writeFileSync(releaseFile, '')
+    await waitFor(async () => (await getJson(rig.url + '/api/control/runs')).body.running.length === 0,
+      { timeoutMs: CLI_WAIT_MS, what: 'the continuation to finish' })
+    const records = readRecords(rig.runs)
+    const retry = records.find((record) => runNameOf(record) === lock.log.replace(/\.log$/, ''))
+    expect(retry.startedAt).toBe(first.startedAt)
+    expect(records.filter((record) => record.continues === runNameOf(retry))).toHaveLength(1)
+    expect(readLines(callsFile)).toHaveLength(3)
+  })
+
+  it.each(['lock', 'fallback'])('checks the %s path with a controlled open-runs clock', async (path) => {
+    const tmp = tempDir('mr-interrupt-clock-')
+    const callsFile = join(tmp, 'calls.jsonl')
+    const releaseFile = join(tmp, 'release')
+    const rig = await makeBridgeRig({ laneReplies: 'interrupt', script: fakeCliScript({ callsFile, releaseFile }) })
+    const started = await pagePost(rig.url, '/api/control/runs', {
+      lane: 'opencode', task: 'Clock task.', confirmed: true,
+    })
+    expect(started.status).toBe(202)
+    await waitFor(() => readLines(callsFile).some((line) => line.callNumber === 1), { timeoutMs: CLI_WAIT_MS })
+    const lockText = readFileSync(join(rig.runs, 'opencode.lock'), 'utf8')
+    let clock = 10000
+    let reads = 0
+    let views = 0
+    let viewsAtLock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    fsHooks.onReadLock = () => {
+      reads += 1
+      if (path === 'lock' && views >= 1) {
+        if (!viewsAtLock) viewsAtLock = views
+        return lockText
+      }
+      return ''
+    }
+    fsHooks.hideOpenRuns = true
+    fsHooks.onOpenRuns = () => { views += 1 }
+    const sent = await tokenPost(rig.url, '/api/orchestrator/messages',
+      { to: 'lane:opencode', text: 'Clock message.' }, rig.token('orchestrator'))
+    expect(sent.status).toBe(202)
+    if (path === 'fallback') {
+      await waitFor(() => reads >= 2 && views >= 1, { timeoutMs: CLI_WAIT_MS })
+      const firstViews = views
+      clock += 999
+      const previousReads = reads
+      await waitFor(() => reads > previousReads, { timeoutMs: CLI_WAIT_MS })
+      expect(views).toBe(firstViews)
+      fsHooks.hideOpenRuns = false
+      clock += 1
+      await waitFor(() => views > firstViews, { timeoutMs: CLI_WAIT_MS, what: 'the fallback gate to reopen' })
+    }
+    const continuation = await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 2),
+      { timeoutMs: CONTINUATION_WAIT_MS, what: 'the clock continuation' })
+    expect(continuation.prompt).toContain('Clock message.')
+    if (path === 'lock') expect(viewsAtLock).toBe(1)
+    fsHooks.onReadLock = null
+    fsHooks.hideOpenRuns = false
+    fsHooks.onOpenRuns = null
+    writeFileSync(releaseFile, '')
+    await waitFor(async () => (await getJson(rig.url + '/api/control/runs')).body.running.length === 0,
+      { timeoutMs: CLI_WAIT_MS, what: 'the continuation to finish' })
+  })
+
   it('keeps a delayed interrupt cheap beside an open Codex rollout', async () => {
     const tmp = tempDir('mr-interrupt-rollout-')
     const callsFile = join(tmp, 'calls.jsonl')
