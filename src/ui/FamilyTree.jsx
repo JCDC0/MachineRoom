@@ -131,6 +131,12 @@ function chosenSubMode(harness, raw) {
   return list.some((entry) => entry.id === picked) ? picked : defaultMode(harness) ?? ''
 }
 
+function keptSubMode(harness, savedHarness, saved) {
+  const picked = cleanText(saved, 40)
+  if (harness !== savedHarness && picked === 'bypass') return modesFor(harness).length ? defaultMode(harness) ?? '' : ''
+  return chosenSubMode(harness, picked)
+}
+
 function lanesOf(answer) {
   return laneSummary(answer).lanes.map((lane) => lane.key)
 }
@@ -982,7 +988,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
         if (!editedSetup.current[key]) next[key] = editingNode[key]
       }
       if (editingNode.kind === 'sub' && !editedSetup.current.mode) {
-        next.mode = chosenSubMode(next.harness, subEntry(orchestrators, editingNode.id)?.mode)
+        next.mode = keptSubMode(next.harness, editingNode.harness, subEntry(orchestrators, editingNode.id)?.mode)
       }
       return next
     })
@@ -1281,7 +1287,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       ...(current ?? {}),
       harness: harness.key,
       model: harness.key === DIRECT_HARNESS ? harnessModels(harness, models)[0]?.id ?? '' : '',
-      ...(editingNode?.kind === 'sub' ? { mode: defaultMode(harness.key) ?? '' } : {}),
+      ...(editingNode?.kind === 'sub' ? { mode: keptSubMode(harness.key, editingNode.harness, subEntry(orchestrators, editingNode.id)?.mode) } : {}),
     }))
   }
 

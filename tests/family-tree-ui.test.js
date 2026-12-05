@@ -359,10 +359,24 @@ describe('FamilyTree rows', () => {
       await type(root, container.querySelector('[aria-label="Harness for Frontend"]'), 'opencode')
       await type(root, container.querySelector('[aria-label="Mode for Frontend"]'), 'edits')
       await type(root, container.querySelector('[aria-label="Harness for Frontend"]'), 'codex')
+      expect(container.querySelector('[aria-label="Mode for Frontend"]').value).toBe('plan')
       await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
       await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
       expect(client.setOrchestratorHarness).toHaveBeenCalledWith({ id: 'frontend', harness: 'codex', model: '', confirmed: true })
       expect(client.setOrchestratorMode).not.toHaveBeenCalled()
+    })
+  })
+
+  it('shows the default mode, not a saved Bypass, after a harness switch', async () => {
+    const { client } = makeClient()
+    client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'frontend' ? { ...node, harness: 'claude', model: 'sonnet' } : node) })
+    client.orchestrators = async () => [{ id: 'frontend', harness: 'claude', model: 'sonnet', mode: 'bypass' }]
+    client.harnesses = async () => ({ harnesses: [...HARNESSES.harnesses, { key: 'codex', name: 'Codex', available: true, models: [], efforts: [] }] })
+    await withDom(async ({ container, root }) => {
+      await mount(root, client)
+      await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
+      await type(root, container.querySelector('[aria-label="Harness for Frontend"]'), 'codex')
+      expect(container.querySelector('[aria-label="Mode for Frontend"]').value).toBe('auto')
     })
   })
 
