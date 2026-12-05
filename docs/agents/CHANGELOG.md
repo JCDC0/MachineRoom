@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Limit queued interrupt open-run checks to once a second during startup (P899).
 - Drop a Family Tree mode edit when another harness is chosen (P897), and show the mode the bridge will keep: the saved mode when the new harness lists it and it is not Bypass, else the default.
 - Save only reported Hermes lane session IDs and cache stale tentative lock checks (P896).
 - Keep queued lane interrupts while a starting run waits to name its log (P895).

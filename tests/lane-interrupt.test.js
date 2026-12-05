@@ -22,6 +22,10 @@ const fsHooks = vi.hoisted(() => ({
   onReadRunsFile: null,
   onReadLock: null,
   hideOpenRuns: false,
+  rolloutFile: null,
+  onOpenRuns: null,
+  source: null,
+  rolloutLookups: 0,
 }))
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -39,14 +43,31 @@ vi.mock('node:fs', async (importOriginal) => {
   }
 })
 
+vi.mock('../server/codex-rollout.js', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    findCodexRollout: (...args) => {
+      if (!fsHooks.rolloutFile) return actual.findCodexRollout(...args)
+      fsHooks.rolloutLookups += 1
+      return fsHooks.rolloutFile
+    },
+  }
+})
+
 vi.mock('../server/lanes-source.js', async (importOriginal) => {
   const actual = await importOriginal()
   return {
     ...actual,
     createLanesSource: (...args) => {
       const source = actual.createLanesSource(...args)
+      fsHooks.source = source
       const openRuns = source.openRuns
-      source.openRuns = () => fsHooks.hideOpenRuns ? [] : openRuns()
+      source.openRuns = () => {
+        const runs = openRuns()
+        fsHooks.onOpenRuns?.(runs)
+        return fsHooks.hideOpenRuns ? [] : runs
+      }
       return source
     },
   }
@@ -68,6 +89,10 @@ afterEach(async () => {
   fsHooks.onReadRunsFile = null
   fsHooks.onReadLock = null
   fsHooks.hideOpenRuns = false
+  fsHooks.rolloutFile = null
+  fsHooks.onOpenRuns = null
+  fsHooks.source = null
+  fsHooks.rolloutLookups = 0
   vi.restoreAllMocks()
   clearRunsCache()
   while (cleanups.length > 0) {
@@ -424,6 +449,50 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     writeFileSync(releaseFile, '')
     await waitFor(async () => (await getJson(rig.url + '/api/control/runs')).body.running.length === 0,
       { timeoutMs: CLI_WAIT_MS, what: 'the continuation to finish' })
+  })
+
+  it('keeps a delayed interrupt cheap beside an open Codex rollout', async () => {
+    const tmp = tempDir('mr-interrupt-rollout-')
+    const callsFile = join(tmp, 'calls.jsonl')
+    const releaseFile = join(tmp, 'release')
+    fsHooks.rolloutFile = join(tmp, 'rollout.jsonl')
+    writeFileSync(fsHooks.rolloutFile, '{}\n')
+    const rig = await makeBridgeRig({
+      laneReplies: 'interrupt',
+      script: fakeCliScript({ callsFile, releaseFile }),
+      extraLanes: { codex: { name: 'Codex', cli: { harness: 'codex', bin: 'codex', model: 'fake' } } },
+    })
+    writeFileSync(join(rig.runs, 'codex-P1-20261024-150000.log'), `${JSON.stringify({ type: 'thread.started', thread_id: 'abc-123' })}\n`)
+    await waitFor(() => fsHooks.source.openRuns().some((run) => run.lane === 'codex') && fsHooks.rolloutLookups > 0,
+      { timeoutMs: CLI_WAIT_MS, what: 'the unrelated Codex run' })
+    const started = await pagePost(rig.url, '/api/control/runs', {
+      lane: 'opencode', task: 'Starting task.', worktree: true, confirmed: true,
+    })
+    expect(started.status).toBe(202)
+    await waitFor(() => readLines(callsFile).some((line) => line.callNumber === 1), { timeoutMs: CLI_WAIT_MS })
+    let lockReads = 0
+    const openTimes = []
+    fsHooks.onReadLock = () => { lockReads += 1; return '' }
+    fsHooks.hideOpenRuns = true
+    fsHooks.onOpenRuns = (runs) => {
+      if (runs.some((run) => run.lane === 'codex')) openTimes.push(performance.now())
+    }
+    const sent = await tokenPost(rig.url, '/api/orchestrator/messages',
+      { to: 'lane:opencode', text: 'Wait beside Codex.' }, rig.token('orchestrator'))
+    expect(sent.status).toBe(202)
+    await waitFor(() => lockReads >= 15, { timeoutMs: CLI_WAIT_MS, what: 'the lock retries' })
+    expect(openTimes.length).toBeGreaterThan(0)
+    expect(openTimes.every((time, i) => i === 0 || time - openTimes[i - 1] >= 1000)).toBe(true)
+    fsHooks.onReadLock = null
+    fsHooks.hideOpenRuns = false
+    fsHooks.onOpenRuns = null
+    const continuation = await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 2),
+      { timeoutMs: CONTINUATION_WAIT_MS, what: 'the delayed continuation' })
+    expect(continuation.prompt).toContain('Wait beside Codex.')
+    writeFileSync(releaseFile, '')
+    await waitFor(async () => (await getJson(rig.url + '/api/control/runs')).body.running.length === 0,
+      { timeoutMs: CLI_WAIT_MS, what: 'the continuation to finish' })
+    expect(readLines(callsFile).filter((line) => line.callNumber > 1)).toHaveLength(1)
   })
 
   it('allows at most three interrupts per first run and lets the fourth wait for the next turn', async () => {
