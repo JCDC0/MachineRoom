@@ -1303,6 +1303,59 @@ function pendingArchiveFixture() {
   return { runs, name, source, month, destination, options, markers }
 }
 
+const noHardLink = async () => { throw Object.assign(new Error('No hard links'), { code: 'EXDEV' }) }
+
+it('recovers a copy stopped after staging and before its identity was recorded', async () => {
+  const { runs, name, source, month, destination, options } = pendingArchiveFixture()
+  mkdirSync(month, { recursive: true })
+  const owner = `${process.pid}-${Date.now() - ARCHIVE_CLAIM_ORPHAN_MS - 1000}-aabbccdd-1234-4000-8000-aabbccddeeff`
+  const staged = join(month, `.${name}.archive-copy-${owner}`)
+  writeFileSync(staged, 'partial')
+  const sourceInfo = lstatSync(source)
+  const dirInfo = lstatSync(month)
+  const key = createHash('sha256').update(name).digest('hex')
+  writeFileSync(join(runs, `.archive-pending-${key}.json`), JSON.stringify({
+    month: '2026-09', sourceDev: sourceInfo.dev, sourceIno: sourceInfo.ino,
+    dirDev: dirInfo.dev, dirIno: dirInfo.ino, copy: true, owner,
+  }))
+  const result = await applyStorageArchive({ ...options, linkFn: noHardLink })
+  expect(result.count).toBe(1)
+  expect(existsSync(staged)).toBe(false)
+  expect(readFileSync(destination, 'utf8')).toBe('original')
+  expect(existsSync(source)).toBe(false)
+})
+
+it('retries a failed copy after its recorded destination was cleaned up', async () => {
+  const { source, destination, options } = pendingArchiveFixture()
+  const first = await applyStorageArchive({
+    ...options, linkFn: noHardLink,
+    realpathFn: async (path) => {
+      if (path === destination) throw new Error('Interrupted')
+      return realpath(path)
+    },
+  })
+  expect(first.count).toBe(0)
+  expect(existsSync(source)).toBe(true)
+  expect(existsSync(destination)).toBe(false)
+  const retry = await applyStorageArchive({ ...options, linkFn: noHardLink })
+  expect(retry.count).toBe(1)
+  expect(readFileSync(destination, 'utf8')).toBe('original')
+})
+
+it('clears abandoned claim and marker staging entries', async () => {
+  const { runs, name, options } = pendingArchiveFixture()
+  const owner = `${process.pid}-${Date.now() - ARCHIVE_CLAIM_ORPHAN_MS - 1000}-aabbccdd-1234-4000-8000-aabbccddeeff`
+  const key = createHash('sha256').update(name).digest('hex')
+  const claim = join(runs, `.archive-claim-${key}.${owner}`)
+  const marker = join(runs, `.archive-pending-${key}.json.${owner}.tmp`)
+  mkdirSync(claim)
+  writeFileSync(join(claim, owner), '')
+  writeFileSync(marker, '{}')
+  expect((await applyStorageArchive({ ...options, linkFn: noHardLink })).count).toBe(1)
+  expect(existsSync(claim)).toBe(false)
+  expect(existsSync(marker)).toBe(false)
+})
+
 async function interruptAfterLink(options, afterLink = () => {}) {
   await expect(applyStorageArchive({
     ...options,

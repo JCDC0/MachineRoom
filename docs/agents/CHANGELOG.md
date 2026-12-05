@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recover interrupted archive copies and clear abandoned archive staging entries (P886).
+
 - Keep chosen Family Tree modes across harness switches and recheck pending edits when confirming a save (P887).
 
 - Correct live setup, credential, search, session, archive and reconnect details against the code (P884).
