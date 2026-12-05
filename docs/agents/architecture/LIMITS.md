@@ -18,6 +18,10 @@ The worst row is the median of the slowest activity in each of five passes. The 
   - Web search from a runs folder the lane cannot write reads the choice and key twice and compares them; a change that is undone between the two reads and made again before the second key read is not seen (Finding 5).
   - Two bridges open on the same project keep the orchestrator's harness in memory; a model-only save on one bridge checks only its own copy (Finding 8).
   - A key saved by a bridge older than 0.1.463 does not update `.keys-marks.json`; if a newer bridge saves another key before a failed Quick setup's cleanup runs, cleanup cannot see the older write (Finding 9).
+- Review 98 left these open on 2026-12-05 as too narrow or too rare to be worth the code:
+  - A Hermes lane's first few frames can reach the room as the owner's session for up to half a second, before the runner's first poll writes its tentative session; with a rollback-journal database there is no live match, so the lane shows as the owner's until it ends (Finding 4).
+  - An archive copy interrupted by a bridge older than 0.1.463, between creating the destination and recording its identity, stays refused; check the month folder by hand and remove the copy you do not want (Finding 5).
+  - Copy publication checks that the destination is free and then renames into it; another program that creates that exact archive name in between is overwritten. Bridges are kept apart by the file claim (Finding 8).
 
 - A credential store lock can wait up to 2 seconds per attempt (P869, review 96 Finding 7). The wait is synchronous, so a busy lock can hold up other requests and streams on the same bridge for that time. A lock is recovered when its owner process is gone, when an empty lock or unreadable owner record is older than 30 seconds, or when its owner started more than 10 minutes ago (a reused process id). The displaced holder checks ownership before each write. Web search from a runs folder it cannot write reads keyed settings twice and asks the caller to retry if the reads differ (P878).
 
