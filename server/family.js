@@ -183,7 +183,7 @@ function credentialLockAvailable(lock, stagingToken) {
   }
 }
 
-let credentialStagingSwept = false
+const sweptCredentialFolders = new Set()
 
 function cleanCredentialStaging(folder) {
   let entries
@@ -217,8 +217,8 @@ export function withCredentialStoreLock(runsFolder, update, { create = true } = 
   const folder = runsFolder || '.'
   const lock = join(folder, CREDENTIAL_LOCK_NAME)
   if (create) mkdirSync(folder, { recursive: true })
-  if (!credentialStagingSwept) {
-    credentialStagingSwept = true
+  if (!sweptCredentialFolders.has(folder)) {
+    sweptCredentialFolders.add(folder)
     cleanCredentialStaging(folder)
   }
   const deadline = performance.now() + CREDENTIAL_LOCK_WAIT_MS

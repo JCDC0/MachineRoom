@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createEndpointsApi, readEndpoints, saveEndpoints } from '../server/endpoints.js'
 import { CREDENTIAL_LOCK_ORPHAN_MS, CREDENTIAL_LOCK_STALE_MS, CREDENTIAL_LOCK_WAIT_MS, keyFromFile, withCredentialStoreLock, writeKey } from '../server/family.js'
@@ -125,7 +125,7 @@ it('releases its own record when another owner appears during publication', () =
   let other
   fs.writeFileSync.mockImplementation((path, ...args) => {
     write(path, ...args)
-    if (path.startsWith(`${lock}\\`) && !other) {
+    if (dirname(path) === lock && !other) {
       const token = randomUUID()
       other = join(lock, token)
       write(other, JSON.stringify({ token, pid: process.pid, startedAt: Date.now() }))
