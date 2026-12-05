@@ -341,7 +341,7 @@ describe('the Hermes session reader', () => {
     addMessage(dbPath, { sessionId: 'ses-owner', role: 'assistant', calls: [call('read_file', { path: 'src/a.js' }, 'a')] })
     first.reader.tick()
     expect(first.frames).toEqual([])
-    rmSync(lockPath)
+    writeFileSync(lockPath, JSON.stringify({ pid: 0x7fffffff, log: 'lane-1.log' }))
     first.reader.tick()
     expect(logFrames(first.frames).map((frame) => frame.payload.session)).toContain('ses-owner')
     const restarted = startReader({ dbPath, projectRoot, runsFolder })

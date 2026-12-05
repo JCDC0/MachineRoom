@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'n
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
 import { laneLockLog, pathInside } from '../src/briefs/run.js'
-import { isHolderAlive, readLaneLock } from '../scripts/lane-lock.mjs'
+import { processAlive, readLaneLock } from '../scripts/lane-lock.mjs'
 import { looksFailed } from '../src/model/parsers/common.js'
 import { laneCommandsFromShell, runsFolder as defaultRunsFolder } from './lanes-source.js'
 
@@ -286,7 +286,7 @@ export function createHermesSessionsReader(options = {}) {
         try {
           const text = readFileSync(lock, 'utf8')
           const holder = readLaneLock(lock)
-          if (laneLockLog(text) === name.replace(/\.meta\.json$/, '.log') && isHolderAlive(holder.pid, lock)) {
+          if (laneLockLog(text) === name.replace(/\.meta\.json$/, '.log') && processAlive(holder.pid)) {
             skipped.add(cached.tentativeSessionId)
           }
         } catch {}
