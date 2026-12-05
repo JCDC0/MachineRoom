@@ -2009,12 +2009,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
   }
 
   async function waitForRunName(item, activeLane, runKey) {
-    const deadline = Date.now() + 5000
     for (;;) {
-      if (stopped || item.closed) return ''
+      if (stopped || item.closed || item.stopping) return ''
       const found = currentRunName(item, activeLane, runKey)
       if (found) return found
-      if (Date.now() >= deadline) return ''
       await new Promise((done) => {
         const timer = setTimeout(done, 20)
         timer.unref?.()

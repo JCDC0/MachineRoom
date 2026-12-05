@@ -20,6 +20,8 @@ import { slowMs } from './helpers/timeout.js'
 
 const fsHooks = vi.hoisted(() => ({
   onReadRunsFile: null,
+  onReadLock: null,
+  hideOpenRuns: false,
 }))
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -27,11 +29,25 @@ vi.mock('node:fs', async (importOriginal) => {
   return {
     ...actual,
     readFileSync: (...args) => {
+      if (typeof fsHooks.onReadLock === 'function' && typeof args[0] === 'string' && args[0].endsWith('opencode.lock')) return fsHooks.onReadLock()
       const result = actual.readFileSync(...args)
       if (typeof fsHooks.onReadRunsFile === 'function' && typeof args[0] === 'string' && args[0].endsWith('runs.jsonl')) {
         fsHooks.onReadRunsFile(args[0], actual.appendFileSync)
       }
       return result
+    },
+  }
+})
+
+vi.mock('../server/lanes-source.js', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    createLanesSource: (...args) => {
+      const source = actual.createLanesSource(...args)
+      const openRuns = source.openRuns
+      source.openRuns = () => fsHooks.hideOpenRuns ? [] : openRuns()
+      return source
     },
   }
 })
@@ -50,6 +66,9 @@ const cleanups = []
 
 afterEach(async () => {
   fsHooks.onReadRunsFile = null
+  fsHooks.onReadLock = null
+  fsHooks.hideOpenRuns = false
+  vi.restoreAllMocks()
   clearRunsCache()
   while (cleanups.length > 0) {
     const fn = cleanups.pop()
@@ -368,6 +387,43 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(records[1].branch).toBe(firstCall.branch)
     expect(gitIn(secondCall.cwd, ['status', '--porcelain'])).toBe('')
     expect(readFileSync(join(secondCall.cwd, 'wip.txt'), 'utf8')).toBe('partial work\n')
+  })
+
+  it('keeps an interrupt until the starting run names its log', async () => {
+    const tmp = tempDir('mr-interrupt-starting-')
+    const callsFile = join(tmp, 'calls.jsonl')
+    const releaseFile = join(tmp, 'release')
+    const rig = await makeBridgeRig({ laneReplies: 'interrupt', script: fakeCliScript({ callsFile, releaseFile }) })
+    const started = await pagePost(rig.url, '/api/control/runs', {
+      lane: 'opencode', task: 'Starting task.', worktree: true, confirmed: true,
+    })
+    expect(started.status).toBe(202)
+    await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 1), { timeoutMs: CLI_WAIT_MS })
+
+    const realNow = Date.now.bind(Date)
+    let offset = 0
+    let reads = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset)
+    fsHooks.hideOpenRuns = true
+    fsHooks.onReadLock = () => {
+      reads += 1
+      offset = 6000
+      return ''
+    }
+    const sent = await tokenPost(rig.url, '/api/orchestrator/messages',
+      { to: 'lane:opencode', text: 'Wait for the log.' }, rig.token('orchestrator'))
+    expect(sent.status).toBe(202)
+    await waitFor(() => reads >= 2, { timeoutMs: CLI_WAIT_MS, what: 'the bridge to retry the lock read' })
+    fsHooks.onReadLock = null
+    fsHooks.hideOpenRuns = false
+    offset = 0
+    const continuation = await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 2), {
+      timeoutMs: CONTINUATION_WAIT_MS, what: 'the delayed continuation',
+    })
+    expect(continuation.prompt).toContain('Wait for the log.')
+    writeFileSync(releaseFile, '')
+    await waitFor(async () => (await getJson(rig.url + '/api/control/runs')).body.running.length === 0,
+      { timeoutMs: CLI_WAIT_MS, what: 'the continuation to finish' })
   })
 
   it('allows at most three interrupts per first run and lets the fourth wait for the next turn', async () => {
