@@ -1275,6 +1275,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     const harness = nodeHarnessOptions(editingNode).find((row) => row.key === key)
     if (!harness) return
     editedSetup.current = { ...editedSetup.current, harness: true, model: true }
+    delete editedSetup.current.mode
     modelHarness.current = harness.key
     setNodeDraft((current) => ({
       ...(current ?? {}),
