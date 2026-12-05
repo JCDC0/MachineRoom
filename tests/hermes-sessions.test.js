@@ -312,7 +312,8 @@ describe('the Hermes session reader', () => {
     const metaPath = join(runsFolder, 'lane-1.meta.json')
     const tempPath = `${metaPath}.tmp`
     reader.tick()
-    writeFileSync(tempPath, JSON.stringify({ tentativeSessionId: 'ses-candidate' }))
+    writeFileSync(join(runsFolder, 'lane.lock'), JSON.stringify({ pid: process.pid, log: 'lane-1.log' }))
+    writeFileSync(tempPath, JSON.stringify({ lane: 'lane', tentativeSessionId: 'ses-candidate' }))
     renameSync(tempPath, metaPath)
 
     for (const id of ['ses-candidate', 'ses-owner']) {
@@ -326,6 +327,29 @@ describe('the Hermes session reader', () => {
     renameSync(tempPath, metaPath)
     reader.tick()
     expect(logFrames(frames).map((frame) => frame.payload.session)).toEqual(['ses-owner', 'ses-candidate'])
+  })
+
+  it('releases a tentative session after its runner ends, including after a reader restart', () => {
+    const { projectRoot, runsFolder, dbPath } = setup()
+    const metaPath = join(runsFolder, 'lane-1.meta.json')
+    const lockPath = join(runsFolder, 'lane.lock')
+    writeFileSync(metaPath, JSON.stringify({ lane: 'lane', tentativeSessionId: 'ses-owner' }))
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, log: 'lane-1.log' }))
+    const first = startReader({ dbPath, projectRoot, runsFolder })
+    first.reader.tick()
+    addSession(dbPath, { id: 'ses-owner', cwd: projectRoot })
+    addMessage(dbPath, { sessionId: 'ses-owner', role: 'assistant', calls: [call('read_file', { path: 'src/a.js' }, 'a')] })
+    first.reader.tick()
+    expect(first.frames).toEqual([])
+    rmSync(lockPath)
+    first.reader.tick()
+    expect(logFrames(first.frames).map((frame) => frame.payload.session)).toContain('ses-owner')
+    const restarted = startReader({ dbPath, projectRoot, runsFolder })
+    restarted.reader.tick()
+    touchSession(dbPath, 'ses-owner', 7000)
+    addMessage(dbPath, { sessionId: 'ses-owner', role: 'assistant', calls: [call('read_file', { path: 'src/b.js' }, 'b')] })
+    restarted.reader.tick()
+    expect(logFrames(restarted.frames).map((frame) => frame.payload.session)).toContain('ses-owner')
   })
 
   it('ignores a session whose last activity is before the bridge start', () => {

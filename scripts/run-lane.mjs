@@ -1459,13 +1459,15 @@ function sqliteUsesWal(path) {
   }
 }
 
-function hermesSessionFor(cwd, env, startedAt, { afterExit = false } = {}) {
+function hermesSessionFor(cwd, env, startedAt, { afterExit = false, beforeStart = false } = {}) {
   const home = hermesHome({ env })
   let db
   try {
-    const path = realpathSync.native(join(home, 'state.db'))
+    const databasePath = join(home, 'state.db')
+    if (beforeStart && !existsSync(databasePath)) return true
+    const path = realpathSync.native(databasePath)
     if (dirname(path) !== realpathSync.native(home)) return ''
-    if (!afterExit && !sqliteUsesWal(path)) return ''
+    if (!afterExit && !sqliteUsesWal(path)) return beforeStart ? false : ''
     const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
     db = new DatabaseSync(path, { readOnly: true })
     const folder = cwd.replaceAll('\\', '/').replace(/\/+$/, '')
@@ -1473,13 +1475,14 @@ function hermesSessionFor(cwd, env, startedAt, { afterExit = false } = {}) {
     const rows = db.prepare(`
       SELECT id FROM sessions
       WHERE replace(rtrim(cwd, char(47, 92)), char(92), '/') ${collation} = ?
-        AND coalesce(parent_session_id, '') = ''
-        AND started_at >= ?
+        AND (? = 1 OR coalesce(parent_session_id, '') = '')
+        AND (? = 1 OR started_at >= ?)
       LIMIT 2
-    `).all(folder, startedAt / 1000)
+    `).all(folder, beforeStart ? 1 : 0, beforeStart ? 1 : 0, startedAt / 1000)
+    if (beforeStart) return rows.length === 0
     return rows.length > 1 ? null : rows[0]?.id ?? ''
   } catch {
-    return ''
+    return beforeStart ? false : ''
   } finally {
     db?.close()
   }
@@ -2530,6 +2533,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     const setupLine = typeof worktreeSetup === 'string' ? worktreeSetup.trim() : ''
     if (setupLine !== '') laneLog.push('stdout', `${setupLine}\n`)
     const namedAfter = process.platform === 'linux' ? Math.ceil(uptime() * 100) : Date.now()
+    const emptyHermesFolder = harness === 'hermes' && hermesSessionFor(command.cwd, childEnv, 0, { beforeStart: true })
     const harnessStartedAt = Date.now()
     const child = spawn(spawnSpec.file, spawnSpec.args, { cwd: command.cwd, env: childEnv, stdio: spawnSpec.input ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'], windowsHide: true })
     const refreshSession = () => {
@@ -2749,7 +2753,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       if (id === null) {
         console.log('More than one Hermes session matches this run in the Hermes database. Only a session id that Hermes reports is recorded.')
       }
-      const databaseId = id && id === tentativeSessionId ? id : null
+      const databaseId = emptyHermesFolder && id && id === tentativeSessionId ? id : null
       const usageId = report?.session_id
       saveSessionId(validSessionId(usageId) ? usageId : databaseId)
     }

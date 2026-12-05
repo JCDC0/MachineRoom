@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Release tentative Hermes session exclusions after a run ends and avoid promoting a pre-existing session guess (P893).
+
 - Save explicit Family Tree modes against the harness setter's returned mode and retry failed mode writes (P891).
 
 - Recover credential locks with abandoned owners and scan staging once per runs folder (P889).
