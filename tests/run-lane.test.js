@@ -3602,6 +3602,46 @@ describe('run-lane session attribution', () => {
     }
   })
 
+  it('does not promote an owner session present before a failed Hermes run', async () => {
+    const folder = makeTempDir('mr-lane-owner-session-')
+    const home = join(folder, 'hermes')
+    const name = 'hermes-owner-run'
+    const script = join(folder, 'fake-harness.mjs')
+    mkdirSync(home)
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+    const db = new DatabaseSync(join(home, 'state.db'))
+    db.exec('PRAGMA journal_mode = WAL; CREATE TABLE sessions (id TEXT, cwd TEXT, started_at REAL, parent_session_id TEXT)')
+    db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run('owner-session', folder, Date.now() / 1000 + 60, null)
+    db.close()
+    writeFileSync(script, [
+      "import { readFileSync } from 'node:fs'",
+      `const file = ${JSON.stringify(join(folder, `${name}.meta.json`))}`,
+      'for (let i = 0; i < 100; i += 1) {',
+      "  if (JSON.parse(readFileSync(file, 'utf8')).tentativeSessionId === 'owner-session') process.exit(1)",
+      '  await new Promise((done) => setTimeout(done, 50))',
+      '}',
+      'process.exit(2)',
+    ].join('\n'))
+    const command = vi.spyOn(harnessByKey.hermes, 'command').mockReturnValue({ file: process.execPath, args: [script], cwd: folder })
+    vi.stubEnv('MACHINEROOM_RUNS', folder)
+    vi.stubEnv('HERMES_HOME', home)
+    try {
+      const lane = { name: 'hermes', worktree: folder, cli: { harness: 'hermes', bin: process.execPath } }
+      const result = await startLane({
+        options: { lane: 'hermes', minutes: 1 }, lane, lanes: { hermes: lane }, wanted: [], prompt, name,
+        logPath: join(folder, `${name}.log`), project: folder, task: prompt, usageFile: join(folder, `${name}.usage.json`),
+      })
+      expect(result.code).toBe(1)
+      const meta = JSON.parse(readFileSync(join(folder, `${name}.meta.json`), 'utf8'))
+      expect(meta).not.toHaveProperty('sessionId')
+      expect(meta).not.toHaveProperty('tentativeSessionId')
+    } finally {
+      command.mockRestore()
+      vi.unstubAllEnvs()
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
   it('keeps a startedBy written to the sidecar while the harness runs when it saves the session id', async () => {
     const folder = makeTempDir('mr-lane-session-keep-')
     const name = 'hermes-keep-run'

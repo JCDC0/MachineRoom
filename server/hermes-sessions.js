@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
-import { pathInside } from '../src/briefs/run.js'
+import { laneLockLog, pathInside } from '../src/briefs/run.js'
+import { isHolderAlive, readLaneLock } from '../scripts/lane-lock.mjs'
 import { looksFailed } from '../src/model/parsers/common.js'
 import { laneCommandsFromShell, runsFolder as defaultRunsFolder } from './lanes-source.js'
 
@@ -244,39 +245,53 @@ export function createHermesSessionsReader(options = {}) {
 
   function skippedSessions() {
     const stamp = runsFolderStamp()
-    if (stamp === metaFolderStamp) return skippedIds
-    const metaNames = listMetaNames()
-    const skipped = new Set()
-    const seen = new Set(metaNames)
-    for (const name of metaNames) {
-      const path = join(runsFolder, name)
-      let mtimeMs
-      try {
-        mtimeMs = statFile(path).mtimeMs
-      } catch {
-        metaFiles.delete(name)
-        continue
-      }
-      let cached = metaFiles.get(name)
-      if (!cached || cached.mtimeMs !== mtimeMs) {
+    if (stamp === metaFolderStamp && ![...metaFiles.values()].some((meta) => meta.tentativeSessionId)) return skippedIds
+    if (stamp !== metaFolderStamp) {
+      const metaNames = listMetaNames()
+      const seen = new Set(metaNames)
+      for (const name of metaNames) {
+        const path = join(runsFolder, name)
+        let mtimeMs
         try {
-          const meta = JSON.parse(readFileSync(path, 'utf8'))
-          const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
-          const tentativeSessionId = typeof meta?.tentativeSessionId === 'string' && meta.tentativeSessionId !== '' ? meta.tentativeSessionId : null
-          cached = { mtimeMs, sessionId, tentativeSessionId }
-          metaFiles.set(name, cached)
+          mtimeMs = statFile(path).mtimeMs
         } catch {
           metaFiles.delete(name)
           continue
         }
+        let cached = metaFiles.get(name)
+        if (!cached || cached.mtimeMs !== mtimeMs) {
+          try {
+            const meta = JSON.parse(readFileSync(path, 'utf8'))
+            const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
+            const tentativeSessionId = typeof meta?.tentativeSessionId === 'string' && meta.tentativeSessionId !== '' ? meta.tentativeSessionId : null
+            const lane = typeof meta?.lane === 'string' && /^[A-Za-z0-9_-]+$/.test(meta.lane) ? meta.lane : ''
+            cached = { mtimeMs, sessionId, tentativeSessionId, lane }
+            metaFiles.set(name, cached)
+          } catch {
+            metaFiles.delete(name)
+            continue
+          }
+        }
       }
+      for (const name of metaFiles.keys()) {
+        if (!seen.has(name)) metaFiles.delete(name)
+      }
+      metaFolderStamp = stamp
+    }
+    const skipped = new Set()
+    for (const [name, cached] of metaFiles) {
       if (cached.sessionId) skipped.add(cached.sessionId)
-      if (cached.tentativeSessionId) skipped.add(cached.tentativeSessionId)
+      if (cached.tentativeSessionId && cached.lane) {
+        const lock = join(runsFolder, `${cached.lane}.lock`)
+        try {
+          const text = readFileSync(lock, 'utf8')
+          const holder = readLaneLock(lock)
+          if (laneLockLog(text) === name.replace(/\.meta\.json$/, '.log') && isHolderAlive(holder.pid, lock)) {
+            skipped.add(cached.tentativeSessionId)
+          }
+        } catch {}
+      }
     }
-    for (const name of metaFiles.keys()) {
-      if (!seen.has(name)) metaFiles.delete(name)
-    }
-    metaFolderStamp = stamp
     skippedIds = skipped
     return skippedIds
   }
