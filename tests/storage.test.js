@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { link, lstat, readdir, realpath } from 'node:fs/promises'
+import { link, lstat, readdir, realpath, rename, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBridge } from '../server/index.js'
 import {
   ARCHIVE_CHANGED_REASON,
@@ -26,6 +26,12 @@ import {
 } from '../server/storage.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal()
+  return { ...fs, rename: vi.fn(fs.rename), unlink: vi.fn(fs.unlink) }
+})
+
+const fsPromises = await vi.importActual('node:fs/promises')
 const NO_GIT_CONFIG = join(tmpdir(), 'machineroom-storage-no-git-config')
 const DAY_MS = 24 * 60 * 60 * 1000
 const NOW_MS = Date.UTC(2026, 10, 13, 12, 0, 0)
@@ -35,6 +41,8 @@ const RECENT_5_MS = NOW_MS - 5 * DAY_MS
 const cleanups = []
 
 afterEach(async () => {
+  vi.mocked(rename).mockReset()
+  vi.mocked(unlink).mockReset()
   while (cleanups.length > 0) {
     const fn = cleanups.pop()
     await fn()
@@ -1308,7 +1316,7 @@ const noHardLink = async () => { throw Object.assign(new Error('No hard links'),
 it('recovers a copy stopped after staging and before its identity was recorded', async () => {
   const { runs, name, source, month, destination, options } = pendingArchiveFixture()
   mkdirSync(month, { recursive: true })
-  const owner = `${process.pid}-${Date.now() - ARCHIVE_CLAIM_ORPHAN_MS - 1000}-aabbccdd-1234-4000-8000-aabbccddeeff`
+  const owner = `${process.pid}-${Date.now()}-aabbccdd-1234-4000-8000-aabbccddeeff`
   const staged = join(month, `.${name}.archive-copy-${owner}`)
   writeFileSync(staged, 'partial')
   const sourceInfo = lstatSync(source)
@@ -1323,6 +1331,42 @@ it('recovers a copy stopped after staging and before its identity was recorded',
   expect(existsSync(staged)).toBe(false)
   expect(readFileSync(destination, 'utf8')).toBe('original')
   expect(existsSync(source)).toBe(false)
+})
+
+it.each(['EPERM', 'EEXIST'])('recovers a stage left by failed publication and cleanup on the same process (%s)', async (code) => {
+  const { runs, source, month, destination, options, markers } = pendingArchiveFixture()
+  const copyOptions = { ...options, linkFn: noHardLink }
+  let staged
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (to !== destination) return fsPromises.rename(from, to)
+    staged = from
+    throw Object.assign(new Error('Publication failed'), { code })
+  })
+  vi.mocked(unlink).mockImplementation(async (path) => {
+    if (path !== staged) return fsPromises.unlink(path)
+    throw Object.assign(new Error('Stage cleanup failed'), { code: 'EPERM' })
+  })
+
+  if (code === 'EPERM') await expect(applyStorageArchive(copyOptions)).rejects.toMatchObject({ code })
+  else expect((await applyStorageArchive(copyOptions)).skipped[0].reason).toBe(DESTINATION_EXISTS_REASON)
+  expect(existsSync(source)).toBe(true)
+  expect(existsSync(destination)).toBe(false)
+  expect(readFileSync(staged, 'utf8')).toBe('original')
+  expect(markers()).toHaveLength(1)
+  const marker = readFileSync(join(runs, markers()[0]), 'utf8')
+  expect(JSON.parse(marker).owner).toMatch(new RegExp(`^${process.pid}-`))
+
+  vi.mocked(rename).mockReset()
+  expect((await applyStorageArchive(copyOptions)).count).toBe(0)
+  expect(readFileSync(join(runs, markers()[0]), 'utf8')).toBe(marker)
+  expect(existsSync(staged)).toBe(true)
+
+  vi.mocked(unlink).mockReset()
+  expect((await applyStorageArchive(copyOptions)).count).toBe(1)
+  expect(existsSync(source)).toBe(false)
+  expect(readdirSync(month)).toEqual(options.files)
+  expect(readFileSync(destination, 'utf8')).toBe('original')
+  expect(markers()).toEqual([])
 })
 
 it('retries a failed copy after its recorded destination was cleaned up', async () => {
@@ -1354,6 +1398,40 @@ it('clears abandoned claim and marker staging entries', async () => {
   expect((await applyStorageArchive({ ...options, linkFn: noHardLink })).count).toBe(1)
   expect(existsSync(claim)).toBe(false)
   expect(existsSync(marker)).toBe(false)
+})
+
+it('archives when another sweep removes a marker temp before unlink', async () => {
+  const { runs, name, destination, options } = pendingArchiveFixture()
+  const owner = `${process.pid}-${Date.now() - ARCHIVE_CLAIM_ORPHAN_MS - 1000}-aabbccdd-1234-4000-8000-aabbccddeeff`
+  const key = createHash('sha256').update(name).digest('hex')
+  const marker = join(runs, `.archive-pending-${key}.json.${owner}.tmp`)
+  writeFileSync(marker, '{}')
+  vi.mocked(unlink).mockImplementation(async (path) => {
+    if (path === marker) rmSync(marker)
+    return fsPromises.unlink(path)
+  })
+
+  expect((await applyStorageArchive({ ...options, linkFn: noHardLink })).count).toBe(1)
+  expect(unlink).toHaveBeenCalledWith(marker)
+  expect(existsSync(marker)).toBe(false)
+  expect(readFileSync(destination, 'utf8')).toBe('original')
+})
+
+it.each([200, 255])('archives a %s-byte recording basename on the copy path', async (bytes) => {
+  const { project, runs, recordings } = buildSyntheticFixture()
+  const suffix = 'é-run.jsonl'
+  const name = 'a'.repeat(bytes - Buffer.byteLength(suffix)) + suffix
+  const source = join(recordings, name)
+  const month = join(runs, 'archive', '2026-09')
+  writeAgedFile(source, 'recording', OLD_45_MS)
+
+  const result = await applyStorageArchive({
+    runsFolder: runs, projectRoot: project, files: [name], now: () => NOW_MS, linkFn: noHardLink,
+  })
+  expect(result.moved.map((item) => item.name)).toEqual([name])
+  expect(existsSync(source)).toBe(false)
+  expect(readdirSync(month)).toEqual([name])
+  expect(readFileSync(join(month, name), 'utf8')).toBe('recording')
 })
 
 async function interruptAfterLink(options, afterLink = () => {}) {

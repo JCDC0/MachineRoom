@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recover staged archive copies on the same bridge, tolerate overlapping staging sweeps, and keep stage names short (P892).
+
 - Recover credential locks with abandoned owners and scan staging once per runs folder (P889).
 
 - Recover interrupted archive copies and clear abandoned archive staging entries (P886).
