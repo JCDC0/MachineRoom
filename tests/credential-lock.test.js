@@ -13,6 +13,7 @@ vi.mock('node:fs', async (importOriginal) => {
     ...actual,
     mkdirSync: vi.fn(actual.mkdirSync),
     readFileSync: vi.fn(actual.readFileSync),
+    readdirSync: vi.fn(actual.readdirSync),
     renameSync: vi.fn(actual.renameSync),
     statSync: vi.fn(actual.statSync),
     rmdirSync: vi.fn(actual.rmdirSync),
@@ -62,6 +63,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   fs.mkdirSync.mockReset()
   fs.readFileSync.mockReset()
+  fs.readdirSync.mockReset()
   fs.renameSync.mockReset()
   fs.statSync.mockReset()
   fs.rmdirSync.mockReset()
@@ -86,6 +88,59 @@ it('recovers a dead owner before the stale age', () => {
   writeKey(folder, 'demo', value)
   expect(keyFromFile(folder, 'demo')).toBe(value)
   expect(fs.existsSync(lockOf(folder))).toBe(false)
+})
+
+it('recovers two dead owner records', () => {
+  const folder = tempFolder()
+  const lock = lockOf(folder)
+  const first = putOwner(lock, deadPid)
+  const token = randomUUID()
+  const second = join(lock, token)
+  fs.writeFileSync(second, JSON.stringify({ token, pid: deadPid, startedAt: Date.now() }))
+  reportDeadProcess()
+  writeKey(folder, 'demo', value)
+  expect(keyFromFile(folder, 'demo')).toBe(value)
+  expect(fs.existsSync(first)).toBe(false)
+  expect(fs.existsSync(second)).toBe(false)
+})
+
+it('keeps both records when one owner is live', () => {
+  const folder = tempFolder()
+  const lock = lockOf(folder)
+  const first = putOwner(lock, deadPid)
+  const token = randomUUID()
+  const second = join(lock, token)
+  fs.writeFileSync(second, JSON.stringify({ token, pid: process.pid, startedAt: Date.now() }))
+  reportDeadProcess()
+  expect(() => writeKey(folder, 'demo', value)).toThrow(busy)
+  expect(process.kill).toHaveBeenCalledWith(process.pid, 0)
+  expect(fs.existsSync(first)).toBe(true)
+  expect(fs.existsSync(second)).toBe(true)
+})
+
+it('releases its own record when another owner appears during publication', () => {
+  const folder = tempFolder()
+  const lock = lockOf(folder)
+  const write = fs.writeFileSync.getMockImplementation()
+  let other
+  fs.writeFileSync.mockImplementation((path, ...args) => {
+    write(path, ...args)
+    if (path.startsWith(`${lock}\\`) && !other) {
+      const token = randomUUID()
+      other = join(lock, token)
+      write(other, JSON.stringify({ token, pid: process.pid, startedAt: Date.now() }))
+    }
+  })
+  expect(() => writeKey(folder, 'demo', value)).toThrow(busy)
+  expect(fs.readdirSync(lock)).toEqual([other.slice(lock.length + 1)])
+})
+
+it('sweeps the runs folder once across many saves', async () => {
+  vi.resetModules()
+  const { writeKey: freshWriteKey } = await import('../server/family.js')
+  const folder = tempFolder()
+  for (let i = 0; i < 4; i++) freshWriteKey(folder, 'demo', value)
+  expect(fs.readdirSync.mock.calls.filter(([path]) => path === folder)).toHaveLength(1)
 })
 
 it('recovers an unreadable owner record only after the stale age', () => {
@@ -214,7 +269,9 @@ it('keeps the empty lock a legacy bridge creates during acquisition', () => {
   expect(keyFromFile(folder, 'demo')).toBe('')
 })
 
-it.each(['dead', 'old', 'empty'])('removes %s staging left by an older writer', (kind) => {
+it.each(['dead', 'old', 'empty'])('removes %s staging left by an older writer', async (kind) => {
+  vi.resetModules()
+  const { writeKey: freshWriteKey } = await import('../server/family.js')
   const folder = tempFolder()
   const token = randomUUID()
   const staging = `${lockOf(folder)}.${token}`
@@ -228,7 +285,7 @@ it.each(['dead', 'old', 'empty'])('removes %s staging left by an older writer', 
   const liveToken = randomUUID()
   const live = putOwner(`${lockOf(folder)}.${liveToken}`, process.pid, Date.now(), liveToken)
 
-  writeKey(folder, 'demo', value)
+  freshWriteKey(folder, 'demo', value)
   expect(fs.existsSync(staging)).toBe(false)
   expect(fs.existsSync(live)).toBe(true)
 })

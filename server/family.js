@@ -151,29 +151,30 @@ function credentialLockAvailable(lock, stagingToken) {
   } catch (error) {
     return error.code === 'ENOENT'
   }
-  const [token] = entries
-  if (entries.length > 1 || (token && (!OWNER_RECORD.test(token) || (stagingToken && token !== stagingToken)))) return false
-  const record = token ? join(lock, token) : lock
-  let owner
-  let content
-  if (token) {
-    try {
-      content = readFileSync(record, 'utf8')
-      owner = JSON.parse(content)
-    } catch {}
-  }
+  if (entries.some((token) => !OWNER_RECORD.test(token) || (stagingToken && token !== stagingToken))) return false
+  const records = []
   try {
-    if (owner && owner.token === token && Number.isInteger(owner.pid) && owner.pid > 0 && owner.pid <= 0x7fffffff && Number.isFinite(owner.startedAt)) {
-      const maxAge = stagingToken ? CREDENTIAL_LOCK_STALE_MS : CREDENTIAL_LOCK_ORPHAN_MS
-      if (Date.now() - owner.startedAt <= maxAge && !ownerProcessGone(owner.pid)) return false
-    } else if (token && Date.now() - statSync(record).mtimeMs <= CREDENTIAL_LOCK_STALE_MS) {
-      return false
+    if (!entries.length && Date.now() - statSync(lock).mtimeMs <= CREDENTIAL_LOCK_STALE_MS) return false
+    for (const token of entries) {
+      const record = join(lock, token)
+      let owner
+      let content
+      try {
+        content = readFileSync(record, 'utf8')
+        owner = JSON.parse(content)
+      } catch {}
+      if (content === undefined) return false
+      if (owner && owner.token === token && Number.isInteger(owner.pid) && owner.pid > 0 && owner.pid <= 0x7fffffff && Number.isFinite(owner.startedAt)) {
+        const maxAge = stagingToken ? CREDENTIAL_LOCK_STALE_MS : CREDENTIAL_LOCK_ORPHAN_MS
+        if (Date.now() - owner.startedAt <= maxAge && !ownerProcessGone(owner.pid)) return false
+      } else if (Date.now() - statSync(record).mtimeMs <= CREDENTIAL_LOCK_STALE_MS) {
+        return false
+      }
+      records.push({ record, content })
     }
-    if (token) {
+    for (const { record, content } of records) {
       if (content !== undefined && readFileSync(record, 'utf8') !== content) return false
       unlinkSync(record)
-    } else if (Date.now() - statSync(lock).mtimeMs <= CREDENTIAL_LOCK_STALE_MS) {
-      return false
     }
     rmdirSync(lock)
     return true
@@ -181,6 +182,8 @@ function credentialLockAvailable(lock, stagingToken) {
     return false
   }
 }
+
+let credentialStagingSwept = false
 
 function cleanCredentialStaging(folder) {
   let entries
@@ -214,7 +217,10 @@ export function withCredentialStoreLock(runsFolder, update, { create = true } = 
   const folder = runsFolder || '.'
   const lock = join(folder, CREDENTIAL_LOCK_NAME)
   if (create) mkdirSync(folder, { recursive: true })
-  cleanCredentialStaging(folder)
+  if (!credentialStagingSwept) {
+    credentialStagingSwept = true
+    cleanCredentialStaging(folder)
+  }
   const deadline = performance.now() + CREDENTIAL_LOCK_WAIT_MS
   while (performance.now() < deadline) {
     try {
