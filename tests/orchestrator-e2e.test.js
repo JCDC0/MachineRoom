@@ -260,8 +260,13 @@ describe('the orchestrator loop with real programs', () => {
     })
     expect(sameFolder(gitIn(worktree, ['rev-parse', '--show-toplevel']), worktree)).toBe(true)
     expect(readFileSync(join(worktree, 'lane-note.txt'), 'utf8')).toBe('The fake lane wrote this file.\n')
-    const laneLog = readdirSync(runs).find((name) => /^opencode-queue-.*\.log$/.test(name))
-    expect(laneLog).toBeTruthy()
+    const laneLog = await waitFor(() => {
+      const name = readdirSync(runs).find((entry) => /^opencode-queue-.*\.log$/.test(entry))
+      return name && readFileSync(join(runs, name), 'utf8').includes('"type":"tool_use"') ? name : null
+    }, {
+      timeoutMs: 15000,
+      what: 'the lane log with its tool call',
+    })
     expect(readFileSync(join(runs, laneLog), 'utf8')).toContain('"type":"tool_use"')
 
     const branch = await waitFor(
