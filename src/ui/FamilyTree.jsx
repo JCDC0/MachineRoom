@@ -1349,9 +1349,8 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
         harnessChanged,
         modelChanged: editedSetup.current.model && model !== (current.model ?? ''),
         effortChanged: editedSetup.current.effort && effort !== (current.effort ?? ''),
-        modeChanged: sub && availableModes.length > 0 && editedSetup.current.mode && mode !== (harnessChanged
-          ? defaultMode(harness.key)
-          : chosenSubMode(current.harness, subEntry(currentOrchestrators, current.id)?.mode)),
+        modeChanged: sub && availableModes.length > 0 && editedSetup.current.mode && (harnessChanged ||
+          mode !== chosenSubMode(current.harness, subEntry(currentOrchestrators, current.id)?.mode)),
       }
     }
     const { harnessChanged, modelChanged, effortChanged, modeChanged } = changes(node, orchestrators)
@@ -1369,7 +1368,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       return
     }
     const saveMode = modeSetter(client)
-    if (modeChanged && (!harnessChanged || mode !== defaultMode(harness.key)) && typeof saveMode !== 'function') {
+    if (modeChanged && typeof saveMode !== 'function') {
       setActionError('This bridge cannot set a mode.')
       return
     }
@@ -1396,13 +1395,15 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
         if (!harnessChanged && !modelChanged) delete editedSetup.current.model
         if (!effortChanged) delete editedSetup.current.effort
         if (!modeChanged) delete editedSetup.current.mode
+        let savedMode
         if (harnessChanged) {
-          await client.setOrchestratorHarness({
+          const answer = await client.setOrchestratorHarness({
             id: node.id,
             harness: harness.key,
             model,
             confirmed: true,
           })
+          savedMode = answer?.mode
           delete editedSetup.current.harness
           delete editedSetup.current.model
         } else if (modelChanged) {
@@ -1417,8 +1418,8 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
           })
           delete editedSetup.current.effort
         }
-        if (modeChanged && typeof saveMode === 'function') {
-          await saveMode({
+        if (modeChanged) {
+          if (!harnessChanged || savedMode !== mode) await saveMode({
             id: node.id,
             mode,
             confirmed: true,
