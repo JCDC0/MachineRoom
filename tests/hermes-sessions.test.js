@@ -1,7 +1,8 @@
-import { mkdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, { mkdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHermesSessionsReader, HERMES_SESSION_AGENT, hermesHome } from '../server/hermes-sessions.js'
 import { laneAgents } from '../server/lanes-source.js'
 import { laneStarterTop } from '../src/model/laneStarter.js'
@@ -350,6 +351,59 @@ describe('the Hermes session reader', () => {
     addMessage(dbPath, { sessionId: 'ses-owner', role: 'assistant', calls: [call('read_file', { path: 'src/b.js' }, 'b')] })
     restarted.reader.tick()
     expect(logFrames(restarted.frames).map((frame) => frame.payload.session)).toContain('ses-owner')
+  })
+
+  it('reuses the lock verdict for 100 stale tentative sidecars until the lock changes', () => {
+    const { projectRoot, runsFolder, dbPath } = setup()
+    const { reader } = startReader({ dbPath, projectRoot, runsFolder })
+    const lockPath = join(runsFolder, 'lane.lock')
+    const ownerId = 'ses-0'
+    for (let i = 0; i < 100; i += 1) {
+      writeFileSync(join(runsFolder, `lane-${i}.meta.json`), JSON.stringify({ lane: 'lane', tentativeSessionId: `ses-${i}` }))
+    }
+    addSession(dbPath, { id: ownerId, cwd: projectRoot })
+    const reads = vi.spyOn(fs, 'readFileSync')
+    const lockReads = () => reads.mock.calls.filter(([path]) => path === lockPath)
+    syncBuiltinESMExports()
+    try {
+      reader.tick()
+      reads.mockClear()
+      reader.tick()
+      expect(lockReads()).toHaveLength(0)
+      expect(reader.sessions().has(ownerId)).toBe(true)
+
+      writeFileSync(lockPath, JSON.stringify({ pid: process.pid, log: 'newer-run.log' }))
+      reader.tick()
+      expect(lockReads()).toHaveLength(1)
+      reads.mockClear()
+      reader.tick()
+      expect(lockReads()).toHaveLength(0)
+      expect(reader.sessions().has(ownerId)).toBe(true)
+
+      const earlier = new Date(statSync(lockPath).mtimeMs - 2000)
+      writeFileSync(lockPath, JSON.stringify({ pid: process.pid, log: 'lane-0.log' }))
+      utimesSync(lockPath, earlier, earlier)
+      reader.tick()
+      expect(lockReads()).toHaveLength(1)
+      expect(reader.sessions().has(ownerId)).toBe(false)
+
+      const holder = vi.spyOn(process, 'kill').mockImplementation(() => {
+        throw Object.assign(new Error('No process'), { code: 'ESRCH' })
+      })
+      try {
+        reads.mockClear()
+        reader.tick()
+        reader.tick()
+        expect(holder).toHaveBeenCalledExactlyOnceWith(process.pid, 0)
+        expect(lockReads()).toHaveLength(0)
+        expect(reader.sessions().has(ownerId)).toBe(true)
+      } finally {
+        holder.mockRestore()
+      }
+    } finally {
+      reads.mockRestore()
+      syncBuiltinESMExports()
+    }
   })
 
   it('ignores a session whose last activity is before the bridge start', () => {

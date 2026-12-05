@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Save only reported Hermes lane session IDs and cache stale tentative lock checks (P896).
 - Keep queued lane interrupts while a starting run waits to name its log (P895).
 - Release tentative Hermes session exclusions after a run ends and avoid promoting a pre-existing session guess (P893); the reader checks the runner with a cheap process check.
 - Archive recovery skips its own `.archive-` folders when it looks for a moved month, so a claim folder that reuses a removed month's inode on Linux is not taken for it (CI on 93b97d46).

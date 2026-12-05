@@ -10,6 +10,7 @@ import { gitPath, programPath } from '../server/programPath.js'
 import { saveAgentsConfig } from '../server/agents-config.js'
 import { projectLanesFileFor, writeHiddenLanes } from '../server/active-lanes.js'
 import { claudeProjectSlug } from '../server/claude-sessions.js'
+import { createHermesSessionsReader } from '../server/hermes-sessions.js'
 import { briefProblems, briefWorktreeProblems, CHECK_COMMAND_COUNT_PROBLEM, CHECK_QUOTE_PROBLEM, CHECK_SHELL_PROBLEM, checkCommandLines, checkCommandProblem, commandFor, DEFAULT_MINUTES, filterRunsSince, laneCommandProblem, readinessLine, retryStartProblem, SINCE_PROBLEM, splitCheckCommand, startFailureText, worktreeFor, formatOutcomes, formatStats, formatSummary, laneLockPids, laneLockText, laneStats, laneStopProblem, laneWithOverrides, nextTestStep, parseRunArgs, projectRunGit, runListLine, runRecord, sessionToolLines, summarizeRun, UNATTENDED_NOTE, unattendedPrompt } from '../src/briefs/run.js'
 import { branchFor, briefFileList, parseBriefs } from '../src/briefs/briefs.js'
 import { harnessByKey } from '../src/harnesses/index.js'
@@ -3434,7 +3435,6 @@ describe('run-lane session attribution', () => {
     const command = vi.spyOn(harnessByKey.hermes, 'command').mockReturnValue({
       file: process.execPath, args: [script], cwd: folder,
     })
-    const output = vi.spyOn(console, 'log')
     vi.stubEnv('MACHINEROOM_RUNS', folder)
     vi.stubEnv('HERMES_HOME', hermesHome)
     try {
@@ -3445,10 +3445,7 @@ describe('run-lane session attribution', () => {
         project: folder, task: prompt, usageFile: join(folder, `${name}.usage.json`),
       })
       expect(JSON.parse(readFileSync(join(folder, `${name}.meta.json`), 'utf8')).sessionId).toBe(expected)
-      const notices = output.mock.calls.filter(([line]) => line === 'More than one Hermes session matches this run in the Hermes database. Only a session id that Hermes reports is recorded.')
-      expect(notices).toHaveLength(second && !printed ? 1 : 0)
     } finally {
-      output.mockRestore()
       command.mockRestore()
       vi.unstubAllEnvs()
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -3479,7 +3476,7 @@ describe('run-lane session attribution', () => {
       "console.log('hermes --resume latest')",
       "console.error('\\u001b[36mSession: 20261126_123456_a1b2c3\\u001b[0m')",
     ]],
-    ['hermes', databaseSession, walOutput],
+    ['hermes', undefined, walOutput],
     ['hermes', 'usage-session', walOutput, true],
   ])('records the %s session %s at the right time', async (harness, id, output, usage = false) => {
     const folder = makeTempDir('mr-lane-session-id-')
@@ -3538,11 +3535,13 @@ describe('run-lane session attribution', () => {
       })
       const meta = JSON.parse(readFileSync(metaPath, 'utf8'))
       expect(result.code).toBe(0)
-      expect(meta).toMatchObject({ harness, sessionId: id })
+      expect(meta.harness).toBe(harness)
+      if (id) expect(meta.sessionId).toBe(id)
+      else expect(meta).not.toHaveProperty('sessionId')
       expect(meta).not.toHaveProperty('tentativeSessionId')
       expect(readFileSync(logPath, 'utf8')).toContain(output === walOutput
         ? 'The database candidate is tentative.' : 'The sidecar has the session id.')
-      if (builtin) expect(builtin.mock.calls.filter(([name]) => name === 'node:sqlite')).toHaveLength(2)
+      if (builtin) expect(builtin.mock.calls.filter(([name]) => name === 'node:sqlite')).toHaveLength(1)
       if (rename) expect(rename.mock.calls.filter(([, to]) => to === metaPath)).toHaveLength(2)
     } finally {
       builtin?.mockRestore()
@@ -3602,17 +3601,26 @@ describe('run-lane session attribution', () => {
     }
   })
 
-  it('does not promote an owner session present before a failed Hermes run', async () => {
+  it.each([false, true])('releases the owner session after a failed Hermes run (owner starts after spawn: %s)', async (afterSpawn) => {
     const folder = makeTempDir('mr-lane-owner-session-')
     const home = join(folder, 'hermes')
     const name = 'hermes-owner-run'
     const script = join(folder, 'fake-harness.mjs')
     mkdirSync(home)
     const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
-    const db = new DatabaseSync(join(home, 'state.db'))
-    db.exec('PRAGMA journal_mode = WAL; CREATE TABLE sessions (id TEXT, cwd TEXT, started_at REAL, parent_session_id TEXT)')
-    db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run('owner-session', folder, Date.now() / 1000 + 60, null)
-    db.close()
+    const dbPath = join(home, 'state.db')
+    const db = new DatabaseSync(dbPath)
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, model TEXT, parent_session_id TEXT, started_at REAL, ended_at REAL, cwd TEXT, git_repo_root TEXT, last_activity_at REAL, title TEXT);
+      CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_calls TEXT, tool_call_id TEXT, tool_name TEXT, timestamp REAL);
+    `)
+    const addMessage = db.prepare("INSERT INTO messages (session_id, role, timestamp) VALUES ('owner-session', 'user', ?)")
+    const startOwner = () => {
+      const at = Date.now() / 1000 + (afterSpawn ? 1 : 60)
+      db.prepare("INSERT INTO sessions (id, cwd, started_at) VALUES ('owner-session', ?, ?)").run(folder, at)
+      addMessage.run(at)
+    }
     writeFileSync(script, [
       "import { readFileSync } from 'node:fs'",
       `const file = ${JSON.stringify(join(folder, `${name}.meta.json`))}`,
@@ -3625,17 +3633,36 @@ describe('run-lane session attribution', () => {
     const command = vi.spyOn(harnessByKey.hermes, 'command').mockReturnValue({ file: process.execPath, args: [script], cwd: folder })
     vi.stubEnv('MACHINEROOM_RUNS', folder)
     vi.stubEnv('HERMES_HOME', home)
+    const frames = []
+    const reader = createHermesSessionsReader({ projectRoot: folder, runsFolder: folder, dbPath, emit: (frame) => frames.push(frame) })
+    let restarted
     try {
+      if (!afterSpawn) startOwner()
       const lane = { name: 'hermes', worktree: folder, cli: { harness: 'hermes', bin: process.execPath } }
       const result = await startLane({
         options: { lane: 'hermes', minutes: 1 }, lane, lanes: { hermes: lane }, wanted: [], prompt, name,
         logPath: join(folder, `${name}.log`), project: folder, task: prompt, usageFile: join(folder, `${name}.usage.json`),
+        onStart: afterSpawn ? startOwner : undefined,
       })
       expect(result.code).toBe(1)
       const meta = JSON.parse(readFileSync(join(folder, `${name}.meta.json`), 'utf8'))
       expect(meta).not.toHaveProperty('sessionId')
       expect(meta).not.toHaveProperty('tentativeSessionId')
+      reader.tick()
+      expect(frames.some((frame) => frame.payload.session === 'owner-session')).toBe(true)
+      reader.stop()
+
+      frames.length = 0
+      restarted = createHermesSessionsReader({ projectRoot: folder, runsFolder: folder, dbPath, emit: (frame) => frames.push(frame) })
+      const at = Date.now() / 1000 + 1
+      db.prepare("UPDATE sessions SET last_activity_at = ? WHERE id = 'owner-session'").run(at)
+      addMessage.run(at)
+      restarted.tick()
+      expect(frames.some((frame) => frame.payload.session === 'owner-session')).toBe(true)
     } finally {
+      reader.stop()
+      restarted?.stop()
+      db.close()
       command.mockRestore()
       vi.unstubAllEnvs()
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })

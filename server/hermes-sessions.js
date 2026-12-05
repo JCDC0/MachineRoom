@@ -2,8 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
-import { laneLockLog, pathInside } from '../src/briefs/run.js'
-import { processAlive, readLaneLock } from '../scripts/lane-lock.mjs'
+import { laneLockLog, laneLockPids, pathInside } from '../src/briefs/run.js'
+import { processAlive } from '../scripts/lane-lock.mjs'
 import { looksFailed } from '../src/model/parsers/common.js'
 import { laneCommandsFromShell, runsFolder as defaultRunsFolder } from './lanes-source.js'
 
@@ -177,7 +177,9 @@ export function createHermesSessionsReader(options = {}) {
   const startupAt = now()
   const sessions = new Map()
   const metaFiles = new Map()
-  let skippedIds = new Set()
+  const confirmedIds = new Set()
+  const tentativeLocks = new Map()
+  const lockVerdicts = new Map()
   let metaFolderStamp = null
   let db = null
   let sessionStmt = null
@@ -245,7 +247,6 @@ export function createHermesSessionsReader(options = {}) {
 
   function skippedSessions() {
     const stamp = runsFolderStamp()
-    if (stamp === metaFolderStamp && ![...metaFiles.values()].some((meta) => meta.tentativeSessionId)) return skippedIds
     if (stamp !== metaFolderStamp) {
       const metaNames = listMetaNames()
       const seen = new Set(metaNames)
@@ -276,24 +277,49 @@ export function createHermesSessionsReader(options = {}) {
       for (const name of metaFiles.keys()) {
         if (!seen.has(name)) metaFiles.delete(name)
       }
+      confirmedIds.clear()
+      tentativeLocks.clear()
+      for (const [name, meta] of metaFiles) {
+        if (meta.sessionId) confirmedIds.add(meta.sessionId)
+        if (!meta.tentativeSessionId || !meta.lane) continue
+        const path = join(runsFolder, `${meta.lane}.lock`)
+        if (!tentativeLocks.has(path)) tentativeLocks.set(path, new Map())
+        tentativeLocks.get(path).set(name.replace(/\.meta\.json$/, '.log'), meta)
+      }
+      for (const path of lockVerdicts.keys()) {
+        if (!tentativeLocks.has(path)) lockVerdicts.delete(path)
+      }
       metaFolderStamp = stamp
     }
-    const skipped = new Set()
-    for (const [name, cached] of metaFiles) {
-      if (cached.sessionId) skipped.add(cached.sessionId)
-      if (cached.tentativeSessionId && cached.lane) {
-        const lock = join(runsFolder, `${cached.lane}.lock`)
-        try {
-          const text = readFileSync(lock, 'utf8')
-          const holder = readLaneLock(lock)
-          if (laneLockLog(text) === name.replace(/\.meta\.json$/, '.log') && processAlive(holder.pid)) {
-            skipped.add(cached.tentativeSessionId)
-          }
-        } catch {}
+    let skipped = confirmedIds
+    for (const [path, candidates] of tentativeLocks) {
+      let mtimeMs = null
+      try {
+        mtimeMs = statFile(path, { throwIfNoEntry: false })?.mtimeMs ?? null
+      } catch {}
+      let verdict = lockVerdicts.get(path)
+      if (!verdict || verdict.mtimeMs !== mtimeMs) {
+        verdict = { mtimeMs, log: '', pid: null, candidate: null, alive: false }
+        if (mtimeMs !== null) {
+          try {
+            const text = readFileSync(path, 'utf8')
+            verdict.log = laneLockLog(text)
+            verdict.pid = laneLockPids(text).pid
+          } catch {}
+        }
+        lockVerdicts.set(path, verdict)
+      }
+      const candidate = candidates.get(verdict.log) ?? null
+      if (verdict.candidate !== candidate || verdict.alive) {
+        verdict.candidate = candidate
+        verdict.alive = candidate !== null && processAlive(verdict.pid)
+      }
+      if (verdict.alive) {
+        if (skipped === confirmedIds) skipped = new Set(confirmedIds)
+        skipped.add(candidate.tentativeSessionId)
       }
     }
-    skippedIds = skipped
-    return skippedIds
+    return skipped
   }
 
   function insideProject(folder) {
@@ -545,7 +571,9 @@ export function createHermesSessionsReader(options = {}) {
     stopped = true
     sessions.clear()
     metaFiles.clear()
-    skippedIds.clear()
+    confirmedIds.clear()
+    tentativeLocks.clear()
+    lockVerdicts.clear()
     metaFolderStamp = null
     if (db) {
       try {
