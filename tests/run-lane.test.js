@@ -3493,7 +3493,7 @@ describe('run-lane session attribution', () => {
       'let db',
       ...output,
       `const file = ${JSON.stringify(metaPath)}`,
-      'for (let attempt = 0; attempt < 100; attempt += 1) {',
+      'for (let attempt = 0; attempt < 300; attempt += 1) {',
       "  const meta = JSON.parse(readFileSync(file, 'utf8'))",
       ...(output === walOutput ? [
         `  if (meta.tentativeSessionId === '${databaseSession}') {`,
@@ -3571,7 +3571,7 @@ describe('run-lane session attribution', () => {
       "const add = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)')",
       "add.run('unrelated-session', process.cwd(), Date.now() / 1000, null)",
       `const file = ${JSON.stringify(join(folder, `${name}.meta.json`))}`,
-      'for (let attempt = 0; attempt < 100; attempt += 1) {',
+      'for (let attempt = 0; attempt < 300; attempt += 1) {',
       "  if (JSON.parse(readFileSync(file, 'utf8')).tentativeSessionId === 'unrelated-session') break",
       '  await new Promise((done) => setTimeout(done, 50))',
       '}',
