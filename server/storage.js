@@ -871,14 +871,15 @@ export async function moveFileSafe(source, destination, options = {}) {
   }
 
   let created = linked ? info : null
-  const copyPath = join(dirname(destination), `.${basename(destination)}.archive-copy-${options.owner ?? `${process.pid}-${Date.now()}-${randomUUID()}`}`)
+  const stage = linked ? '' : archiveCopyStage(options.owner ?? randomUUID())
+  const copyPath = stage ? join(dirname(destination), stage) : ''
   try {
     if (!linked) {
-      await options.recordPublication?.(null, info, true)
+      await options.recordPublication?.(null, info, true, stage)
       const target = await open(copyPath, 'wx')
       try {
         created = await target.stat()
-        await options.recordPublication?.(created, info, true)
+        await options.recordPublication?.(created, info, true, stage)
         const input = await open(source, 'r')
         try {
           const buffer = Buffer.allocUnsafe(64 * 1024)
@@ -916,10 +917,20 @@ export async function moveFileSafe(source, destination, options = {}) {
     }
     await unlinkFn(source)
   } catch (error) {
-    try {
-      const staged = await lstatFn(copyPath)
-      if (created && staged.dev === created.dev && staged.ino === created.ino) await unlinkFn(copyPath)
-    } catch {}
+    if (copyPath) {
+      try {
+        const staged = await lstatOrNull(copyPath, lstatFn)
+        if (staged) {
+          if (!archiveFileMatches(staged, created?.dev, created?.ino)) throw archiveChangedError()
+          await unlinkIfPresent(copyPath, unlinkFn)
+        } else if (error?.code === 'EEXIST' && expectedDir) {
+          const dir = await lstatFn(dirname(copyPath))
+          if (!dir.isDirectory() || dir.dev !== expectedDir.dev || dir.ino !== expectedDir.ino) throw archiveChangedError()
+        }
+      } catch {
+        if (error?.code === 'EEXIST') error.archiveStagePending = true
+      }
+    }
     try {
       const current = await lstatFn(destination)
       if (created && current.dev === created.dev && current.ino === created.ino) await unlinkFn(destination)
@@ -949,6 +960,10 @@ function archiveFileKey(name) {
   return archiveHash(process.platform === 'win32' ? name.toLowerCase() : name)
 }
 
+function archiveCopyStage(owner) {
+  return `.archive-copy-${archiveHash(owner)}`
+}
+
 function archiveMarker(runsDir, key) {
   return join(runsDir, `.archive-pending-${key}.json`)
 }
@@ -967,10 +982,12 @@ function archiveOwnerGone(owner, now = Date.now()) {
   }
 }
 
+async function unlinkIfPresent(path, unlinkFn = unlink) {
+  try { await unlinkFn(path) } catch (error) { if (error.code !== 'ENOENT') throw error }
+}
+
 async function releaseArchiveClaim(claim, owner) {
-  if (owner) {
-    try { await unlink(join(claim, owner)) } catch (error) { if (error.code !== 'ENOENT') throw error }
-  }
+  if (owner) await unlinkIfPresent(join(claim, owner))
   try { await rmdir(claim) } catch (error) {
     if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error
   }
@@ -988,7 +1005,7 @@ async function clearArchiveStaging(runsDir) {
       const info = await lstatOrNull(path)
       if (info && (/^[a-f\d-]{36}$/.test(owner)
         ? Date.now() - info.mtimeMs > ARCHIVE_CLAIM_ORPHAN_MS
-        : ARCHIVE_OWNER.test(owner) && archiveOwnerGone(owner))) await unlink(path)
+        : ARCHIVE_OWNER.test(owner) && archiveOwnerGone(owner))) await unlinkIfPresent(path)
     }
   }
 }
@@ -1030,7 +1047,7 @@ async function writeArchiveRecord(marker, record, owner) {
     await writeFile(pending, JSON.stringify(record), { flag: 'wx' })
     await rename(pending, marker)
   } finally {
-    try { await unlink(pending) } catch (error) { if (error.code !== 'ENOENT') throw error }
+    await unlinkIfPresent(pending)
   }
 }
 
@@ -1081,12 +1098,18 @@ async function recoverArchivePublication(marker, name, source, recordingSource, 
     const dir = await findPublicationMonth(record, runsDir, realArchiveDir)
     const candidate = dir ? join(dir, name) : ''
     const published = candidate ? await lstatOrNull(candidate) : null
-    if (sameSource && record.copy && dir && ARCHIVE_OWNER.test(record.owner ?? '') && archiveOwnerGone(record.owner)) {
-      const staged = join(dir, `.${name}.archive-copy-${record.owner}`)
+    if (sameSource && record.copy && (record.owner !== undefined || record.stage !== undefined)) {
+      if (!dir || typeof record.owner !== 'string' || !ARCHIVE_OWNER.test(record.owner)) return PUBLICATION_MISSING_REASON
+      if (record.stage !== undefined && record.stage !== archiveCopyStage(record.owner)) return PUBLICATION_MISSING_REASON
+      const staged = join(dir, record.stage ?? `.${name}.archive-copy-${record.owner}`)
       const stagedInfo = await lstatOrNull(staged)
-      if (stagedInfo && (!stagedInfo.isFile() || (record.fileIno !== undefined &&
-          !archiveFileMatches(stagedInfo, record.fileDev, record.fileIno)))) return PUBLICATION_MISSING_REASON
-      if (stagedInfo) await unlink(staged)
+      if (stagedInfo) {
+        const ownsStage = record.fileDev === undefined && record.fileIno === undefined
+          ? stagedInfo.isFile()
+          : archiveFileMatches(stagedInfo, record.fileDev, record.fileIno)
+        if (!ownsStage) return PUBLICATION_MISSING_REASON
+        await unlinkIfPresent(staged)
+      }
     }
     if (archiveFileMatches(published, record.fileDev, record.fileIno)) {
       if (!sameSource) {
@@ -1107,7 +1130,7 @@ async function recoverArchivePublication(marker, name, source, recordingSource, 
 
     /* With just one link left, the original source accounts for it. The
        publication cannot still be in a holding folder we cannot see. */
-    const wasLink = record.fileDev === record.sourceDev && record.fileIno === record.sourceIno
+    const wasLink = !record.copy && record.fileDev === record.sourceDev && record.fileIno === record.sourceIno
     const remaining = sameSource && wasLink ? await lstatOrNull(sourcePath) : null
     if (archiveFileMatches(remaining, record.sourceDev, record.sourceIno) && remaining.nlink === 1) {
       await unlink(marker)
@@ -1154,7 +1177,7 @@ async function moveArchiveFiles(options, folders, toMove, recordingIdentities, s
         realArchiveDir,
         expectedDir: dirInfo,
         verifySource,
-        recordPublication: (created, sourceInfo, copy) => writeArchiveRecord(marker, {
+        recordPublication: (created, sourceInfo, copy, stage) => writeArchiveRecord(marker, {
           month,
           recording: Boolean(expected),
           sourceDev: sourceInfo.dev,
@@ -1164,13 +1187,14 @@ async function moveArchiveFiles(options, folders, toMove, recordingIdentities, s
           fileDev: created?.dev,
           fileIno: created?.ino,
           copy,
+          stage,
           owner: claims.get(item.name).owner,
         }, claims.get(item.name).owner),
       })
       await unlink(marker)
     } catch (error) {
       if (error?.code === 'EEXIST') {
-        await unlink(marker)
+        if (!error.archiveStagePending) await unlink(marker)
         skipped.set(item.name, DESTINATION_EXISTS_REASON)
         continue
       }
