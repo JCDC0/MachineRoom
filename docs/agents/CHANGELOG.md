@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recover credential locks with abandoned owners and scan staging once per process (P889).
+
 - Recover interrupted archive copies and clear abandoned archive staging entries (P886).
 
 - Keep chosen Family Tree modes across harness switches and recheck pending edits when confirming a save (P887).
