@@ -1067,7 +1067,7 @@ function archiveFileMatches(info, dev, ino) {
 async function findPublicationMonth(record, runsDir, realArchiveDir) {
   for (const root of [runsDir, realArchiveDir].filter(Boolean)) {
     for (const entry of await readdir(root, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue
+      if (!entry.isDirectory() || entry.name.startsWith('.archive-')) continue
       const dir = join(root, entry.name)
       const info = await lstatOrNull(dir)
       if (info?.isDirectory() && info.dev === record.dirDev && info.ino === record.dirIno) return dir

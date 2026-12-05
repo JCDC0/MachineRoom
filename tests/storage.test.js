@@ -1531,6 +1531,24 @@ it('keeps the source and clears the pending record when the holding folder is re
   expect((await applyStorageArchive(options)).count).toBe(1)
 })
 
+it('never takes its own staging folder for a removed month that had the same identity', async () => {
+  const { runs, name, source, month, destination, options, markers } = pendingArchiveFixture()
+  const holding = join(runs, 'holding')
+  await interruptAfterLink(options, () => renameSync(month, holding))
+  rmSync(holding, { recursive: true })
+  const reused = join(runs, '.archive-reused')
+  mkdirSync(reused)
+  const marker = join(runs, markers()[0])
+  const reusedInfo = lstatSync(reused)
+  writeFileSync(marker, JSON.stringify({ ...JSON.parse(readFileSync(marker, 'utf8')), dirDev: reusedInfo.dev, dirIno: reusedInfo.ino }))
+
+  const retry = await applyStorageArchive(options)
+  expect(retry.count).toBe(0)
+  expect(retry.skipped).toEqual([{ name, reason: 'Check the archive month and any backup folders for the earlier archive file.' }])
+  expect(readFileSync(source, 'utf8')).toBe('original')
+  expect(existsSync(destination)).toBe(false)
+})
+
 it('keeps a replacement source and the earlier publication in a holding folder', async () => {
   const { runs, name, source, month, destination, options, markers } = pendingArchiveFixture()
   const holding = join(runs, 'holding')

@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Release tentative Hermes session exclusions after a run ends and avoid promoting a pre-existing session guess (P893).
-
+- Release tentative Hermes session exclusions after a run ends and avoid promoting a pre-existing session guess (P893); the reader checks the runner with a cheap process check.
+- Archive recovery skips its own `.archive-` folders when it looks for a moved month, so a claim folder that reuses a removed month's inode on Linux is not taken for it (CI on 93b97d46).
 - Save explicit Family Tree modes against the harness setter's returned mode and retry failed mode writes (P891).
 - Recover staged archive copies on the same bridge, tolerate overlapping staging sweeps, and keep stage names short (P892).
 
