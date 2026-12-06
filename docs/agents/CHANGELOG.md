@@ -6,6 +6,7 @@
 - Keep frame and startup waits inside their test timeouts in `tests/lanes-source.test.js`, `tests/machine-up.test.js` and `tests/soak.test.js` (P910).
 - Make lock deadline, held tail and check timeout tests independent of machine speed (P909).
 - Document Family Tree mode edits across harness switches, mode write ordering and retry, and Save confirmation rechecks in ROOM.md and GUIDE.md (P906).
+- Give readiness retries their own timing and keep them interruptible under the original bridge start (P903).
 - Keep readiness retries interruptible with the original run start time (P901).
 - Limit queued interrupt open-run checks to once a second during startup (P899).
 - Drop a Family Tree mode edit when another harness is chosen (P897), and show the mode the bridge will keep: the saved mode when the new harness lists it and it is not Bypass, else the default.

@@ -2265,6 +2265,54 @@ describe('scripts/run-lane.mjs', () => {
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
+
+  it('measures each short readiness failure from its own start and runs the backup', async () => {
+    const folder = makeTempDir('mr-retry-backup-')
+    const runs = join(folder, 'runs')
+    const began = Date.now()
+    let now = began
+    try {
+      const project = makeRunnerRepo(folder, [
+        "if (process.argv.includes('fake/backup')) process.exit(0)",
+        "console.log('Standalone server exited before reporting readiness')",
+        'process.exit(1)',
+      ].join('\n'))
+      mkdirSync(runs)
+      vi.stubEnv('MACHINEROOM_RUNS', runs)
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+      try {
+        const primary = {
+          worktree: project,
+          fallback: 'backup',
+          cli: { harness: 'opencode', bin: process.execPath, model: 'fake/primary' },
+        }
+        const backup = { worktree: project, cli: { ...primary.cli, model: 'fake/backup' } }
+        const result = await startLane({
+          options: { lane: 'primary', minutes: 2 },
+          lane: primary, lanes: { primary, backup }, wanted: [], prompt: 'Test the backup.',
+          project, task: 'Test the backup.', name: 'primary-project-test',
+          logPath: join(runs, 'primary-project-test.log'), usageFile: join(runs, 'primary-project-test.usage.json'),
+          startedAt: began,
+          onStart: () => { now += 36000 },
+        })
+        const records = readFileSync(join(runs, 'runs.jsonl'), 'utf8').trim().split('\n').map((line) => {
+          const { lane, startedAt, minutes, startFailed, retried, exitCode, failover, failoverFrom } = JSON.parse(line)
+          return { lane, startedAt, minutes, startFailed, retried, exitCode, failover, failoverFrom }
+        })
+        expect(records).toMatchObject([
+          { lane: 'primary', startedAt: new Date(began).toISOString(), minutes: 0.6, startFailed: true, retried: true, exitCode: 1 },
+          { lane: 'primary', startedAt: new Date(began + 36000).toISOString(), minutes: 0.6, startFailed: true, exitCode: 1, failover: { kind: 'start-failed', to: 'backup' } },
+          { lane: 'backup', exitCode: 0, failoverFrom: { lane: 'primary', startedAt: new Date(began + 36000).toISOString() } },
+        ])
+        expect(result.code).toBe(0)
+      } finally {
+        clock.mockRestore()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
 })
 
 describe('the record of a project run on a git project', { timeout: 30000 }, () => {

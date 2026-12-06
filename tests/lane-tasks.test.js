@@ -17,6 +17,7 @@ import {
   runNameOf,
 } from '../server/lane-tasks.js'
 import { readAllRunRecords } from '../server/runs.js'
+import { startLane } from '../scripts/run-lane.mjs'
 import { attentionItems } from '../src/briefs/attention.js'
 import { agentTasks } from '../src/model/liveTasks.js'
 import { makeTempDir } from './helpers/tempRoot.js'
@@ -626,6 +627,37 @@ describe('the lane routes', () => {
 
     const commented = await postJson(url, '/api/control/comments', { issueId: openName, body: 'Please read this.' })
     expect(commented).toEqual({ status: 409, body: { error: LANE_TASK_REFUSAL } })
+  })
+
+  it('clears a project task failure when its readiness retry succeeds', async () => {
+    const { url, runs, base } = await startLaneBridge({ lanes: false })
+    const marker = join(runs, 'first-attempt')
+    writeFileSync(join(base, 'run'), [
+      "const { existsSync, writeFileSync } = require('node:fs')",
+      `const marker = ${JSON.stringify(marker)}`,
+      'if (!existsSync(marker)) {',
+      "  writeFileSync(marker, '')",
+      "  console.log('Standalone server exited before reporting readiness')",
+      '  process.exit(1)',
+      '}',
+    ].join('\n'))
+    const task = 'Check the project after startup.'
+    const name = 'opencode-project-readiness'
+    const lane = { ...LANES.opencode, worktree: base, cli: { ...LANES.opencode.cli, bin: process.execPath } }
+    const result = await startLane({
+      options: { lane: 'opencode', minutes: 1 }, lane, lanes: { opencode: lane },
+      wanted: [], prompt: task, name, project: base, task,
+      logPath: join(runs, `${name}.log`), usageFile: join(runs, `${name}.usage.json`),
+    })
+    expect(result.code).toBe(0)
+    const records = readAllRunRecords(join(runs, 'runs.jsonl'))
+    expect(records).toMatchObject([{ task, exitCode: 1, retried: true }, { task, exitCode: 0 }])
+    const issues = await getJson(url, '/api/control/issues')
+    expect(issues.status).toBe(200)
+    expect(issues.body).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: name, status: 'done' }),
+      expect.objectContaining({ id: `${name}-retry`, status: 'done' }),
+    ]))
   })
 
   it('uses only the current project to decide if a later run fixed a failed task', async () => {

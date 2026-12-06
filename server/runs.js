@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { parseBriefs } from '../src/briefs/briefs.js'
 import { attentionItems } from '../src/briefs/attention.js'
 import { KEY_MASK, maskKeys } from '../src/briefs/audit.js'
-import { SINCE_PROBLEM, checkCommandLines, dayStart, formatInterruptMessage, interruptSenderFrom, laneLockLog, laneLockPids, laneLockStartedAt, laneModeProblem as runnerModeProblem, laneStats, laneWithOverrides, maskProfilePaths, pathInside, projectProblems, runRecord, summarizeRun, worktreeFor } from '../src/briefs/run.js'
+import { SINCE_PROBLEM, checkCommandLines, dayStart, formatInterruptMessage, interruptSenderFrom, laneLockBridgeStartedAt, laneLockLog, laneLockPids, laneLockStartedAt, laneModeProblem as runnerModeProblem, laneStats, laneWithOverrides, maskProfilePaths, pathInside, projectProblems, runRecord, summarizeRun, worktreeFor } from '../src/briefs/run.js'
 import { harnessByKey } from '../src/harnesses/index.js'
 import { profileFromBrief, profileFromTask } from '../src/policy/profile.js'
 import { readPolicy, routeLane, tierFor, TIERS } from '../src/policy/route.js'
@@ -1089,11 +1089,11 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
   }
 
   function readLockState(laneKey) {
-    const text = readTextAt(join(recordsDir(), `${laneKey}.lock`))
-    if (!text) return { log: '', startedAt: '', folder: '' }
+    const text = readTextAt(join(recordsDir(), `${laneKey}.lock`)) ?? ''
     return {
       log: laneLockLog(text),
       startedAt: laneLockStartedAt(text),
+      bridgeStartedAt: laneLockBridgeStartedAt(text),
       folder: laneLockPids(text).folder,
     }
   }
@@ -1194,7 +1194,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     const folder = recordsDir()
     const lane = item.entry.lane
     const lock = readLockState(lane)
-    const lockMatches = lock.startedAt !== '' && matchesLockStart(lock.startedAt, item.entry.startedAt)
+    const lockMatches = matchesLockStart(lock.bridgeStartedAt || lock.startedAt, item.entry.startedAt)
     const openMatch = openRuns.find((run) => {
       if (!run || !run.name || run.lane !== lane) return false
       return matchesLockStart(run.startedAt, item.entry.startedAt)
@@ -1283,15 +1283,6 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     return basename(raw).replace(/\.log$/i, '')
   }
 
-  function readLockInfo(laneKey) {
-    const text = readTextAt(join(recordsDir(), `${laneKey}.lock`))
-    if (!text) return { log: '', startedAt: '' }
-    return {
-      log: laneLockLog(text),
-      startedAt: laneLockStartedAt(text),
-    }
-  }
-
   function readMeta(logPath) {
     if (!logPath) return null
     const text = readTextAt(logPath.replace(/\.log$/i, '.meta.json'))
@@ -1369,8 +1360,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
 
   function recordRefusal(item, exitCode) {
     const folder = recordsDir()
-    const lock = readLockInfo(item.entry.lane)
-    const lockedLog = matchesLockStart(lock.startedAt, item.entry.startedAt) && lock.log ? join(folder, lock.log) : ''
+    const lock = readLockState(item.entry.lane)
+    const lockedLog = matchesLockStart(lock.bridgeStartedAt || lock.startedAt, item.entry.startedAt) && lock.log ? join(folder, lock.log) : ''
     if (!item.logPath && lockedLog && runLogInside(lockedLog, folder) && existsSync(lockedLog)) item.logPath = lockedLog
     if (!item.logPath) item.logPath = findRunLog(folder, item.entry, realPath, readStartLanes({ lanesFile: laneFile, runsFolder: folder }))
     if (hasRecordForLaneSince(item.entry.lane, item.entry.startedAt, item.logPath)) return
@@ -1827,7 +1818,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       }
     } else {
       if (item.entry.startedAt !== wantedStart) {
-        return { status: 409, body: { error: STOP_MISMATCH_PROBLEM } }
+        const lock = readLockState(targetLane)
+        if (!matchesLockStart(lock.bridgeStartedAt, item.entry.startedAt) || !matchesLockStart(lock.startedAt, wantedStart)) {
+          return { status: 409, body: { error: STOP_MISMATCH_PROBLEM } }
+        }
       }
       if (item.stopping) {
         return { status: 409, body: { error: STOP_BUSY_PROBLEM } }
@@ -1835,7 +1829,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       item.stopping = true
       item.stoppedByOwner = true
       if (!item.logPath) {
-        const lockInfo = readLockInfo(targetLane)
+        const lockInfo = readLockState(targetLane)
         if (lockInfo.log) item.logPath = join(recordsDir(), lockInfo.log)
       }
     }
@@ -1988,8 +1982,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
   function currentRunName(item, activeLane, runKey, checkOpenRuns) {
     const candidates = activeLane !== runKey ? [activeLane, runKey] : [runKey]
     for (const key of candidates) {
-      const info = readLockInfo(key)
-      if (info.log !== '' && (key !== item.entry.lane || matchesLockStart(info.startedAt, item.entry.startedAt))) {
+      const info = readLockState(key)
+      if (info.log !== '' && (key !== item.entry.lane || matchesLockStart(info.bridgeStartedAt || info.startedAt, item.entry.startedAt))) {
         return logRunName(info.log)
       }
     }
@@ -2052,7 +2046,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       item.stopping = true
       item.logPath = join(recordsDir(), `${runName}.log`)
       const stopTarget = lane !== item.entry.lane && existsSync(join(recordsDir(), `${lane}.lock`)) ? lane : item.entry.lane
-      const stopStartedAt = stopTarget === item.entry.lane ? item.entry.startedAt : readLockInfo(stopTarget).startedAt
+      const stopStartedAt = stopTarget === item.entry.lane ? item.entry.startedAt : readLockState(stopTarget).startedAt
       const stopResult = await stopRunningItem(item, stopTarget, stopStartedAt)
       if (stopped) {
         dropTicket(item.ticket)
@@ -2462,18 +2456,11 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         }
       }
       let liveRun = null
-      if (!record) {
-        let open = []
-        try {
-          const source = typeof lanesSource === 'function' ? lanesSource() : lanesSource
-          open = source && typeof source.openRuns === 'function' ? source.openRuns() : []
-        } catch {
-          open = []
-        }
-        liveRun = (Array.isArray(open) ? open : []).find((item) => {
+      if (!record || record.retried === true) {
+        liveRun = currentOpenRuns().find((item) => {
           if (!item || item.lane !== lane) return false
-          if (item.startedAt === startedAt) return true
-          return Number.isFinite(wantedTime) && Date.parse(item.startedAt) === wantedTime
+          if (record && !item.attemptStartedAt) return false
+          return matchesLockStart(item.startedAt, startedAt) || matchesLockStart(item.attemptStartedAt, startedAt)
         }) ?? null
       }
       if (!record && !liveRun) {
@@ -2486,7 +2473,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         const name = typeof liveRun.name === 'string' ? liveRun.name.trim() : ''
         logPath = name === '' ? '' : resolve(folder, `${name}.log`)
       } else {
-        const lock = readLockInfo(lane)
+        const lock = readLockState(lane)
         const lockedLog = matchesLockStart(lock.startedAt, record.startedAt) && lock.log ? join(folder, lock.log) : ''
         logPath = typeof record.log === 'string' && record.log.trim() !== '' ? resolve(record.log.trim()) : lockedLog || findRunLog(folder, record, realPath, readStartLanes({ lanesFile: laneFile, runsFolder: folder }))
       }
@@ -2511,7 +2498,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         }
       } catch {}
       let isRunning = Boolean(liveRun)
-      if (record) {
+      if (record && record.retried !== true) {
         for (const item of running.values()) {
           if (item.entry.lane === lane && item.entry.startedAt === record.startedAt) {
             isRunning = true
@@ -2519,7 +2506,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
           }
         }
       }
-      const started = liveRun ? liveRun.startedAt : record.startedAt
+      const started = liveRun ? liveRun.attemptStartedAt || liveRun.startedAt : record.startedAt
       const prompt = liveRun ? '' : conversationPrompt(record, readText('TASKS.md'))
       const entries = conversationFromLog(harness, log.text, prompt)
       if (entries.length > 0 && entries[0].role === 'prompt') entries[0] = { ...entries[0], at: started }

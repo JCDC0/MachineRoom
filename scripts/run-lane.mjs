@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { branchFor, briefFileList, buildPrompt, nextVersion, parseBriefs, parseRules } from '../src/briefs/briefs.js'
 import { commitAuthorFor, formatQueueSummary, parseQueue, parseQueueArgs, runQueue } from '../src/briefs/queue.js'
 import { maskKeys } from '../src/briefs/audit.js'
-import { briefProblems, briefWorktreeProblems, checkCommandLines, checkCommandProblem, childEnvironment, commandFor, continueFromProblem, createLaneLog, DEFAULT_MINUTES, fallbackProblem, failoverKind, filterRunsSince, formatOutcomes, formatStats, formatSummary, interruptSenderFrom, laneCommandProblem, laneLockLog, laneLockStartedAt, laneLockText, laneModeProblem, laneStats, laneStopProblem, laneWithOverrides, limitedFor, maskProfilePaths, maskedQueueTasks, ORCHESTRATOR_LANE_PROBLEM, parseRunArgs, projectProblems, projectRunGit, retryStartProblem, runListLine, runRecord, sessionToolLines, splitCheckCommand, startFailureText, summarizeRun, unattendedPrompt, worktreeFor, WORKTREES_FOLDER } from '../src/briefs/run.js'
+import { briefProblems, briefWorktreeProblems, checkCommandLines, checkCommandProblem, childEnvironment, commandFor, continueFromProblem, createLaneLog, DEFAULT_MINUTES, fallbackProblem, failoverKind, filterRunsSince, formatOutcomes, formatStats, formatSummary, interruptSenderFrom, laneCommandProblem, laneLockBridgeStartedAt, laneLockLog, laneLockStartedAt, laneLockText, laneModeProblem, laneStats, laneStopProblem, laneWithOverrides, limitedFor, maskProfilePaths, maskedQueueTasks, ORCHESTRATOR_LANE_PROBLEM, parseRunArgs, projectProblems, projectRunGit, retryStartProblem, runListLine, runRecord, sessionToolLines, splitCheckCommand, startFailureText, summarizeRun, unattendedPrompt, worktreeFor, WORKTREES_FOLDER } from '../src/briefs/run.js'
 import { outcomeTable } from '../server/outcomes.js'
 import { claudeProjectSlug } from '../server/claude-sessions.js'
 import { hermesHome } from '../server/hermes-sessions.js'
@@ -29,7 +29,7 @@ import { lanesFolder, readAllLanes, runsFolder } from '../server/lanes-source.js
 import { readEndpoints } from '../server/endpoints.js'
 import { readAgentDepth } from '../server/agent-depth.js'
 import { acpRunCommand } from './acp-run.mjs'
-import { isHolderAlive, processAlive, readLaneLock, releaseLaneLock, takeLaneLock, writeLaneChild } from './lane-lock.mjs'
+import { isHolderAlive, processAlive, readLaneLock, releaseLaneLock, takeLaneLock, writeRunLock } from './lane-lock.mjs'
 import { enabledMcpServers, mcpConfigForClaude, mcpConfigForOpencode } from './mcp-bridge.mjs'
 import { writeRecording } from './recording-files.mjs'
 
@@ -411,23 +411,17 @@ function laneStartTime(options) {
   return Number.isFinite(given) && given > 0 ? given : Date.now()
 }
 
-function writeLockStart(path, startedAt, log = '') {
-  const holder = readLaneLock(path)
-  if (holder.pid !== process.pid) return false
-  writeFileSync(path, laneLockText({ pid: holder.pid, child: holder.child, folder: holder.folder, projectRun: holder.projectRun, startedAt, log }))
-  return true
-}
-
 function takeRunLock(folder, laneKey, options, startedAt, log = '') {
   const path = takeLaneLock(folder, laneKey, options)
-  writeLockStart(path, startedAt, log)
+  writeRunLock(path, { startedAt, log })
   return path
 }
 
 function differentRunText(laneKey, path, startedAt) {
   if (startedAt === '') return ''
-  const current = Date.parse(laneLockStartedAt(lockText(path)))
-  if (Number.isFinite(current) && current === Date.parse(startedAt)) return ''
+  const text = lockText(path)
+  const wanted = Date.parse(startedAt)
+  if (wanted === Date.parse(laneLockStartedAt(text)) || wanted === Date.parse(laneLockBridgeStartedAt(text))) return ''
   return `The ${laneKey} lane is running a different run now, so nothing was stopped.`
 }
 
@@ -2321,7 +2315,7 @@ export function laneConfigBody({ harness, mode, enabledServers, needsMcp }) {
   return config
 }
 
-export async function startLane({ options, lane, lanes, wanted, prompt, logPath, usageFile, name, project = '', task = '', queue = null, lockPath = '', projectBranch = null, deferRecord = false, base = '', openLog = createWriteStream, branchSuffix = '', failoverFrom = null, promptFor = null, startedAt: givenStartedAt = null, onStart = null, laneTicket = '', worktreeSetup = '' }) {
+export async function startLane({ options, lane, lanes, wanted, prompt, logPath, usageFile, name, project = '', task = '', queue = null, lockPath = '', projectBranch = null, deferRecord = false, base = '', openLog = createWriteStream, branchSuffix = '', failoverFrom = null, promptFor = null, startedAt: givenStartedAt = null, bridgeStartedAt = null, onStart = null, laneTicket = '', worktreeSetup = '' }) {
   if (readHarnessSettings(runsFolder()).off.includes(lane?.cli?.harness)) throw new Error(HARNESS_OFF_PROBLEM)
   if (options?.failedOver !== true) {
     const problem = fallbackProblem({ laneKey: options?.lane, fallback: lane?.fallback, lanes })
@@ -2409,6 +2403,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       ...(sessionIdFromLine ? {} : { sessionId }),
       startedAt: new Date(startedAt).toISOString(), branch: checkpoint?.branch ?? '',
       harness: lane.cli.harness, model: lane.cli.model, reasoning: lane.reasoning, mode: lane.cli.mode,
+      ...(bridgeStartedAt === null ? {} : { bridgeStartedAt: new Date(bridgeStartedAt).toISOString() }),
       ...(runBase ? { base: runBase } : {}),
       ...(continueFrom ? { continues: continueFrom } : {}),
       ...(failoverFrom ? { failoverFrom } : {}),
@@ -2543,9 +2538,9 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       }
     }
     if (typeof onStart === 'function') onStart()
-    const lockStart = queue && lockPath ? laneLockStartedAt(lockText(lockPath)) || startedAt : startedAt
-    if (lockPath) writeLaneChild(lockPath, child.pid)
-    if (lockPath) writeLockStart(lockPath, lockStart, basename(logPath))
+    const queueLock = queue && lockPath && bridgeStartedAt === null ? lockText(lockPath) : ''
+    const lockStart = laneLockBridgeStartedAt(queueLock) || laneLockStartedAt(queueLock) || startedAt
+    if (lockPath) writeRunLock(lockPath, { child: child.pid, startedAt: lockStart, bridgeStartedAt, log: basename(logPath) })
     const sweepWorktree = project ? (options.worktree ? project : '') : lane.worktree
     const recorded = new Map()
     let childCreated
@@ -2885,7 +2880,9 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
         lane, lanes, wanted, prompt: fullPrompt,
         logPath: join(dirname(logPath), `${retryName}.log`),
         usageFile: join(dirname(usageFile), `${retryName}.usage.json`),
-        name: retryName, project, task, queue, lockPath, projectBranch, deferRecord, base: runBase, openLog, branchSuffix, failoverFrom, promptFor, startedAt, onStart, laneTicket,
+        name: retryName, project, task, queue, lockPath, projectBranch, deferRecord, base: runBase, openLog, branchSuffix, failoverFrom, promptFor, onStart, laneTicket,
+        startedAt: Math.max(Date.now(), startedAt + 1),
+        bridgeStartedAt: lockStart,
       })
     }
     const record = laneRunRecord({
