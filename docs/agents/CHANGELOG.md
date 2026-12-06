@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Wait for bridge history trimming and check the replayed pinned start and newest log frames in `tests/lanes-source.test.js` (P918).
 - Strengthen the credential deadline and check timeout regression tests (P914).
 - Check the retained bridge history frames in `tests/soak.test.js` and wait for startup past the browser decision before draining stdout in `tests/machine-up.test.js` (P915).
 - Bind deferred interrupts to their dispatch and keep continuation and history on the stopped attempt (P913).

@@ -765,11 +765,26 @@ describe('the V5 audit fixes in the lane source', () => {
     }
     writeFileSync(join(runs, 'opencode-S6a-20261024-132500.log'), `${lines.join('\n')}\n`)
 
+    await readFrames(
+      url,
+      (list) => list.some((frame) => frame.type === 'heartbeat.run.log' && frame.payload?.seq === lines.length),
+      { timeoutMs: 20000 }
+    )
     const frames = await readFrames(url, (list) => list.length >= 500, { timeoutMs: 20000 })
+    expect(frames).toHaveLength(500)
     expect(frames[0].type).toBe('heartbeat.run.queued')
     expect(frames[1].type).toBe('heartbeat.run.status')
     expect(frames[1].payload).toMatchObject({ status: 'running' })
-    expect(frames.filter((frame) => frame.type === 'heartbeat.run.log')).toHaveLength(498)
+    const keptLogs = frames.filter((frame) => frame.type === 'heartbeat.run.log')
+    expect(keptLogs).toHaveLength(498)
+    expect(frames.slice(2)).toEqual(keptLogs)
+    const firstKept = lines.length - keptLogs.length
+    expect(keptLogs.map((frame) => frame.payload?.seq)).toEqual(
+      Array.from({ length: keptLogs.length }, (_, index) => firstKept + index + 1)
+    )
+    expect(keptLogs.map((frame) => JSON.parse(frame.payload.chunk).part.id)).toEqual(
+      Array.from({ length: keptLogs.length }, (_, index) => `call-${firstKept + index}`)
+    )
   }, 40000)
 
   it('reads the run records again only after the file changed, and only the appended bytes (X13)', () => {
