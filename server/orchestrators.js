@@ -965,9 +965,10 @@ export function createOrchestrators({
   function receiveLaneMessage(lane, from, text, at, sender, interrupt, startedAt) {
     const direct = lastLaneTicket(lane)
     const backup = backupHeld(lane, direct)
-    if (backup && backup.activeLane !== lane) return 'stale'
     const held = backup ?? direct
-    if (startedAt !== undefined && held?.startedAt !== startedAt && !held?.matchesAttempt?.(lane, held.startedAt, startedAt)) return 'stale'
+    const target = backup ? backup.activeLane : lane
+    const named = startedAt === undefined || held?.startedAt === startedAt || (backup && lane !== target && held.bridgeStartedAt === startedAt)
+    if (!named && !held?.matchesAttempt?.(lane, held.startedAt, startedAt)) return 'stale'
     if (!held || !Array.isArray(held.inbox)) return false
     const shouldInterrupt =
       typeof interrupt === 'boolean'
@@ -981,15 +982,15 @@ export function createOrchestrators({
       !stopped &&
       typeof interruptLane === 'function' &&
       shouldInterrupt &&
-      laneHarnessFor(lane) !== 'machineroom'
+      laneHarnessFor(target) !== 'machineroom'
     ) {
       setImmediate(() => {
         if (stopped) return
         void Promise.resolve(
           interruptLane({
-            lane,
+            lane: target,
             held,
-            startedAt: startedAt ?? held.startedAt,
+            startedAt: backup ? held.startedAt : (startedAt ?? held.startedAt),
             takeUnseen: () => held.inbox.filter((item) => item.status === 'queued'),
             markSeen: (items) => {
               for (const item of items) item.status = 'prompted'

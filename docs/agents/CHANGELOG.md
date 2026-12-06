@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Deliver a reply addressed to the primary during a live failover to the backup and send its interrupt to the backup attempt, as before P931, instead of refusing it.
 - Route replies and interrupts to the live failover backup and save its stopped record whichever lane stops the shared runner (P931).
 - Record the live worktree branch when saving a stopped failover backup so queue and brief continuations stay on their branch (P930).
 - Save a stopped failover backup's record and tie backup messages, interrupts and sector Stop to the live attempt (P928).

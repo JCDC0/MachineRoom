@@ -486,22 +486,22 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     await waitFor(() => sub.answer().messages.some((message) => message.text.startsWith(completion)), { what: 'the sub completion wake' })
   })
 
-  it.each([true, false])('refuses a reply to the ended primary during a live failover with interrupt set to %s', async (interrupt) => {
+  it('routes a reply to the primary into the live backup without stopping the primary', async () => {
     const rig = await makeRetryRig({ extraLanes: FAILOVER_LANES })
     rig.saveFirst()
     const backup = await publishBackup(rig)
     for (const startedAt of [rig.run.startedAt, undefined]) {
       const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
-        to: 'lane:opencode', text: 'For the ended primary.', startedAt, interrupt,
+        to: 'lane:opencode', text: `For the primary ${startedAt ? 'by start' : 'by name'}.`, startedAt, interrupt: false,
       })
-      expect(sent).toEqual({ status: 409, body: { error: 'That run is no longer running.' } })
+      expect(sent.status).toBe(202)
     }
     const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
       to: 'lane:backup', text: 'For the live backup.', startedAt: backup.startedAt, interrupt: false,
     })
     expect(sent.status).toBe(202)
     const inbox = await getJson(`${rig.url}/api/orchestrator/messages`, { headers: { 'X-MachineRoom-Lane': rig.run.ticket } })
-    expect(inbox.body.messages.map((message) => message.text)).toEqual(['For the live backup.'])
+    expect(inbox.body.messages.map((message) => message.text)).toEqual(['For the primary by start.', 'For the primary by name.', 'For the live backup.'])
     expect(rig.stopCount()).toBe(0)
   })
 
