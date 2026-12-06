@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Document Family Tree mode edits across harness switches, mode write ordering and retry, and Save confirmation rechecks in ROOM.md and GUIDE.md (P906).
-
 - Keep readiness retries interruptible with the original run start time (P901).
 - Limit queued interrupt open-run checks to once a second during startup (P899).
 - Drop a Family Tree mode edit when another harness is chosen (P897), and show the mode the bridge will keep: the saved mode when the new harness lists it and it is not Bypass, else the default.
