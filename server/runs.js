@@ -1711,6 +1711,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
           finishStop({ ok: true, output, attempt })
           return
         }
+        if (/is running a different run now/i.test(output)) {
+          finishStop({ ok: false, status: 409, error: STOP_MISMATCH_PROBLEM, output })
+          return
+        }
         finishStop({ ok: false, status: 500, error: output || 'The bridge could not stop that run.', output })
       })
     })
@@ -1787,24 +1791,35 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     if (stopped) {
       return { ok: false, status: 500, error: 'The bridge stopped.', output: '' }
     }
-    if (!result.ok || result.attempt === null) {
-      if (item) {
-        item.stopPending = false
-        if (item.closed && item.exitCode) recordRefusal(item, item.exitCode)
+    const releaseUnstopped = () => {
+      if (!item) return
+      item.stopPending = false
+      item.stopping = false
+      item.stoppedByOwner = false
+      item.interrupting = false
+      if (item.closed && item.exitCode) {
+        recordRefusal(item, item.exitCode)
+        notifyRefusal(item, item.exitCode)
       }
-      return result
+    }
+    const endedResult = () => ({ ok: false, status: 409, error: `No run is running on ${targetLane}.`, output: '' })
+    if (!result.ok || (result.attempt === null && (!item || item.closed))) {
+      releaseUnstopped()
+      return result.ok ? endedResult() : result
     }
     const attemptLog = result.attempt?.log ? join(recordsDir(), result.attempt.log) : ''
     const logPath = attemptLog && runLogInside(attemptLog, recordsDir()) && existsSync(attemptLog)
       ? attemptLog
-      : result.attempt === undefined ? selectedLog : ''
+      : result.attempt == null ? selectedLog : ''
     if (item && targetLane === item.entry.lane) {
       item.logPath = logPath
       item.stoppedAttemptStart = result.attempt?.startedAt
     }
+    let enteredKill = false
     if (item && running.get(item.entry.lane) === item && !item.closed) {
       await waitForItemClose(item, STOP_SETTLE_MS)
       if (!item.closed && running.get(item.entry.lane) === item) {
+        enteredKill = true
         if (item.child?.pid) killTree(item.child)
         await waitForItemClose(item, STOP_SETTLE_MS)
         if (!item.closed) {
@@ -1814,9 +1829,13 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         }
       }
     }
+    if (item && result.attempt === null && !enteredKill) {
+      releaseUnstopped()
+      return endedResult()
+    }
     if (item) {
       item.stopPending = false
-      if (result.attempt || item.exitCode) recordRefusal(item, item.exitCode || 1)
+      if (result.attempt || enteredKill || item.exitCode) recordRefusal(item, item.exitCode || 1)
     }
     return { ...result, logPath }
   }
@@ -1863,13 +1882,11 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     if (stopped) {
       return { status: 500, body: { error: 'The bridge stopped.' } }
     }
-    if (!result.ok || result.attempt === null) {
+    if (!result.ok) {
       if (item && running.get(targetLane) === item) {
         item.stopping = false
         item.stoppedByOwner = false
       }
-    }
-    if (!result.ok) {
       return {
         status: result.status,
         body: { error: result.error, ...(result.output ? { output: result.output } : {}) },
@@ -1877,7 +1894,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     }
     const stoppedAt = new Date().toISOString()
     const noticeItem = item ?? { entry: { lane: targetLane, briefs: [], startedAt: sourceRun.startedAt }, task: '' }
-    if (result.attempt !== null) notifyHeadStop(noticeItem, targetLane, stoppedAt)
+    notifyHeadStop(noticeItem, targetLane, stoppedAt)
     return {
       status: 200,
       body: { ok: true, lane: targetLane, startedAt: sourceRun ? sourceRun.startedAt : wantedStart, output: result.output },

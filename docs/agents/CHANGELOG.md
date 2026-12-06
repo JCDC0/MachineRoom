@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop a bridge run whose lock does not exist yet, keep a closed run's own exit record with 409 on stop, treat a deleted lock at the end of a stop as ended, and answer 409 when a stop finds a different run (P920).
+
 - Return a copy of the lane ticket again, with the active lane and the attempt matcher the orchestrators need, so callers cannot change the bridge's ticket (review 104 High Finding 1).
 - Retry an interrupt's lane stop on transient process list failures and give the Windows sampler test a slowMs timeout (P917).
 - Give the lane process tests that timed out in a loaded full suite more room: the queue runner's child limit is 50 seconds inside its 60-second tests, and the OpenCode config and runner commit tests have 60 seconds (P916).

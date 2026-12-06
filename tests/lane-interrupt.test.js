@@ -460,6 +460,115 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(rows[1].minutes).toBeCloseTo(minutes, 1)
   })
 
+  it('stops a bridge run before its lock exists and leaves one owner-stop record', async () => {
+    const rig = await makeRetryRig()
+    rmSync(join(rig.runs, 'opencode.lock'), { force: true })
+    rmSync(rig.run.first.log, { force: true })
+    rmSync(join(rig.runs, `${rig.run.first.name}.meta.json`), { force: true })
+
+    const stopped = await pagePost(rig.url, '/api/control/runs/stop', {
+      lane: 'opencode', startedAt: rig.run.startedAt, confirmed: true,
+    })
+    expect(stopped.status, stopped.body.error).toBe(200)
+    expect(stopped.body).toMatchObject({ ok: true, lane: 'opencode', startedAt: rig.run.startedAt })
+    expect((await getJson(rig.url + '/api/control/runs')).body.running).toEqual([])
+    const rows = readRecords(rig.runs)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      lane: 'opencode', startedAt: rig.run.startedAt, exitCode: 1, killed: true, note: 'stopped by the owner',
+    })
+  })
+
+  it('answers 409 and keeps a failed run own failure record when the child closes before stop finishes', async () => {
+    const rig = await makeRetryRig()
+    rig.onStop(() => {
+      rig.run.child.stdout.write('Runner refused dirty tree\n')
+      rig.run.child.emit('close', 3)
+      rmSync(join(rig.runs, 'opencode.lock'), { force: true })
+    })
+
+    const stopped = await pagePost(rig.url, '/api/control/runs/stop', {
+      lane: 'opencode', startedAt: rig.run.startedAt, confirmed: true,
+    })
+    expect(stopped.status).toBe(409)
+    expect(stopped.body).toEqual({ error: 'No run is running on opencode.' })
+    const rows = readRecords(rig.runs)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      lane: 'opencode', exitCode: 3, killed: false, note: 'Runner refused dirty tree',
+    })
+    expect(rows[0].note).not.toBe('stopped by the owner')
+    expect(rows[0].note).not.toBe('interrupted')
+  })
+
+  it('keeps a failed run own failure record when the child closes before an interrupt stop finishes', async () => {
+    const rig = await makeRetryRig()
+    rig.onStop(() => {
+      rig.run.child.stdout.write('Harness failed on its own\n')
+      rig.run.child.emit('close', 2)
+      rmSync(join(rig.runs, 'opencode.lock'), { force: true })
+    })
+
+    const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
+      to: 'lane:opencode', text: 'Interrupt it.', startedAt: rig.run.startedAt,
+    })
+    expect(sent.status).toBe(202)
+    await waitFor(() => rig.stopCount() === 1 && readRecords(rig.runs).length === 1, { what: 'the failed record' })
+    const rows = readRecords(rig.runs)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      lane: 'opencode', exitCode: 2, killed: false, note: 'Harness failed on its own',
+    })
+    expect(rows[0].note).not.toBe('interrupted')
+    expect(rows[0].note).not.toBe('stopped by the owner')
+    expect(rig.launches).toHaveLength(1)
+  })
+
+  it('does not report a deleted lock at the end of a stop as a newer run', () => {
+    const runs = tempDir('mr-stop-deleted-lock-')
+    const lockPath = join(runs, 'opencode.lock')
+    const startedAt = '2026-12-06T00:00:00.000Z'
+    writeFileSync(lockPath, JSON.stringify({ pid: 100, projectRun: true, startedAt, log: 'opencode-run-1.log' }))
+    const prior = process.env.MACHINEROOM_RUNS
+    process.env.MACHINEROOM_RUNS = runs
+    const lines = []
+    const logSpy = vi.spyOn(console, 'log').mockImplementation((msg) => lines.push(String(msg)))
+    try {
+      const code = stopLane('opencode', {
+        platform: 'win32',
+        stat: () => ({ mtimeMs: 10000 }),
+        list: () => [{ pid: 999, ppid: 1, created: 5000 }],
+        alive: () => {
+          rmSync(lockPath, { force: true })
+          return false
+        },
+        startedAt,
+        report: true,
+      })
+      expect(code).toBe(0)
+    } finally {
+      logSpy.mockRestore()
+      if (prior === undefined) delete process.env.MACHINEROOM_RUNS
+      else process.env.MACHINEROOM_RUNS = prior
+    }
+    expect(lines).not.toContain('kept the opencode lock: a newer run took it while the stop ran')
+    expect(lines).toContain('lane stop result: null')
+  })
+
+  it('answers 409 with STOP_MISMATCH_PROBLEM when the lock names a different run during stop', async () => {
+    const rig = await makeRetryRig()
+    const newerStart = new Date(Date.parse(rig.run.startedAt) + 60000).toISOString()
+    writeFileSync(join(rig.runs, 'opencode.lock'), JSON.stringify({
+      pid: rig.run.pid, projectRun: true, startedAt: newerStart, log: 'opencode-newer.log',
+    }))
+
+    const stopped = await pagePost(rig.url, '/api/control/runs/stop', {
+      lane: 'opencode', startedAt: rig.run.startedAt, confirmed: true,
+    })
+    expect(stopped.status).toBe(409)
+    expect(stopped.body.error).toBe('That start time does not match the running run.')
+  })
+
   it('reads only the retry writes from its matching lock when open runs are hidden', async () => {
     const rig = await makeRetryRig()
     rig.saveFirst()
