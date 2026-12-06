@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Check the retained bridge history frames in `tests/soak.test.js` and wait for startup past the browser decision before draining stdout in `tests/machine-up.test.js` (P915).
 - Update LIVE.md and LIMITS.md for Docs Audit 10 Findings 1, 3, 4, 5, 6, 7 and 8 (P905).
 - Release the Hermes session test harness after the needed metadata and a controlled polling cycle (P911).
 - Replace the wall-time and short first-turn polling waits in the tree, slash command, sub effort and saved program tests with controlled completion signals and bounded waits (P908).
