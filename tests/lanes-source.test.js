@@ -1996,6 +1996,26 @@ describe('the lane source carries the session that started a run', () => {
     expect(source.openRuns()[0].startedAt).toBe(lockedAt)
   })
 
+  it('uses the retry metadata for both start times when the lane lock names another log', async () => {
+    const runs = tempDir()
+    const lanes = { opencode: realLanes.opencode }
+    const now = Date.now()
+    const bridgeStartedAt = new Date(now - 30000).toISOString()
+    const startedAt = new Date(now - 15000).toISOString()
+    const name = 'opencode-P85-20261112-220000-retry'
+    writeFileSync(join(runs, 'opencode.lock'), JSON.stringify({
+      pid: process.pid, startedAt: bridgeStartedAt, log: 'opencode-P85-20261112-220000.log',
+    }))
+    writeFileSync(join(runs, `${name}.meta.json`), JSON.stringify({ lane: 'opencode', briefs: ['P85'], startedAt, bridgeStartedAt }))
+    writeFileSync(join(runs, `${name}.log`), `${toolLine('src/retry.js', { at: now })}\n`)
+    const { source, frames } = startSource({ runs, lanes, repoRoot: runs, now: () => now })
+    await waitFor(() => source.openRuns().some((run) => run.name === name), { what: 'the retry without its lock' })
+    expect(source.openRuns()).toMatchObject([{ name, startedAt: bridgeStartedAt, attemptStartedAt: startedAt }])
+    expect(frames.find((frame) => frame.type === 'heartbeat.run.status')).toMatchObject({
+      payload: { status: 'running', startedAt },
+    })
+  })
+
   it('gives an old log now when a newer run took the lane lock', async () => {
     const base = tempDir()
     const runs = join(base, 'runs')
