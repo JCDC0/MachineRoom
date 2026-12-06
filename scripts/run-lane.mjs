@@ -470,7 +470,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
     if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue
     if (name === 'the run') {
       const current = lockText(path)
-      if (current && current !== checked) {
+      if (current && current !== checked && laneLockPids(current).pid === pid) {
         console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
         return finishStop({ changed: true })
       }

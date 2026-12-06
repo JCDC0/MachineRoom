@@ -1799,7 +1799,6 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       item.interrupting = false
       if (item.closed && item.exitCode) {
         recordRefusal(item, item.exitCode)
-        notifyRefusal(item, item.exitCode)
       }
     }
     const endedResult = () => ({ ok: false, status: 409, error: `No run is running on ${targetLane}.`, output: '' })

@@ -1019,6 +1019,41 @@ describe('stopLane creation time rules', () => {
     }
   })
 
+  it('leaves the runner alone when its readiness retry writes a new lock while the stop runs', () => {
+    const { runs, env } = setup('mr-stop-retry-lock-')
+    const lockPath = join(runs, 'fake.lock')
+    writeFileSync(lockPath, laneLockText({ pid: 100, child: 200, log: 'first.log' }))
+    const killed = []
+    const lines = []
+    const processes = [
+      { pid: 100, ppid: 1, created: 9000 },
+      { pid: 200, ppid: 100, created: 9500 },
+    ]
+    const log = console.log
+    console.log = (msg) => lines.push(msg)
+    try {
+      withEnv(env, () => {
+        const code = stopLane('fake', {
+          platform: 'win32',
+          stat: () => ({ mtimeMs: 10000 }),
+          list: () => processes,
+          kill: ({ pid }) => {
+            killed.push(pid)
+            if (pid === 200) writeFileSync(lockPath, laneLockText({ pid: 100, child: 500, log: 'retry.log' }))
+            return true
+          },
+          alive: fakeAlive(processes, killed),
+        })
+        expect(code).toBe(0)
+      })
+      expect(killed).toEqual([200])
+      expect(lines).toContain('kept the fake lock: a newer run took it while the stop ran')
+      expect(readFileSync(lockPath, 'utf8')).toContain('retry.log')
+    } finally {
+      console.log = log
+    }
+  })
+
   it('leaves a process in the worktree alone when a newer run takes the lock before the leftover search', () => {
     const { runs, env } = setup('mr-stop-newer-leftover-')
     const lockPath = join(runs, 'fake.lock')
