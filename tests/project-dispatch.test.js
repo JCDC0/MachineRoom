@@ -1626,6 +1626,8 @@ describe('a lane ticket for a run the bridge starts', () => {
       startedBy: '',
       startedAt: answers.at(-1).body.startedAt,
       inbox: [],
+      activeLane: 'opencode',
+      matchesAttempt: expect.any(Function),
     })
 
     await api.handle(

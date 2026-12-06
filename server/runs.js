@@ -2886,7 +2886,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       const ticket = typeof value === 'string' ? value.trim() : ''
       if (!ticket) return null
       const held = laneTickets.get(ticket)
-      return held ?? null
+      return held ? { lane: held.lane, startedBy: held.startedBy, startedAt: held.startedAt, inbox: held.inbox, activeLane: held.activeLane, matchesAttempt: held.matchesAttempt } : null
     },
     laneTicketsFor: (lane) => {
       const key = typeof lane === 'string' ? lane.trim() : ''

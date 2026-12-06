@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Return a copy of the lane ticket again, with the active lane and the attempt matcher the orchestrators need, so callers cannot change the bridge's ticket (review 104 High Finding 1).
 - Give the lane process tests that timed out in a loaded full suite more room: the queue runner's child limit is 50 seconds inside its 60-second tests, and the OpenCode config and runner commit tests have 60 seconds (P916).
 - Wait for bridge history trimming and check the replayed pinned start and newest log frames in `tests/lanes-source.test.js` (P918).
 - Strengthen the credential deadline and check timeout regression tests (P914).
