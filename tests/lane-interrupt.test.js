@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBridge } from '../server/index.js'
@@ -10,7 +12,7 @@ import { chatFileFor } from '../server/orchestrator.js'
 import { gitPath } from '../server/programPath.js'
 import { clearRunsCache } from '../server/runs.js'
 import { processAlive } from '../scripts/lane-lock.mjs'
-import { startLane } from '../scripts/run-lane.mjs'
+import { startLane, stopLane } from '../scripts/run-lane.mjs'
 import { branchFor } from '../src/briefs/briefs.js'
 import { parseQueueArgs } from '../src/briefs/queue.js'
 import { INTERRUPT_PARAGRAPH, parseRunArgs } from '../src/briefs/run.js'
@@ -24,9 +26,20 @@ const fsHooks = vi.hoisted(() => ({
   hideOpenRuns: false,
   rolloutFile: null,
   onOpenRuns: null,
+  spawnRunner: null,
   source: null,
   rolloutLookups: 0,
 }))
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    spawn: (file, args, options) => fsHooks.spawnRunner && args?.[0] === 'scripts/run-lane.mjs'
+      ? fsHooks.spawnRunner(args.slice(1), options)
+      : actual.spawn(file, args, options),
+  }
+})
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal()
@@ -91,6 +104,7 @@ afterEach(async () => {
   fsHooks.hideOpenRuns = false
   fsHooks.rolloutFile = null
   fsHooks.onOpenRuns = null
+  fsHooks.spawnRunner = null
   fsHooks.source = null
   fsHooks.rolloutLookups = 0
   vi.restoreAllMocks()
@@ -285,9 +299,176 @@ async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness =
   }
 }
 
+async function makeRetryRig() {
+  const rig = await makeBridgeRig({ laneReplies: 'interrupt' })
+  const lock = join(rig.runs, 'opencode.lock')
+  const records = join(rig.runs, 'runs.jsonl')
+  const launches = []
+  const stops = []
+  let beforeStop
+  function writeAttempt(run, suffix, startedAt) {
+    const name = `${run.name}${suffix}`
+    const log = join(rig.runs, `${name}.log`)
+    const bridge = suffix ? { bridgeStartedAt: run.startedAt } : {}
+    writeFileSync(join(rig.runs, `${name}.meta.json`), JSON.stringify({ lane: 'opencode', project: rig.project, startedAt, ...bridge }))
+    writeFileSync(log, JSON.stringify({
+      type: 'tool_use',
+      part: { type: 'tool', id: name, tool: 'write', state: { status: 'completed', input: { filePath: suffix ? 'retry.txt' : 'first.txt' }, output: '' } },
+    }) + '\n')
+    writeFileSync(lock, JSON.stringify({ pid: run.pid, projectRun: true, startedAt, log: basename(log), ...bridge }))
+    return { name, log, startedAt }
+  }
+  fsHooks.spawnRunner = (args, options) => {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+    if (args[0] !== '--stop') {
+      const startedAt = args[args.indexOf('--started-at') + 1]
+      const run = {
+        args, child, startedAt, name: `opencode-project-test-${launches.length + 1}`,
+        pid: 100001 + launches.length,
+      }
+      launches.push(run)
+      run.first = writeAttempt(run, '', startedAt)
+      return child
+    }
+    queueMicrotask(() => {
+      beforeStop?.()
+      const run = launches.at(-1)
+      const env = process.env.MACHINEROOM_RUNS
+      process.env.MACHINEROOM_RUNS = rig.runs
+      const log = vi.spyOn(console, 'log').mockImplementation((line) => child.stdout.write(`${line}\n`))
+      let code
+      try {
+        code = stopLane(args[1], {
+          platform: 'linux',
+          startedAt: args[args.indexOf('--started-at') + 1],
+          list: () => [{ pid: run.pid, ppid: 0 }],
+          kill: () => {
+            stops.push(JSON.parse(readFileSync(lock, 'utf8')).log)
+            run.child.emit('close', null)
+            return true
+          },
+          report: options.env.MACHINEROOM_STOP_REPORT === '1',
+        })
+      } catch (error) {
+        child.stderr.write(String(error))
+        code = 1
+      } finally {
+        log.mockRestore()
+        if (env === undefined) delete process.env.MACHINEROOM_RUNS
+        else process.env.MACHINEROOM_RUNS = env
+      }
+      child.emit('close', code)
+    })
+    return child
+  }
+  const dispatch = (task) => pagePost(rig.url, '/api/control/runs', { lane: 'opencode', task, confirmed: true })
+  const oldClock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 120000)
+  try {
+    expect((await dispatch('Run the first attempt.')).status).toBe(202)
+  } finally {
+    oldClock.mockRestore()
+  }
+  const [run] = launches
+  const retryStart = new Date(Date.parse(run.startedAt) + 90000).toISOString()
+  const saveFirst = () => appendFileSync(records, `${JSON.stringify({
+    lane: 'opencode', project: rig.project, log: run.first.log, startedAt: run.startedAt,
+    finishedAt: new Date(Date.parse(run.startedAt) + 1000).toISOString(), exitCode: 1, retried: true,
+  })}\n`)
+  return {
+    ...rig, run, dispatch, launches, stops,
+    saveFirst,
+    publishRetry: () => writeAttempt(run, '-retry', retryStart),
+    onStop: (callback) => { beforeStop = callback },
+  }
+}
+
 describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () => {
   const CLI_WAIT_MS = slowMs(30000)
   const CONTINUATION_WAIT_MS = slowMs(45000)
+  it('keeps a deferred message in its ended dispatch when a newer dispatch is running', async () => {
+    const rig = await makeRetryRig()
+    const registry = rig.bridge.orchestrators()
+    let pending
+    const defer = vi.spyOn(globalThis, 'setImmediate').mockImplementationOnce((callback) => { pending = callback })
+    let sent
+    try {
+      sent = registry.message({ to: 'lane:opencode', text: 'For the old run.', startedAt: rig.run.startedAt }, true)
+    } finally {
+      defer.mockRestore()
+    }
+    const { status, body } = await sent
+    expect(status).toBe(202)
+    expect(pending).toBeTypeOf('function')
+    rig.run.child.emit('close', 0)
+    expect((await rig.dispatch('Run the next task.')).status).toBe(202)
+    const newLock = readFileSync(join(rig.runs, 'opencode.lock'), 'utf8')
+    const readLock = vi.fn(() => newLock)
+    fsHooks.onReadLock = readLock
+    pending()
+    expect(readLock).not.toHaveBeenCalled()
+    fsHooks.onReadLock = null
+    expect(rig.stops).toEqual([])
+    expect(interruptFiles(rig.runs)).toEqual([])
+    const delivery = await getJson(rig.url + `/api/orchestrator/messages/status?id=${body.id}`, {
+      headers: { origin: 'http://localhost:5173' },
+    })
+    expect(delivery.body.status).toBe('queued')
+    expect((await getJson(rig.url + '/api/control/runs')).body.running).toMatchObject([{ startedAt: rig.launches[1].startedAt }])
+  })
+
+  it('continues from the retry that took the lock while the interrupt stop was starting', async () => {
+    const rig = await makeRetryRig()
+    rig.saveFirst()
+    let retry
+    rig.onStop(() => { retry = rig.publishRetry() })
+    const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
+      to: 'lane:opencode', text: 'Continue from the stopped attempt.', startedAt: rig.run.startedAt,
+    })
+    expect(sent.status).toBe(202)
+    const continuation = await waitFor(() => rig.launches[1], { what: 'the continuation launch' })
+    expect(rig.stops).toEqual([basename(retry.log)])
+    expect(continuation.args[continuation.args.indexOf('--continue-from') + 1]).toBe(retry.name)
+    expect(interruptFiles(rig.runs)).toEqual([`${retry.name}.interrupt.txt`])
+    expect(readFileSync(join(rig.runs, `${retry.name}.interrupt.txt`), 'utf8')).toContain('Continue from the stopped attempt.')
+  })
+
+  it.each(['attempt', 'bridge'])('keeps both records when the owner stops a retry by its %s start', async (kind) => {
+    const rig = await makeRetryRig()
+    rig.saveFirst()
+    const retry = rig.publishRetry()
+    const startedAt = kind === 'attempt' ? retry.startedAt : rig.run.startedAt
+    const stopped = await pagePost(rig.url, '/api/control/runs/stop', { lane: 'opencode', startedAt, confirmed: true })
+    expect(stopped.status, stopped.body.error).toBe(200)
+    expect(rig.stops).toEqual([basename(retry.log)])
+    const rows = readRecords(rig.runs)
+    expect(rows).toMatchObject([
+      { log: rig.run.first.log, startedAt: rig.run.startedAt, retried: true },
+      { log: retry.log, startedAt: retry.startedAt, killed: true, note: 'stopped by the owner' },
+    ])
+    const minutes = Math.round((Date.parse(rows[1].finishedAt) - Date.parse(retry.startedAt)) / 6000) / 10
+    expect(rows[1].minutes).toBeCloseTo(minutes, 1)
+  })
+
+  it('reads only the retry writes from its matching lock when open runs are hidden', async () => {
+    const rig = await makeRetryRig()
+    rig.saveFirst()
+    rig.publishRetry()
+    fsHooks.hideOpenRuns = true
+    const { body } = await getJson(rig.url + '/api/control/runs')
+    expect(body.running).toMatchObject([{ startedAt: rig.run.startedAt, touched: ['retry.txt'] }])
+  })
+
+  it('records a failed retry by its matching lock when the runner left no row', async () => {
+    const rig = await makeRetryRig()
+    rig.saveFirst()
+    const retry = rig.publishRetry()
+    rig.run.child.emit('close', 1)
+    expect(readRecords(rig.runs)).toMatchObject([
+      { log: rig.run.first.log, retried: true },
+      { log: retry.log, startedAt: retry.startedAt, exitCode: 1 },
+    ])
+  })
+
   it('never stops a run when laneReplies is next-turn', async () => {
     const tmp = tempDir('mr-interrupt-next-turn-')
     const callsFile = join(tmp, 'calls.jsonl')

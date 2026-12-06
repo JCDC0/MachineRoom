@@ -1343,10 +1343,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       const wantedName = logPath ? logRunName(logPath) : ''
       for (let i = records.length - 1; i >= 0; i--) {
         const r = records[i]
-        if (wantedName !== '' && logRunName(r.log) === wantedName) return true
-        if (r.lane === lane && new Date(r.startedAt).getTime() >= startTime) {
-          return true
-        }
+        if (wantedName ? logRunName(r.log) === wantedName : r.lane === lane && Date.parse(r.startedAt) >= startTime) return true
       }
     } catch {}
     return false
@@ -1396,7 +1393,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         }
       }
     }
-    const minutes = Math.max(0, Math.round(((Date.now() - Date.parse(item.entry.startedAt)) / 60000) * 10) / 10)
+    const startedAt = Number.isFinite(Date.parse(meta?.startedAt)) ? meta.startedAt : item.stoppedAttemptStart || item.entry.startedAt
+    const minutes = Math.max(0, Math.round(((Date.now() - Date.parse(startedAt)) / 60000) * 10) / 10)
     const killed = Boolean(item.stoppedByOwner || item.interrupting)
     const recordNote = item.interrupting
       ? 'interrupted'
@@ -1414,7 +1412,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       model: laneModel,
       reasoning: item.reasoning || null,
       ...(item.mode ? { mode: item.mode } : {}),
-      startedAt: item.entry.startedAt,
+      startedAt,
       minutes: Number.isFinite(minutes) ? minutes : 0,
       exitCode,
       killed,
@@ -1558,9 +1556,11 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     const existingTicket = givenTicket ? laneTickets.get(ticket) : null
     laneTickets.set(ticket, {
       lane: existingTicket?.lane ?? lane,
+      activeLane: lane,
       startedBy: existingTicket?.startedBy ?? startedBy,
       startedAt: entry.startedAt,
       inbox: existingTicket?.inbox ?? [],
+      matchesAttempt: matchesRetryAttempt,
     })
     const child = spawn(command.file, args, {
       cwd: projectRun ? REPO_ROOT : resolvedRoot || undefined,
@@ -1604,15 +1604,17 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       entry.lastLines.push(maskRunText(`start failed: ${String(error?.message ?? error)}`, ticket))
       if (entry.lastLines.length > LAST_LINE_LIMIT) entry.lastLines.shift()
       flushTail(item)
-      if (!stopped) recordRefusal(item, 1)
+      item.exitCode = 1
+      if (!stopped && !item.stopPending) recordRefusal(item, 1)
       finish(item)
       if (!stopped) notifyRefusal(item, 1)
       settleItem()
     })
     child.on('close', (code) => {
       flushTail(item)
+      item.exitCode = code ?? 1
       const failed = !stopped && (code === null || code !== 0)
-      if (failed) recordRefusal(item, code ?? 1)
+      if (failed && !item.stopPending) recordRefusal(item, item.exitCode)
       finish(item)
       if (failed) notifyRefusal(item, code ?? 1)
       settleItem()
@@ -1673,6 +1675,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
             ...process.env,
             MACHINEROOM_RUNS: recordsDir(),
             MACHINEROOM_BRIDGE_PID: String(process.pid),
+            MACHINEROOM_STOP_REPORT: '1',
             ...(lanesFile ? { MACHINEROOM_LANES_FILE: laneFile } : {}),
           },
         })
@@ -1695,9 +1698,16 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         finishStop({ ok: false, status: 500, error: 'The bridge could not stop that run.', output: '' })
       })
       child.on('close', (code) => {
-        const output = [stdout.trim(), stderr.trim()].filter(Boolean).join('\n')
-        if (code === 0) {
-          finishStop({ ok: true, output })
+        const prefix = 'lane stop result: '
+        let attempt
+        const lines = stdout.trim().split(/\r?\n/).filter((line) => {
+          if (!line.startsWith(prefix)) return true
+          try { attempt = JSON.parse(line.slice(prefix.length)) } catch {}
+          return false
+        })
+        const output = [lines.join('\n'), stderr.trim()].filter(Boolean).join('\n')
+        if (code === 0 && (attempt !== undefined || runnerCommand)) {
+          finishStop({ ok: true, output, attempt })
           return
         }
         finishStop({ ok: false, status: 500, error: output || 'The bridge could not stop that run.', output })
@@ -1764,13 +1774,32 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     lastNotedSource = list
   }
 
-  async function stopRunningItem(item, targetLane, wantedStart) {
-    const result = await runStopCommand(targetLane, Boolean(item?.project), wantedStart)
+  async function stopRunningItem(item, targetLane, wantedStart, selectedLog = '') {
+    if (item) item.stopPending = true
+    let result = await runStopCommand(targetLane, Boolean(item?.project), wantedStart)
+    const lock = result.attempt === null && item && !item.closed ? readLockState(targetLane) : null
+    const retry = lock?.log && (matchesLockStart(lock.startedAt, wantedStart) || matchesLockStart(lock.bridgeStartedAt, wantedStart))
+    if ((result.attempt?.changed || retry) && !stopped) {
+      result = await runStopCommand(targetLane, Boolean(item?.project), wantedStart)
+      if (result.attempt?.changed) result = { ...result, ok: false, status: 409, error: STOP_MISMATCH_PROBLEM }
+    }
     if (stopped) {
       return { ok: false, status: 500, error: 'The bridge stopped.', output: '' }
     }
-    if (!result.ok) {
+    if (!result.ok || result.attempt === null) {
+      if (item) {
+        item.stopPending = false
+        if (item.closed && item.exitCode) recordRefusal(item, item.exitCode)
+      }
       return result
+    }
+    const attemptLog = result.attempt?.log ? join(recordsDir(), result.attempt.log) : ''
+    const logPath = attemptLog && runLogInside(attemptLog, recordsDir()) && existsSync(attemptLog)
+      ? attemptLog
+      : result.attempt === undefined ? selectedLog : ''
+    if (item && targetLane === item.entry.lane) {
+      item.logPath = logPath
+      item.stoppedAttemptStart = result.attempt?.startedAt
     }
     if (item && running.get(item.entry.lane) === item && !item.closed) {
       await waitForItemClose(item, STOP_SETTLE_MS)
@@ -1778,13 +1807,17 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         if (item.child?.pid) killTree(item.child)
         await waitForItemClose(item, STOP_SETTLE_MS)
         if (!item.closed) {
-          recordRefusal(item, 1)
+          item.exitCode = 1
           finish(item)
           item.closed = true
         }
       }
     }
-    return result
+    if (item) {
+      item.stopPending = false
+      if (result.attempt || item.exitCode) recordRefusal(item, item.exitCode || 1)
+    }
+    return { ...result, logPath }
   }
 
   async function stopRun({ lane = '', startedAt = '', confirmed = false } = {}) {
@@ -1807,41 +1840,35 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       } catch {
         open = []
       }
-      const wantedTime = Date.parse(wantedStart)
       sourceRun = (Array.isArray(open) ? open : []).find((run) => {
-        if (!run || run.lane !== targetLane) return false
-        if (run.startedAt === wantedStart) return true
-        return Number.isFinite(wantedTime) && Date.parse(run.startedAt) === wantedTime
+        return run?.lane === targetLane &&
+          (matchesLockStart(run.startedAt, wantedStart) || matchesLockStart(run.attemptStartedAt, wantedStart))
       }) ?? null
       if (!sourceRun) {
         return { status: 409, body: { error: `No run is running on ${targetLane}.` } }
       }
     } else {
-      if (item.entry.startedAt !== wantedStart) {
-        const lock = readLockState(targetLane)
-        if (!matchesLockStart(lock.bridgeStartedAt, item.entry.startedAt) || !matchesLockStart(lock.startedAt, wantedStart)) {
-          return { status: 409, body: { error: STOP_MISMATCH_PROBLEM } }
-        }
+      if (!matchesLockStart(item.entry.startedAt, wantedStart) &&
+        !matchesRetryAttempt(targetLane, item.entry.startedAt, wantedStart)) {
+        return { status: 409, body: { error: STOP_MISMATCH_PROBLEM } }
       }
       if (item.stopping) {
         return { status: 409, body: { error: STOP_BUSY_PROBLEM } }
       }
       item.stopping = true
       item.stoppedByOwner = true
-      if (!item.logPath) {
-        const lockInfo = readLockState(targetLane)
-        if (lockInfo.log) item.logPath = join(recordsDir(), lockInfo.log)
-      }
     }
     const result = await stopRunningItem(item, targetLane, wantedStart)
     if (stopped) {
       return { status: 500, body: { error: 'The bridge stopped.' } }
     }
-    if (!result.ok) {
+    if (!result.ok || result.attempt === null) {
       if (item && running.get(targetLane) === item) {
         item.stopping = false
         item.stoppedByOwner = false
       }
+    }
+    if (!result.ok) {
       return {
         status: result.status,
         body: { error: result.error, ...(result.output ? { output: result.output } : {}) },
@@ -1849,7 +1876,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     }
     const stoppedAt = new Date().toISOString()
     const noticeItem = item ?? { entry: { lane: targetLane, briefs: [], startedAt: sourceRun.startedAt }, task: '' }
-    notifyHeadStop(noticeItem, targetLane, stoppedAt)
+    if (result.attempt !== null) notifyHeadStop(noticeItem, targetLane, stoppedAt)
     return {
       status: 200,
       body: { ok: true, lane: targetLane, startedAt: sourceRun ? sourceRun.startedAt : wantedStart, output: result.output },
@@ -1943,7 +1970,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         return
       }
       const result = await runStopCommand(entry.lane, false, entry.startedAt)
-      if (!stopped && result.ok) {
+      if (!stopped && result.ok && result.attempt !== null && !result.attempt?.changed) {
         notifyHeadStop({ entry: { lane: entry.lane, briefs: [], startedAt: entry.startedAt }, task: '' }, entry.lane, new Date().toISOString())
       }
     }))
@@ -1979,38 +2006,31 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     return Number.isFinite(lockMs) && Number.isFinite(itemMs) && lockMs === itemMs
   }
 
-  function currentRunName(item, activeLane, runKey, checkOpenRuns) {
-    const candidates = activeLane !== runKey ? [activeLane, runKey] : [runKey]
-    for (const key of candidates) {
-      const info = readLockState(key)
-      if (info.log !== '' && (key !== item.entry.lane || matchesLockStart(info.bridgeStartedAt || info.startedAt, item.entry.startedAt))) {
-        return logRunName(info.log)
-      }
-    }
-    if (!checkOpenRuns) return ''
-    try {
-      const source = typeof lanesSource === 'function' ? lanesSource() : lanesSource
-      const open = source && typeof source.openRuns === 'function' ? source.openRuns() : []
-      if (Array.isArray(open)) {
-        const found = open.find((run) => {
-          if (!run || !run.name) return false
-          if (!candidates.includes(run.lane)) return false
-          return run.lane !== item.entry.lane || matchesLockStart(run.startedAt, item.entry.startedAt)
-        })
-        if (found?.name) return found.name
-      }
-    } catch {}
-    return ''
+  function matchesRetryAttempt(lane, bridgeStart, attemptStart) {
+    if (typeof attemptStart !== 'string') return false
+    const lock = readLockState(lane)
+    return matchesLockStart(lock.bridgeStartedAt, bridgeStart) && matchesLockStart(lock.startedAt, attemptStart)
   }
 
-  async function waitForRunName(item, activeLane, runKey) {
+  function currentRunName(lane, startedAt, checkOpenRuns) {
+    const info = readLockState(lane)
+    if (info.log !== '' && (matchesLockStart(info.bridgeStartedAt, startedAt) || matchesLockStart(info.startedAt, startedAt))) {
+      return logRunName(info.log)
+    }
+    if (!checkOpenRuns) return ''
+    const found = currentOpenRuns().find((run) => run?.name && run.lane === lane &&
+      (matchesLockStart(run.startedAt, startedAt) || matchesLockStart(run.attemptStartedAt, startedAt)))
+    return found?.name || ''
+  }
+
+  async function waitForRunName(item, lane, startedAt) {
     let nextOpenRunsAt = 0
     for (;;) {
       if (stopped || item.closed || item.stopping) return ''
       const now = performance.now()
       const checkOpenRuns = now >= nextOpenRunsAt
       if (checkOpenRuns) nextOpenRunsAt = now + 1000
-      const found = currentRunName(item, activeLane, runKey, checkOpenRuns)
+      const found = currentRunName(lane, startedAt, checkOpenRuns)
       if (found) return found
       await new Promise((done) => {
         const timer = setTimeout(done, 20)
@@ -2024,47 +2044,50 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     writeFileSync(join(folder, `${runName}.interrupt.txt`), formatInterruptMessage(messages), 'utf8')
   }
 
-  async function interruptLane({ lane = '', held = null, takeUnseen, markSeen } = {}) {
-    if (stopped) return false
-    const runKey = typeof held?.lane === 'string' && held.lane.trim() ? held.lane.trim() : lane
-    const item = running.get(runKey) ?? running.get(lane)
+  async function interruptLane({ lane = '', held = null, startedAt = '', takeUnseen, markSeen } = {}) {
+    if (stopped || !held) return false
+    const acceptedStart = held.bridgeStartedAt || held.startedAt
+    const item = [running.get(lane), running.get(held.lane)].find((candidate) => candidate &&
+      matchesLockStart(candidate.entry.startedAt, acceptedStart) &&
+      (!held.inbox || laneTickets.get(candidate.ticket)?.inbox === held.inbox))
     if (!item || item.closed || item.stopping || item.interrupting) return false
     const backup = lane !== item.entry.lane
     if (backup && !readStartLanes({ lanesFile: laneFile, runsFolder: recordsDir() })?.[lane]) return false
+    const stopStartedAt = startedAt || (backup ? readLockState(lane).startedAt : held.startedAt)
+    if (!stopStartedAt) return false
     if (activeInterrupts.has(item.ticket)) return false
     const interruptCount = laneTickets.get(item.ticket)?.interruptCount ?? continuesChainCount(item.continueFrom)
     if (interruptCount >= 3) return false
     const interruptState = { item, cancelled: false }
     activeInterrupts.set(item.ticket, interruptState)
     try {
-      const runName = await waitForRunName(item, lane, runKey)
-      if (!runName || stopped || item.closed || item.stopping || item.interrupting) return false
+      const selectedName = await waitForRunName(item, lane, stopStartedAt)
+      if (!selectedName || stopped || item.closed || item.stopping || item.interrupting) return false
       const unseen = typeof takeUnseen === 'function' ? takeUnseen() : []
       if (!Array.isArray(unseen) || unseen.length === 0) return false
       const sender = String(unseen[0]?.from ?? '').trim() || 'orchestrator'
       item.interrupting = true
       item.stopping = true
-      item.logPath = join(recordsDir(), `${runName}.log`)
-      const stopTarget = lane !== item.entry.lane && existsSync(join(recordsDir(), `${lane}.lock`)) ? lane : item.entry.lane
-      const stopStartedAt = stopTarget === item.entry.lane ? item.entry.startedAt : readLockState(stopTarget).startedAt
-      const stopResult = await stopRunningItem(item, stopTarget, stopStartedAt)
+      const stopResult = await stopRunningItem(item, lane, stopStartedAt, join(recordsDir(), `${selectedName}.log`))
       if (stopped) {
         dropTicket(item.ticket)
         return false
       }
-      if (!stopResult.ok) {
+      const runName = logRunName(stopResult.logPath)
+      if (!stopResult.ok || !runName) {
         item.stopping = false
         item.interrupting = false
         if (item.closed) dropTicket(item.ticket)
         return false
       }
-      if (stopTarget !== item.entry.lane && existsSync(join(recordsDir(), `${item.entry.lane}.lock`))) {
+      if (backup && existsSync(join(recordsDir(), `${item.entry.lane}.lock`))) {
         await runStopCommand(item.entry.lane, Boolean(item.project), item.entry.startedAt)
       }
       const nextLane = lane !== item.entry.lane ? lane : item.entry.lane
-      if (interruptState.cancelled || sectorStoppingError(nextLane, item.startedBy)) {
+      if (interruptState.cancelled || sectorStoppingError(nextLane, item.startedBy) || running.has(nextLane)) {
         item.stopping = false
         item.interrupting = false
+        if (item.closed) dropTicket(item.ticket)
         return false
       }
       const more = typeof takeUnseen === 'function' ? takeUnseen() : []
@@ -2863,7 +2886,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       const ticket = typeof value === 'string' ? value.trim() : ''
       if (!ticket) return null
       const held = laneTickets.get(ticket)
-      return held ? { lane: held.lane, startedBy: held.startedBy, startedAt: held.startedAt, inbox: held.inbox } : null
+      return held ?? null
     },
     laneTicketsFor: (lane) => {
       const key = typeof lane === 'string' ? lane.trim() : ''

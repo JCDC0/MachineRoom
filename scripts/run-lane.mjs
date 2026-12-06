@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { branchFor, briefFileList, buildPrompt, nextVersion, parseBriefs, parseRules } from '../src/briefs/briefs.js'
 import { commitAuthorFor, formatQueueSummary, parseQueue, parseQueueArgs, runQueue } from '../src/briefs/queue.js'
 import { maskKeys } from '../src/briefs/audit.js'
-import { briefProblems, briefWorktreeProblems, checkCommandLines, checkCommandProblem, childEnvironment, commandFor, continueFromProblem, createLaneLog, DEFAULT_MINUTES, fallbackProblem, failoverKind, filterRunsSince, formatOutcomes, formatStats, formatSummary, interruptSenderFrom, laneCommandProblem, laneLockBridgeStartedAt, laneLockLog, laneLockStartedAt, laneLockText, laneModeProblem, laneStats, laneStopProblem, laneWithOverrides, limitedFor, maskProfilePaths, maskedQueueTasks, ORCHESTRATOR_LANE_PROBLEM, parseRunArgs, projectProblems, projectRunGit, retryStartProblem, runListLine, runRecord, sessionToolLines, splitCheckCommand, startFailureText, summarizeRun, unattendedPrompt, worktreeFor, WORKTREES_FOLDER } from '../src/briefs/run.js'
+import { briefProblems, briefWorktreeProblems, checkCommandLines, checkCommandProblem, childEnvironment, commandFor, continueFromProblem, createLaneLog, DEFAULT_MINUTES, fallbackProblem, failoverKind, filterRunsSince, formatOutcomes, formatStats, formatSummary, interruptSenderFrom, laneCommandProblem, laneLockBridgeStartedAt, laneLockLog, laneLockPids, laneLockStartedAt, laneLockText, laneModeProblem, laneStats, laneStopProblem, laneWithOverrides, limitedFor, maskProfilePaths, maskedQueueTasks, ORCHESTRATOR_LANE_PROBLEM, parseRunArgs, projectProblems, projectRunGit, retryStartProblem, runListLine, runRecord, sessionToolLines, splitCheckCommand, startFailureText, summarizeRun, unattendedPrompt, worktreeFor, WORKTREES_FOLDER } from '../src/briefs/run.js'
 import { outcomeTable } from '../server/outcomes.js'
 import { claudeProjectSlug } from '../server/claude-sessions.js'
 import { hermesHome } from '../server/hermes-sessions.js'
@@ -417,22 +417,25 @@ function takeRunLock(folder, laneKey, options, startedAt, log = '') {
   return path
 }
 
-function differentRunText(laneKey, path, startedAt) {
+function differentRunText(laneKey, text, startedAt) {
   if (startedAt === '') return ''
-  const text = lockText(path)
   const wanted = Date.parse(startedAt)
   if (wanted === Date.parse(laneLockStartedAt(text)) || wanted === Date.parse(laneLockBridgeStartedAt(text))) return ''
   return `The ${laneKey} lane is running a different run now, so nothing was stopped.`
 }
 
-export function stopLane(laneKey, { platform = process.platform, list = listProcesses, kill = killTree, stat = statSync, alive = processAlive, startedAt = '' } = {}) {
+export function stopLane(laneKey, { platform = process.platform, list = listProcesses, kill = killTree, stat = statSync, alive = processAlive, startedAt = '', report = false } = {}) {
+  const finishStop = (attempt) => {
+    if (report) console.log(`lane stop result: ${JSON.stringify(attempt)}`)
+    return 0
+  }
   const folder = runsFolder()
   const path = join(folder, `${laneKey}.lock`)
   const before = lockText(path)
   if (!before && startedAt) {
     console.log(`Stopped 0 leftover processes for the ${laneKey} lane. Matched no names.`)
     console.log(`Nothing was running for the ${laneKey} lane.`)
-    return 0
+    return finishStop(null)
   }
   const saved = laneProcessState(path, before)
   let lockMtime = null
@@ -441,7 +444,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
   } catch {
     lockMtime = null
   }
-  const holder = readLaneLock(path)
+  const holder = laneLockPids(before)
   const worktree = !before || holder.projectRun ? '' : holder.folder || configuredLaneWorktree(laneKey, folder)
   const processes = before || saved.recorded.size > 0 ? list() : []
   const byPid = new Map((Array.isArray(processes) ? processes : []).map((item) => [item.pid, item]))
@@ -449,14 +452,15 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
   const isStranger = (pid) => (saved.recorded.has(pid) && byPid.has(pid) && saved.recorded.get(pid) !== byPid.get(pid).created)
     || isLockHolderStale(pid, lockMtime, { platform, processes: byPid })
   const descendants = isStranger(rootPid) ? [] : harnessDescendants(rootPid, { excludePids: [holder.pid ?? 0], processes })
-  const differentRun = differentRunText(laneKey, path, startedAt)
+  const checked = lockText(path)
+  const differentRun = differentRunText(laneKey, checked, startedAt)
   if (differentRun !== '') {
     console.log(differentRun)
     return 1
   }
-  if (lockText(path) !== before) {
+  if (checked !== before) {
     console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
-    return 0
+    return finishStop({ changed: true })
   }
   let stopped = 0
   let failed = 0
@@ -464,6 +468,13 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
   let unseen = false
   for (const [pid, name] of [[holder.child, 'the harness'], [holder.pid, 'the run']]) {
     if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue
+    if (name === 'the run') {
+      const current = lockText(path)
+      if (current && current !== checked) {
+        console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
+        return finishStop({ changed: true })
+      }
+    }
     if (isStranger(pid)) {
       console.log(`stale: ${pid} was not this run`)
     } else if (byPid.has(pid) || (!saved.recorded.has(pid) && (platform !== 'win32' || processes.length === 0))) {
@@ -479,6 +490,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
       unseen = true
     }
   }
+  const attempt = stopped > 0 ? { log: laneLockLog(checked), startedAt: laneLockStartedAt(checked) } : null
   if (unseen) {
     console.log(`could not see the ${laneKey} run in the process list, so the lock stays`)
     failed += 1
@@ -494,12 +506,12 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
   const afterKill = lockText(path)
   if (afterKill.trim() !== '' && afterKill !== before) {
     console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
-    return 0
+    return finishStop(attempt ?? { changed: true })
   }
   const current = before ? descendantsResult.processes : processes.length > 0 ? list() : processes
   if (!before && lockText(path) !== before) {
     console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
-    return 0
+    return finishStop({ changed: true })
   }
   const leftovers = stopLeftovers({
     worktrees: before ? [worktree, saved.worktree] : [],
@@ -523,7 +535,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
   }
   if (lockText(path) !== before) {
     console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
-    return 0
+    return finishStop(attempt ?? { changed: true })
   }
   if (failed > 0) {
     const kept = before ? 'lock' : 'recorded process data'
@@ -532,7 +544,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
   }
   rmSync(`${path}.processes`, { force: true })
   rmSync(path, { force: true })
-  return 0
+  return finishStop(attempt)
 }
 
 function gitStatus(cwd) {
@@ -1971,7 +1983,9 @@ async function main() {
     return 0
   }
   const stop = stopArgument(argv)
-  if (stop) return stopLane(stop, { startedAt: stopStartedAt(argv) })
+  if (stop) {
+    return stopLane(stop, { startedAt: stopStartedAt(argv), report: process.env.MACHINEROOM_STOP_REPORT === '1' })
+  }
   let options
   try {
     options = runOptions(argv)

@@ -940,7 +940,10 @@ export function createOrchestrators({
     for (const [ticket, backup] of laneBackups) {
       if (backup.lane !== lane) continue
       const held = typeof laneTicket === 'function' ? laneTicket(ticket) : null
-      if (held) return { ...held, startedAt: backup.startedAt ?? held.startedAt }
+      if (held) {
+        const startedAt = held.activeLane === lane ? held.startedAt : backup.startedAt ?? held.startedAt
+        return { ...held, bridgeStartedAt: held.startedAt, startedAt }
+      }
       laneBackups.delete(ticket)
     }
     return null
@@ -953,7 +956,7 @@ export function createOrchestrators({
 
   function receiveLaneMessage(lane, from, text, at, sender, interrupt, startedAt) {
     const held = lastLaneTicket(lane) ?? backupHeld(lane)
-    if (startedAt !== undefined && held?.startedAt !== startedAt) return 'stale'
+    if (startedAt !== undefined && held?.startedAt !== startedAt && !held?.matchesAttempt?.(lane, held.startedAt, startedAt)) return 'stale'
     if (!held || !Array.isArray(held.inbox)) return false
     const shouldInterrupt =
       typeof interrupt === 'boolean'
@@ -975,6 +978,7 @@ export function createOrchestrators({
           interruptLane({
             lane,
             held,
+            startedAt: startedAt ?? held.startedAt,
             takeUnseen: () => held.inbox.filter((item) => item.status === 'queued'),
             markSeen: (items) => {
               for (const item of items) item.status = 'prompted'
