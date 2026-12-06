@@ -10,7 +10,7 @@ import { activeLanesFileFor, writeActiveLanes } from '../server/active-lanes.js'
 import { saveHarnessSettings } from '../server/harness-settings.js'
 import { chatFileFor } from '../server/orchestrator.js'
 import { gitPath } from '../server/programPath.js'
-import { clearRunsCache } from '../server/runs.js'
+import { clearRunsCache, createRunsApi } from '../server/runs.js'
 import { processAlive } from '../scripts/lane-lock.mjs'
 import { startLane, stopLane } from '../scripts/run-lane.mjs'
 import { branchFor } from '../src/briefs/briefs.js'
@@ -416,6 +416,7 @@ async function publishBackup(rig, { starter = '', logReady = true } = {}) {
     branch: 'work-on-backup', model: 'fake/backup', failoverFrom: { lane: 'opencode', startedAt: rig.run.startedAt },
   }
   if (logReady) {
+    gitIn(rig.project, ['switch', '-c', 'work-on-backup'])
     writeFileSync(join(rig.runs, `${name}.meta.json`), JSON.stringify(meta))
     writeFileSync(log, '{"type":"text","part":{"type":"text","text":"Backup is working."}}\n')
   }
@@ -1554,6 +1555,334 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(records[1].continues).toBe(firstName)
     expect(records[1].interruptedBy).toBe('sub:backend')
     expect(records[1].branch).toBe(firstBranch)
+  })
+
+  it('continues an interrupted queue backup on the branch it switched to and keeps queue metadata', async () => {
+    const tmp = tempDir('mr-interrupt-queue-backup-')
+    const callsFile = join(tmp, 'calls.jsonl')
+    const releaseFile = join(tmp, 'release')
+    const script = [
+      "const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs')",
+      "const { spawnSync } = require('node:child_process')",
+      "const { join } = require('node:path')",
+      `const callsFile = ${JSON.stringify(callsFile)}`,
+      `const releaseFile = ${JSON.stringify(releaseFile)}`,
+      `const git = ${JSON.stringify(gitPath() || 'git')}`,
+      `const gitEnv = { ...process.env, ...${JSON.stringify(GIT_IDENTITY)} }`,
+      "const args = process.argv.slice(2)",
+      "const titleIndex = args.indexOf('--title')",
+      "const title = titleIndex !== -1 ? args[titleIndex + 1] : ''",
+      "const prompt = args[args.length - 1] ?? ''",
+      "const readBranch = () => String(spawnSync(git, ['branch', '--show-current'], { cwd: process.cwd(), encoding: 'utf8', windowsHide: true, env: gitEnv }).stdout || '').trim()",
+      "async function run() {",
+      "  if (title.startsWith('opencode-')) {",
+      "    appendFileSync(callsFile, JSON.stringify({ lane: 'opencode', branch: readBranch(), prompt }) + '\\n')",
+      "    console.log(JSON.stringify({ type: 'error', error: { type: 'provider.rate_limit', message: '429 Too Many Requests' } }))",
+      "    process.exit(1)",
+      "  }",
+      "  const priorBackup = existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split(/\\r?\\n/).filter(Boolean).map(JSON.parse).filter((c) => c.lane === 'backup').length : 0",
+      "  const callNumber = priorBackup + 1",
+      "  if (callNumber === 1) {",
+      "    const switched = `${readBranch()}-topic`",
+      "    const sw = spawnSync(git, ['switch', '-c', switched], { cwd: process.cwd(), encoding: 'utf8', windowsHide: true, env: gitEnv })",
+      "    if (sw.status !== 0) throw new Error(String(sw.stderr || 'switch failed'))",
+      "    writeFileSync(join(process.cwd(), 'wip.txt'), 'backup partial work\\n')",
+      "    appendFileSync(callsFile, JSON.stringify({ lane: 'backup', callNumber, pid: process.pid, cwd: process.cwd(), branch: readBranch(), prompt }) + '\\n')",
+      "    while (!existsSync(releaseFile)) await new Promise((done) => setTimeout(done, 25))",
+      "  } else {",
+      "    const wipText = existsSync(join(process.cwd(), 'wip.txt')) ? readFileSync(join(process.cwd(), 'wip.txt'), 'utf8') : null",
+      "    writeFileSync(join(process.cwd(), `task-${callNumber}.txt`), 'done\\n')",
+      "    appendFileSync(callsFile, JSON.stringify({ lane: 'backup', callNumber, pid: process.pid, cwd: process.cwd(), branch: readBranch(), wipText, prompt }) + '\\n')",
+      "  }",
+      "  console.log('{\"type\":\"step_finish\",\"part\":{\"cost\":0,\"tokens\":{\"input\":1,\"output\":1}}}')",
+      "}",
+      "run().catch((err) => { console.error(err); process.exit(1) })",
+      '',
+    ].join('\n')
+
+    const rig = await makeBridgeRig({
+      laneReplies: 'interrupt',
+      script,
+      extraLanes: {
+        opencode: {
+          name: 'Primary CLI Lane',
+          harness: 'OpenCode',
+          fallback: 'backup',
+          cli: { harness: 'opencode', bin: process.execPath, model: 'fake/model' },
+        },
+        backup: {
+          name: 'Backup CLI Lane',
+          harness: 'OpenCode',
+          cli: { harness: 'opencode', bin: process.execPath, model: 'fake/backup' },
+        },
+      },
+    })
+    cleanups.push(() => writeFileSync(releaseFile, 'go\n'))
+
+    const started = await pagePost(rig.url, '/api/control/runs', {
+      lane: 'opencode',
+      tasks: ['First queue task.', 'Second queue task.'],
+      worktree: true,
+      confirmed: true,
+    })
+    expect(started.status).toBe(202)
+
+    const firstBackupCall = await waitFor(
+      () => readLines(callsFile).find((line) => line.lane === 'backup' && line.callNumber === 1),
+      { timeoutMs: CLI_WAIT_MS, what: 'queue backup call 1' }
+    )
+    expect(firstBackupCall.branch).toMatch(/^machineroom\/queue-opencode-.*-on-backup-topic$/)
+    await waitFor(
+      () => fsHooks.source.openRuns().some((run) => run.lane === 'backup'),
+      { timeoutMs: CLI_WAIT_MS, what: 'live queue backup run' }
+    )
+
+    const sent = await tokenPost(
+      rig.url,
+      '/api/orchestrator/messages',
+      { to: 'lane:backup', text: 'Continue on the backup branch.' },
+      rig.token('orchestrator')
+    )
+    expect(sent.status).toBe(202)
+
+    const secondBackupCall = await waitFor(
+      () => readLines(callsFile).find((line) => line.lane === 'backup' && line.callNumber === 2),
+      { timeoutMs: CONTINUATION_WAIT_MS, what: 'queue backup continuation call' }
+    )
+    await waitFor(
+      async () => (await getJson(`${rig.url}/api/control/runs`)).body.running.length === 0,
+      { timeoutMs: CLI_WAIT_MS, what: 'queue backup continuation to finish' }
+    )
+
+    expect(secondBackupCall.cwd).toBe(firstBackupCall.cwd)
+    expect(secondBackupCall.branch).toBe(firstBackupCall.branch)
+    expect(secondBackupCall.wipText).toBe('backup partial work\n')
+    expect(secondBackupCall.prompt).toContain('First queue task.')
+    expect(secondBackupCall.prompt).toContain(INTERRUPT_PARAGRAPH)
+    expect(secondBackupCall.prompt).toContain('orchestrator: Continue on the backup branch.')
+
+    const backupRecords = readRecords(rig.runs).filter((record) => record.lane === 'backup')
+    expect(backupRecords).toHaveLength(3)
+    expect(backupRecords[0].branch).toBe(firstBackupCall.branch)
+    expect(backupRecords[0].queue).toMatch(/^machineroom\/queue-opencode-/)
+    expect(backupRecords[0].queue).not.toBe(firstBackupCall.branch)
+    expect(backupRecords[0].queueIndex).toBe(1)
+    expect(backupRecords[0].killed).toBe(true)
+    expect(backupRecords[0].note).toBe('interrupted')
+    expect(backupRecords[1].continues).toBe(runNameOf(backupRecords[0]))
+    expect(backupRecords[1].branch).toBe(firstBackupCall.branch)
+    expect(backupRecords[1].exitCode).toBe(0)
+    expect(backupRecords[2].queueIndex).toBe(2)
+    expect(backupRecords[2].branch).toBe(firstBackupCall.branch)
+    expect(backupRecords[2].exitCode).toBe(0)
+  })
+
+  it('continues an interrupted brief backup on the brief branch it switched to', async () => {
+    const base = tempDir('mr-interrupt-brief-backup-')
+    const runs = join(base, 'runs')
+    const project = join(base, 'project')
+    const primaryWorktree = join(base, '.worktrees', 'opencode')
+    const backupWorktree = join(base, '.worktrees', 'backup')
+    const callsFile = join(base, 'calls.jsonl')
+    mkdirSync(runs, { recursive: true })
+    saveHarnessSettings(runs, { programs: {}, off: [], laneReplies: 'interrupt' })
+    makeRepo(project)
+    makeRepo(primaryWorktree)
+    const briefBranch = `${branchFor(BRIEF)}-on-backup`
+    const backupScript = [
+      "const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs')",
+      "const { spawnSync } = require('node:child_process')",
+      "const { join } = require('node:path')",
+      `const callsFile = ${JSON.stringify(callsFile)}`,
+      `const git = ${JSON.stringify(gitPath() || 'git')}`,
+      "const branch = String(spawnSync(git, ['branch', '--show-current'], { cwd: process.cwd(), encoding: 'utf8', windowsHide: true }).stdout || '').trim()",
+      "const wipText = existsSync(join(process.cwd(), 'wip.txt')) ? readFileSync(join(process.cwd(), 'wip.txt'), 'utf8') : null",
+      "appendFileSync(callsFile, JSON.stringify({ branch, wipText, prompt: process.argv.at(-1) ?? '' }) + '\\n')",
+      "writeFileSync(join(process.cwd(), 'note.txt'), 'done\\n')",
+      "console.log('{\"type\":\"step_finish\",\"part\":{\"cost\":0,\"tokens\":{\"input\":1,\"output\":1}}}')",
+      '',
+    ].join('\n')
+    makeRepo(backupWorktree, backupScript)
+
+    const promptFile = join(base, 'orchestrator-agent.md')
+    writeFileSync(promptFile, 'project={{PROJECT}}\nruns={{RUNS}}\nbridge={{BRIDGE}}\n')
+    writeFileSync(
+      chatFileFor(project, runs, 'orchestrator'),
+      `${JSON.stringify({ project, sessionId: null, state: 'idle', messages: [], pending: [] })}\n`
+    )
+    const lanes = {
+      orchestrator: { name: 'Orchestrator', harness: 'Claude Code', cli: { harness: 'claude', bin: 'claude', model: 'opus' } },
+      opencode: {
+        name: 'Primary',
+        harness: 'OpenCode',
+        worktree: primaryWorktree,
+        fallback: 'backup',
+        cli: { harness: 'opencode', bin: process.execPath, model: 'fake/model', commits: 'runner' },
+      },
+      backup: {
+        name: 'Backup',
+        harness: 'OpenCode',
+        worktree: backupWorktree,
+        cli: { harness: 'opencode', bin: process.execPath, model: 'fake/backup' },
+      },
+    }
+    const lanesFile = join(base, 'lanes.json')
+    writeFileSync(lanesFile, `${JSON.stringify(lanes, null, 2)}\n`)
+    writeActiveLanes(activeLanesFileFor(project, runs), ['opencode', 'backup'])
+
+    const launches = []
+    fsHooks.spawnRunner = (args, options) => {
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+      if (args[0] !== '--stop') {
+        const startedAt = args[args.indexOf('--started-at') + 1]
+        const run = {
+          args, child, startedAt, lane: args[0],
+          ticket: options.env.MACHINEROOM_LANE_TICKET,
+          pid: 100500 + launches.length,
+        }
+        launches.push(run)
+        if (launches.length === 1) {
+          const primaryName = 'opencode-P438X-20261206-120000'
+          writeFileSync(join(runs, `${primaryName}.meta.json`), JSON.stringify({ lane: 'opencode', briefs: [BRIEF.id], startedAt }))
+          writeFileSync(join(runs, `${primaryName}.log`), '{"type":"text","part":{"type":"text","text":"Primary started."}}\n')
+          writeFileSync(join(runs, 'opencode.lock'), JSON.stringify({ pid: run.pid, startedAt, log: `${primaryName}.log` }))
+        }
+        return child
+      }
+      queueMicrotask(() => {
+        const run = launches[0]
+        const env = process.env.MACHINEROOM_RUNS
+        process.env.MACHINEROOM_RUNS = runs
+        const log = vi.spyOn(console, 'log').mockImplementation((line) => child.stdout.write(`${line}\n`))
+        let code = 1
+        try {
+          code = stopLane(args[1], {
+            platform: 'linux',
+            startedAt: args[args.indexOf('--started-at') + 1],
+            list: () => [{ pid: run.pid, ppid: 0 }],
+            kill: () => {
+              rmSync(join(runs, 'opencode.lock'), { force: true })
+              run.child.emit('close', null)
+              return true
+            },
+            report: options.env.MACHINEROOM_STOP_REPORT === '1',
+          })
+        } finally {
+          log.mockRestore()
+          if (env === undefined) delete process.env.MACHINEROOM_RUNS
+          else process.env.MACHINEROOM_RUNS = env
+        }
+        child.emit('close', code)
+      })
+      return child
+    }
+
+    const briefsDir = join(base, 'briefs')
+    mkdirSync(briefsDir, { recursive: true })
+    writeFileSync(join(briefsDir, 'TASKS.md'), `# Task briefs\n\n**${BRIEF.id}. ${BRIEF.title} (OpenCode).** ${BRIEF.text}\n`)
+
+    const api = createRunsApi({
+      projectRoot: project,
+      briefsDir,
+      lanesFile,
+      runsFolder: runs,
+      runnerCommand: { file: process.execPath, args: ['scripts/run-lane.mjs'] },
+    })
+    cleanups.push(() => api.stopAll())
+
+    const primary = api.startRun('opencode', [BRIEF.id])
+    const primaryLaunch = launches[0]
+    const primaryStart = primary.startedAt
+    appendFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({
+      lane: 'opencode', briefs: [BRIEF.id], startedAt: primaryStart,
+      finishedAt: new Date(Date.parse(primaryStart) + 1000).toISOString(), exitCode: 1, failover: { kind: 'quota', to: 'backup' },
+    })}\n`)
+
+    const backupName = 'backup-P438X-20261206-120100'
+    const backupLog = join(runs, `${backupName}.log`)
+    const backupStartedAt = new Date(Date.parse(primaryStart) + 30000).toISOString()
+    writeFileSync(join(runs, `${backupName}.meta.json`), JSON.stringify({
+      lane: 'backup', briefs: [BRIEF.id], startedAt: backupStartedAt, branch: '',
+      model: 'fake/backup', failoverFrom: { lane: 'opencode', startedAt: primaryStart },
+    }))
+    writeFileSync(backupLog, '{"type":"text","part":{"type":"text","text":"Backup brief started."}}\n')
+    writeFileSync(join(runs, 'backup.lock'), JSON.stringify({ pid: primaryLaunch.pid, startedAt: backupStartedAt, log: `${backupName}.log` }))
+
+    gitIn(backupWorktree, ['switch', '-c', briefBranch])
+    writeFileSync(join(backupWorktree, 'wip.txt'), 'uncommitted brief backup work\n')
+
+    const unseen = [{ from: 'orchestrator', text: 'Keep the brief backup branch.' }]
+    const interrupted = await api.interruptLane({
+      lane: 'backup',
+      held: { lane: 'opencode', bridgeStartedAt: primaryStart, startedAt: backupStartedAt },
+      startedAt: backupStartedAt,
+      takeUnseen: () => unseen.splice(0),
+      markSeen: () => {},
+    })
+    expect(interrupted).toBe(true)
+    const continuation = await waitFor(() => launches[1], { what: 'the brief backup continuation launch' })
+    expect(continuation.args[0]).toBe('backup')
+    const continueFrom = continuation.args[continuation.args.indexOf('--continue-from') + 1]
+    expect(continueFrom).toBe(backupName)
+
+    const stoppedRecords = readRecords(runs).filter((record) => record.lane === 'backup')
+    expect(stoppedRecords).toHaveLength(1)
+    expect(stoppedRecords[0]).toMatchObject({
+      lane: 'backup',
+      briefs: [BRIEF.id],
+      branch: briefBranch,
+      killed: true,
+      note: 'interrupted',
+      failoverFrom: { lane: 'opencode', startedAt: primaryStart },
+    })
+
+    const continuationName = 'backup-P438X-20261206-120200'
+    const indexPath = join(RECORDINGS, 'index.json')
+    const recordingsExisted = existsSync(RECORDINGS)
+    const indexBefore = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null
+    const saved = process.env.MACHINEROOM_RUNS
+    process.env.MACHINEROOM_RUNS = runs
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const check = { mainCheckout: base, lanes, home: join(base, 'home'), temp: join(base, 'temp'), runs }
+      const result = await startLane({
+        options: { lane: 'backup', minutes: 1, continueFrom, folderCheck: check },
+        lane: lanes.backup,
+        lanes,
+        wanted: [BRIEF],
+        prompt: 'Original brief backup prompt.',
+        logPath: join(runs, `${continuationName}.log`),
+        usageFile: join(runs, `${continuationName}.usage.json`),
+        name: continuationName,
+      })
+      expect(result.code).toBe(0)
+    } finally {
+      spy.mockRestore()
+      if (saved === undefined) delete process.env.MACHINEROOM_RUNS
+      else process.env.MACHINEROOM_RUNS = saved
+      for (const name of [backupName, continuationName]) {
+        for (const suffix of ['run.jsonl', 'agents.json', 'tree.json']) {
+          rmSync(join(RECORDINGS, `${name}-${suffix}`), { force: true })
+        }
+      }
+      if (!recordingsExisted) rmSync(RECORDINGS, { recursive: true, force: true })
+      else if (indexBefore !== null) writeFileSync(indexPath, indexBefore)
+      else rmSync(indexPath, { force: true })
+    }
+
+    const calls = readLines(callsFile)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].branch).toBe(briefBranch)
+    expect(calls[0].wipText).toBe('uncommitted brief backup work\n')
+    expect(calls[0].prompt).toContain('Original brief backup prompt.')
+    expect(calls[0].prompt).toContain(INTERRUPT_PARAGRAPH)
+    expect(calls[0].prompt).toContain('Keep the brief backup branch.')
+
+    const records = readRecords(runs).filter((record) => record.lane === 'backup')
+    expect(records).toHaveLength(2)
+    expect(records[1].continues).toBe(backupName)
+    expect(records[1].branch).toBe(briefBranch)
+    expect(records[1].exitCode).toBe(0)
   })
 
   it('leaves every earlier line of runs.jsonl byte for byte as it was and keeps a record appended during the interrupt', async () => {

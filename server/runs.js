@@ -1297,12 +1297,12 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
   }
 
   function gitReadSync(folder, args) {
-    if (!folder) return ''
+    if (!folder) return null
     let file
     try {
       file = gitPath()
     } catch {
-      return ''
+      return null
     }
     const result = spawnSync(file, args, {
       cwd: folder,
@@ -1312,7 +1312,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       timeout: GIT_TIMEOUT_MS,
       maxBuffer: GIT_MAX_BUFFER,
     })
-    if (result.error || result.status !== 0) return ''
+    if (result.error || result.status !== 0) return null
     return String(result.stdout ?? '').trim()
   }
 
@@ -1356,6 +1356,14 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     return ticket ? masked.split(ticket).join(KEY_MASK) : masked
   }
 
+  function readLaneEntry(lane) {
+    try {
+      return readStartLanes({ lanesFile: laneFile, runsFolder: recordsDir() })?.[lane] ?? null
+    } catch {
+      return null
+    }
+  }
+
   function recordRefusal(item, exitCode) {
     const folder = recordsDir()
     const lock = readLockState(item.entry.lane)
@@ -1368,15 +1376,11 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     let branch = ''
     let queueInfo
     let laneModel = item.model || null
-    let workFolder = meta?.project || item.project || ''
-    try {
-      const lanes = readStartLanes({ lanesFile: laneFile, runsFolder: recordsDir() })
-      const entry = lanes?.[item.entry.lane]
-      if (!laneModel && entry?.cli?.model) laneModel = entry.cli.model
-      if (!workFolder && entry?.worktree) workFolder = entry.worktree
-    } catch {}
+    const entry = readLaneEntry(item.entry.lane)
+    if (!laneModel && entry?.cli?.model) laneModel = entry.cli.model
+    const workFolder = meta?.project || item.project || entry?.worktree || ''
     if (workFolder && item.logPath) {
-      branch = gitReadSync(workFolder, ['branch', '--show-current'])
+      branch = gitReadSync(workFolder, ['branch', '--show-current']) ?? ''
     }
     let taskText = item.task || item.firstTask
     if (meta?.queue) {
@@ -1436,15 +1440,29 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     const meta = readMeta(log)
     if (meta?.lane !== lane || !meta.failoverFrom?.lane || !Number.isFinite(Date.parse(meta.startedAt))) return
     if (hasRecordForLaneSince(lane, meta.startedAt, log)) return
+    const metaProject = typeof meta.project === 'string' ? meta.project.trim() : ''
+    const entry = metaProject ? null : readLaneEntry(lane)
+    const workFolder =
+      metaProject ||
+      (typeof entry?.worktree === 'string' && entry.worktree.trim()) ||
+      (entry?.custom === true && resolvedRoot ? worktreeFor(resolvedRoot, lane) : '')
+    const liveBranch = workFolder ? gitReadSync(workFolder, ['branch', '--show-current']) : null
+    const branch = liveBranch !== null
+      ? liveBranch
+      : typeof meta.branch === 'string'
+        ? meta.branch.trim()
+        : ''
     const record = runRecord({
       ...meta,
       log,
+      branch,
       queue: meta.queue ? { branch: meta.queue, index: meta.index } : undefined,
       minutes: Math.max(0, Math.round((Date.now() - Date.parse(meta.startedAt)) / 6000) / 10),
       exitCode: 1,
       killed: true,
       note: interrupted ? 'interrupted' : 'stopped by the owner',
     })
+    record.branch = branch
     try {
       appendFileSync(recordsPath(), `${JSON.stringify(record)}\n`)
     } catch {}
