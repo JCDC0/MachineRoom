@@ -159,8 +159,18 @@ describe('a long live session', () => {
       const ended = (seen) => seen.at(-1)?.type === 'heartbeat.run.status' && seen.at(-1).payload?.status === 'succeeded'
       await readFrames(loop.url, ended, { timeoutMs: remaining('the initial run end') })
       const kept = await readFrames(loop.url, ended, { timeoutMs: remaining('the bridge history frames') })
+      const keptLogs = kept.slice(1, -1)
+      const firstKept = lines.length - keptLogs.length
       expect(kept).toHaveLength(HISTORY_LIMIT)
-      expect(kept.at(-1).payload.status).toBe('succeeded')
+      expect(kept[0]).toMatchObject({ type: 'heartbeat.run.status', payload: { status: 'running' } })
+      expect(keptLogs.map((frame) => frame.type)).toEqual(Array(HISTORY_LIMIT - 2).fill('heartbeat.run.log'))
+      expect(keptLogs.map((frame) => frame.payload?.seq)).toEqual(
+        Array.from({ length: keptLogs.length }, (_, index) => firstKept + index + 1)
+      )
+      expect(keptLogs.map((frame) => JSON.parse(frame.payload.chunk).part.state.input.path)).toEqual(
+        Array.from({ length: keptLogs.length }, (_, index) => `docs/note-${firstKept + index}.md`)
+      )
+      expect(kept.at(-1)).toMatchObject({ type: 'heartbeat.run.status', payload: { status: 'succeeded' } })
     } finally {
       await loop.stop()
     }

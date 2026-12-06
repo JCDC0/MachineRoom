@@ -230,14 +230,19 @@ describe('machine-room up', () => {
     delete env.Path
     delete env.ComSpec
     delete env.COMSPEC
+    const deadline = Date.now() + 15000
     const run = startBin(['up', '--no-open', '--root', project, '--dist', dist, '--port', '0'], env)
 
-    await waitForAddress(run)
-    await new Promise((resolveWait) => setTimeout(resolveWait, 300))
-    expect(run.stdout).not.toContain('Unknown option')
-    expect(run.stdout).not.toContain('program was not found.')
+    const address = await waitForAddress(run, deadline - Date.now())
+    const origin = new URL(address).origin
+    const health = await fetch(`${origin}/api/health`, {
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+    }).then((response) => response.json())
+    expect(health.ok).toBe(true)
 
     await kill(run)
+    expect(run.stdout).not.toContain('Unknown option')
+    expect(run.stdout).not.toContain('program was not found.')
   }, 30000)
 
   it('stops with exit 1 when the build is missing', async () => {
