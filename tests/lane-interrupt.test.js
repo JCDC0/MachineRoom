@@ -250,7 +250,7 @@ function fakeCliScript({ callsFile, releaseFile, stopAtCall = 0, writeWipOnFirst
   ].join('\n')
 }
 
-async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness = 'opencode', laneKey = 'opencode', extraLanes = {} } = {}) {
+async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness = 'opencode', laneKey = 'opencode', extraLanes = {}, ladder = null, orchestratorSpawn = null, orchestratorHarnessAvailable = null } = {}) {
   const base = tempDir('mr-lane-interrupt-')
   const runs = join(base, 'runs')
   const project = join(base, 'project')
@@ -262,7 +262,7 @@ async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness =
   writeFileSync(promptFile, 'project={{PROJECT}}\nruns={{RUNS}}\nbridge={{BRIDGE}}\n')
   writeFileSync(
     chatFileFor(project, runs, 'orchestrator'),
-    `${JSON.stringify({ project, sessionId: null, state: 'idle', messages: [], pending: [] })}\n`
+    `${JSON.stringify({ project, sessionId: null, state: 'idle', messages: [], pending: [], ...(ladder ? { ladder } : {}) })}\n`
   )
   const lanes = {
     orchestrator: { name: 'Orchestrator', harness: 'Claude Code', cli: { harness: 'claude', bin: 'claude', model: 'opus' } },
@@ -286,6 +286,8 @@ async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness =
     runsFolder: runs,
     orchestratorPrompt: promptFile,
     lanesSource: { folder: runs, lanes, repoRoot: project, pollMs: 20, quietMs: 60000 },
+    ...(typeof orchestratorSpawn === 'function' ? { orchestratorSpawn } : {}),
+    ...(typeof orchestratorHarnessAvailable === 'function' ? { orchestratorHarnessAvailable } : {}),
   })
   cleanups.push(() => bridge.stop())
   const { url } = await bridge.start()
@@ -299,8 +301,8 @@ async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness =
   }
 }
 
-async function makeRetryRig({ stopOptions } = {}) {
-  const rig = await makeBridgeRig({ laneReplies: 'interrupt' })
+async function makeRetryRig({ stopOptions, writeAttempt: writeInitialAttempt = true, starter = '', ladder = null, orchestratorSpawn = null, orchestratorHarnessAvailable = null } = {}) {
+  const rig = await makeBridgeRig({ laneReplies: 'interrupt', ladder, orchestratorSpawn, orchestratorHarnessAvailable })
   const lock = join(rig.runs, 'opencode.lock')
   const records = join(rig.runs, 'runs.jsonl')
   const launches = []
@@ -328,7 +330,7 @@ async function makeRetryRig({ stopOptions } = {}) {
         pid: 100001 + launches.length,
       }
       launches.push(run)
-      run.first = writeAttempt(run, '', startedAt)
+      if (writeInitialAttempt) run.first = writeAttempt(run, '', startedAt)
       return child
     }
     queueMicrotask(() => {
@@ -371,7 +373,9 @@ async function makeRetryRig({ stopOptions } = {}) {
     })
     return child
   }
-  const dispatch = (task) => pagePost(rig.url, '/api/control/runs', { lane: 'opencode', task, confirmed: true })
+  const dispatch = (task) => starter
+    ? tokenPost(rig.url, '/api/control/runs', { lane: 'opencode', task, confirmed: true }, rig.token(starter))
+    : pagePost(rig.url, '/api/control/runs', { lane: 'opencode', task, confirmed: true })
   const oldClock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 120000)
   try {
     expect((await dispatch('Run the first attempt.')).status).toBe(202)
@@ -522,6 +526,104 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(rows[0].note).not.toBe('interrupted')
     expect(rows[0].note).not.toBe('stopped by the owner')
     expect(rig.launches).toHaveLength(1)
+  })
+
+  async function makeRefusalWakeRig() {
+    const orchestratorCalls = []
+    const rig = await makeRetryRig({
+      writeAttempt: false,
+      starter: 'frontend',
+      ladder: {
+        subs: [{
+          id: 'frontend',
+          name: 'Frontend',
+          harness: 'claude',
+          model: 'sonnet',
+          lanes: ['opencode'],
+          scope: ['src/ui/**'],
+          restricted: true,
+          setBy: 'owner',
+        }],
+      },
+      orchestratorHarnessAvailable: (key) => key === 'claude' || key === 'opencode',
+      orchestratorSpawn: (file, args, options) => {
+        orchestratorCalls.push({ file, args, cwd: options?.cwd })
+        const child = Object.assign(new EventEmitter(), {
+          pid: 200000 + orchestratorCalls.length,
+          stdin: Object.assign(new PassThrough(), { end: () => {} }),
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+          kill: () => true,
+        })
+        queueMicrotask(() => {
+          child.emit('spawn')
+          child.stdout.write(`${JSON.stringify({ type: 'system', subtype: 'init', session_id: 'fake' })}\n`)
+          child.stdout.write(`${JSON.stringify({ type: 'result', subtype: 'success', result: 'NO_REPORT', total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 } })}\n`)
+          child.stdout.end()
+          child.emit('close', 0)
+        })
+        return child
+      },
+    })
+    return { ...rig, orchestratorCalls }
+  }
+
+  async function expectSingleRefusalWake(rig) {
+    const registry = rig.bridge.orchestrators()
+    await waitFor(
+      () => {
+        const sub = registry.find('frontend')?.answer()
+        return sub?.state === 'idle' && sub.messages.some((m) => m.from === 'room' && m.text.includes('was refused before it started'))
+      },
+      { what: 'starter orchestrator refusal wake' }
+    )
+    await new Promise((done) => setTimeout(done, 150))
+
+    const rows = readRecords(rig.runs).filter((row) => row.lane === 'opencode')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      lane: 'opencode', exitCode: 3, killed: false, log: null, note: 'Runner refused dirty tree', startedBy: 'frontend',
+    })
+    const subRooms = registry.find('frontend').answer().messages.filter((m) => m.from === 'room')
+    expect(subRooms).toHaveLength(1)
+    expect(subRooms[0].text).toBe('Run on lane opencode was refused before it started: Runner refused dirty tree')
+    expect(registry.find('orchestrator').answer().messages.filter((m) => m.from === 'room')).toHaveLength(0)
+    expect(rig.orchestratorCalls).toHaveLength(1)
+    expect(rig.launches).toHaveLength(1)
+  }
+
+  it('wakes the starter orchestrator once with the refusal when the runner refuses before a log during an owner stop', async () => {
+    const rig = await makeRefusalWakeRig()
+    rig.onStop(() => {
+      rig.run.child.stdout.write('Runner refused dirty tree\n')
+      rig.run.child.emit('close', 3)
+    })
+
+    const stopped = await pagePost(rig.url, '/api/control/runs/stop', {
+      lane: 'opencode', startedAt: rig.run.startedAt, confirmed: true,
+    })
+    expect(stopped.status).toBe(409)
+    expect(stopped.body).toEqual({ error: 'No run is running on opencode.' })
+    await expectSingleRefusalWake(rig)
+  })
+
+  it('wakes the starter orchestrator once with the refusal when the runner refuses before a log during an interrupt stop', async () => {
+    const rig = await makeRefusalWakeRig()
+    writeFileSync(join(rig.runs, 'opencode.lock'), JSON.stringify({
+      pid: rig.run.pid, projectRun: true, startedAt: rig.run.startedAt, log: `${rig.run.name}.log`,
+    }))
+    rig.onStop(() => {
+      rig.run.child.stdout.write('Runner refused dirty tree\n')
+      rig.run.child.emit('close', 3)
+      rmSync(join(rig.runs, 'opencode.lock'), { force: true })
+    })
+
+    const sent = await tokenPost(rig.url, '/api/orchestrator/messages', {
+      to: 'lane:opencode', text: 'Interrupt it.', startedAt: rig.run.startedAt,
+    }, rig.token('frontend'))
+    expect(sent.status).toBe(202)
+    await waitFor(() => rig.stopCount() === 1, { what: 'interrupt stop command' })
+    await expectSingleRefusalWake(rig)
   })
 
   it('does not report a deleted lock at the end of a stop as a newer run', () => {

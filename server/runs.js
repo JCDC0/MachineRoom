@@ -2945,6 +2945,15 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     return true
   }
 
+  const copyLaneTicket = (held) => ({
+    lane: held.lane,
+    startedBy: held.startedBy,
+    startedAt: held.startedAt,
+    inbox: held.inbox,
+    activeLane: held.activeLane,
+    matchesAttempt: held.matchesAttempt,
+  })
+
   const runsApi = {
     handle,
     stopAll,
@@ -2959,14 +2968,14 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       const ticket = typeof value === 'string' ? value.trim() : ''
       if (!ticket) return null
       const held = laneTickets.get(ticket)
-      return held ? { lane: held.lane, startedBy: held.startedBy, startedAt: held.startedAt, inbox: held.inbox, activeLane: held.activeLane, matchesAttempt: held.matchesAttempt } : null
+      return held ? copyLaneTicket(held) : null
     },
     laneTicketsFor: (lane) => {
       const key = typeof lane === 'string' ? lane.trim() : ''
       if (!key) return []
       const found = []
       for (const held of laneTickets.values()) {
-        if (held.lane === key) found.push(held)
+        if (held.lane === key) found.push(copyLaneTicket(held))
       }
       return found
     },
