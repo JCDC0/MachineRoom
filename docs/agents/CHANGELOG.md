@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Copy laneTicketsFor entries so callers cannot mutate the bridge's tickets, and test that a pre-log refusal during a stop or interrupt wakes the starter orchestrator once (P922).
 - A stop that finds the lock gone after its process list treats the run as ended, not as a different or newer run, and a failure before the log during a stop that was not carried out wakes its starter again (review 105 Medium Findings 1 and 2).
 - A stop skips the runner only when its own readiness retry wrote the new lock, so a newer run on another runner no longer saves the stopped run's runner (P913 broke `tests/run-lane-stop.test.js`), and a stop that was not carried out no longer wakes the head twice for one failure.
 - Stop a bridge run whose lock does not exist yet, keep a closed run's own exit record with 409 on stop, treat a deleted lock at the end of a stop as ended, and answer 409 when a stop finds a different run (P920).

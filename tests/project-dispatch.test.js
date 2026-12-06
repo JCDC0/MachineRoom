@@ -1570,7 +1570,7 @@ describe('POST /api/control/runs/stop', () => {
 })
 
 describe('a lane ticket for a run the bridge starts', () => {
-  it('passes the ticket and the bridge address to the runner and keeps the ticket out of every answer', async () => {
+  async function startTicketedRun() {
     const base = tempDir('mr-lane-ticket-')
     const project = join(base, 'project')
     const runs = join(base, 'runs')
@@ -1619,6 +1619,11 @@ describe('a lane ticket for a run the bridge starts', () => {
       },
       { what: 'the runner environment' }
     )
+    return { api, answers, env, release, runs }
+  }
+
+  it('passes the ticket and the bridge address to the runner and keeps the ticket out of every answer', async () => {
+    const { api, answers, env, release, runs } = await startTicketedRun()
     expect(env.ticket).toMatch(/^[0-9a-f]{32}$/)
     expect(env.bridge).toBe('http://127.0.0.1:5999')
     expect(api.laneTicket(env.ticket)).toEqual({
@@ -1643,5 +1648,36 @@ describe('a lane ticket for a run the bridge starts', () => {
     await waitFor(() => !api.isRunning('opencode'), { what: 'the run to end' })
     expect(api.laneTicket(env.ticket)).toBeNull()
     expect(existsSync(join(runs, 'runs.jsonl')) ? readFileSync(join(runs, 'runs.jsonl'), 'utf8') : '').not.toContain(env.ticket)
+  })
+
+  it('returns copies from laneTicketsFor with shared inbox and ignores mutations to the returned entry', async () => {
+    const { api, env, release } = await startTicketedRun()
+    const expected = api.laneTicket(env.ticket)
+    const entries = api.laneTicketsFor('opencode')
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toEqual(expected)
+    expect(Object.hasOwn(entries[0], 'interruptCount')).toBe(false)
+
+    entries[0].lane = 'changed'
+    entries[0].startedBy = 'other'
+    entries[0].startedAt = '2000-01-01T00:00:00.000Z'
+    entries[0].activeLane = 'changed'
+    entries[0].matchesAttempt = null
+    entries[0].interruptCount = 99
+
+    expect(api.laneTicket(env.ticket)).toEqual(expected)
+    const fresh = api.laneTicketsFor('opencode')
+    expect(fresh).toHaveLength(1)
+    expect(fresh[0]).toEqual(expected)
+    expect(Object.hasOwn(fresh[0], 'interruptCount')).toBe(false)
+
+    const note = { id: 'msg-1', text: 'shared' }
+    entries[0].inbox.push(note)
+    expect(api.laneTicket(env.ticket).inbox).toEqual([note])
+    expect(api.laneTicketsFor('opencode')[0].inbox).toEqual([note])
+
+    writeFileSync(release, 'go\n')
+    await waitFor(() => !api.isRunning('opencode'), { what: 'the run to end' })
+    expect(api.laneTicketsFor('opencode')).toEqual([])
   })
 })
