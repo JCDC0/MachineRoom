@@ -945,12 +945,13 @@ export function createOrchestrators({
     return liveBackup(ticket, held)?.lane ?? held.activeLane ?? held.lane
   }
 
-  function backupHeld(lane) {
+  function backupHeld(lane, primary) {
     for (const [ticket, backup] of laneBackups) {
-      if (backup.lane !== lane) continue
+      if (!primary && backup.lane !== lane) continue
       const held = typeof laneTicket === 'function' ? laneTicket(ticket) : null
+      if (primary && held?.inbox !== primary.inbox) continue
       if (liveBackup(ticket, held)) {
-        return { ...held, bridgeStartedAt: held.startedAt, startedAt: backup.startedAt }
+        return { ...held, activeLane: backup.lane, bridgeStartedAt: held.startedAt, startedAt: backup.startedAt }
       }
     }
     return null
@@ -962,7 +963,10 @@ export function createOrchestrators({
   }
 
   function receiveLaneMessage(lane, from, text, at, sender, interrupt, startedAt) {
-    const held = lastLaneTicket(lane) ?? backupHeld(lane)
+    const direct = lastLaneTicket(lane)
+    const backup = backupHeld(lane, direct)
+    if (backup && backup.activeLane !== lane) return 'stale'
+    const held = backup ?? direct
     if (startedAt !== undefined && held?.startedAt !== startedAt && !held?.matchesAttempt?.(lane, held.startedAt, startedAt)) return 'stale'
     if (!held || !Array.isArray(held.inbox)) return false
     const shouldInterrupt =
@@ -1947,6 +1951,7 @@ export function createOrchestrators({
     stopTree,
     attachRuns,
     endLaneTicket,
+    hasLiveBackup: (ticket, held) => Boolean(liveBackup(ticket, held)),
     isSectorStopping,
     isLaneStopping,
     list,

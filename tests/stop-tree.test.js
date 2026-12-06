@@ -12,7 +12,7 @@ import { getJson, readJsonLines, waitFor } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
-const { listCalls, processList } = vi.hoisted(() => ({ listCalls: [], processList: { fixture: null } }))
+const { listCalls, processList } = vi.hoisted(() => ({ listCalls: [], processList: { fixture: null, after: null } }))
 
 vi.mock('../server/processTree.js', async (importOriginal) => {
   const real = await importOriginal()
@@ -21,7 +21,7 @@ vi.mock('../server/processTree.js', async (importOriginal) => {
     listProcesses: (options) => processList.fixture ?? real.listProcesses(options),
     listProcessesAsync: (options) => {
       listCalls.push({ at: Date.now(), timeout: options?.timeout })
-      return Promise.resolve(processList.fixture ?? real.listProcessesAsync(options))
+      return Promise.resolve(processList.after ?? processList.fixture ?? real.listProcessesAsync(options))
     },
   }
 })
@@ -81,6 +81,21 @@ const FAKE_RUNNER = [
   '  if (state.stopRelease) {',
   '    while (!existsSync(state.stopRelease)) await new Promise((done) => setTimeout(done, 20))',
   '  }',
+  '  if (state.stopBehavior === "shared-runner") {',
+  '    const done = state.stopStarted + ".done"',
+  '    if (state.firstStop && state.firstStop !== lane) {',
+  '      while (!existsSync(done)) await new Promise((resume) => setTimeout(resume, 20))',
+  '      console.log("lane stop result: " + JSON.stringify({ ended: true }))',
+  '    } else {',
+  '      while (state.firstStop && readFileSync(state.stopStarted, "utf8").trim().split("\\n").length < 2) await new Promise((resume) => setTimeout(resume, 20))',
+  '      const lock = JSON.parse(readFileSync(join(state.runs, lane + ".lock"), "utf8"))',
+  '      process.kill(lock.pid)',
+  '      for (const key of ["inside1", "inside2"]) rmSync(join(state.runs, key + ".lock"))',
+  '      console.log("lane stop result: " + JSON.stringify({ log: lock.log, startedAt: new Date(lock.startedAt).toISOString() }))',
+  '      writeFileSync(done, lane)',
+  '    }',
+  '    process.exit(0)',
+  '  }',
   '  const pidFile = join(state.pidDir, lane + ".pid")',
   '  if (existsSync(pidFile) && state.stopBehavior !== "ignore-kill") {',
   '    const pid = Number(readFileSync(pidFile, "utf8").trim())',
@@ -120,6 +135,7 @@ const cleanups = []
 
 afterEach(async () => {
   processList.fixture = null
+  processList.after = null
   while (cleanups.length > 0) {
     const fn = cleanups.pop()
     await fn()
@@ -150,7 +166,7 @@ function lanePost(url, path, body, ticket) {
   })
 }
 
-async function makeRig({ ladder, stopRelease = '', stopBehavior = '', spawnSurvivorFor = '', survivorDelay = 0 } = {}) {
+async function makeRig({ ladder, stopRelease = '', stopBehavior = '', firstStop = '', spawnSurvivorFor = '', survivorDelay = 0 } = {}) {
   const base = makeTempDir('mr-stop-tree-')
   const runs = join(base, 'runs')
   const projectRoot = join(base, 'project')
@@ -186,6 +202,7 @@ async function makeRig({ ladder, stopRelease = '', stopBehavior = '', spawnSurvi
       stopStarted,
       stopRelease,
       stopBehavior,
+      firstStop,
       spawnSurvivorFor,
       survivorDelay,
       survivorScript,
@@ -443,6 +460,56 @@ describe('POST /api/orchestrator/stop-tree', () => {
       { what: 'backup process to exit' }
     )
   })
+
+  it.each([
+    ['a direct primary stop', ''],
+    ['a sector stop when the primary command kills first', 'inside1'],
+    ['a sector stop when the backup command kills first', 'inside2'],
+  ])('records and wakes the shared backup once after %s', async (_label, firstStop) => {
+    const rig = await makeRig({
+      stopBehavior: 'shared-runner',
+      firstStop,
+      ladder: { subs: [{ id: 'scout', name: 'Scout', harness: 'claude', model: 'sonnet', lanes: ['inside1', 'inside2'], scope: ['src/**'], setBy: 'owner' }] },
+    })
+    const started = await pagePost(rig.url, '/api/control/runs', { lane: 'inside1', task: 'Work on the project.', allowDirty: true, confirmed: true })
+    expect(started.status).toBe(202)
+    const primary = await waitFor(() => readJsonLines(rig.calls)[0], { what: 'the shared runner' })
+    processList.fixture = [{ pid: primary.pid, ppid: process.pid }]
+    processList.after = [{ pid: process.pid, ppid: 0 }]
+    const backupName = 'inside2-project-20261206-120000'
+    const backupStart = new Date().toISOString()
+    const failoverFrom = { lane: 'inside1', startedAt: primary.startedAt }
+    const records = join(rig.runs, 'runs.jsonl')
+    for (const [lane, name, start] of [['inside1', 'inside1-project-20261206-115959', primary.startedAt], ['inside2', backupName, backupStart]]) {
+      const log = `${name}.log`
+      const meta = { lane, startedAt: start, startedBy: 'scout', project: rig.projectRoot, ...(lane === 'inside2' ? { failoverFrom } : {}) }
+      writeFileSync(join(rig.runs, `${lane}.lock`), laneLockText({ pid: primary.pid, folder: rig.projectRoot, projectRun: true, startedAt: Date.parse(start), log }))
+      writeFileSync(join(rig.runs, `${name}.meta.json`), JSON.stringify(meta))
+      writeFileSync(join(rig.runs, log), '{"type":"text","part":{"type":"text","text":"Working."}}\n')
+      if (lane === 'inside1') appendFileSync(records, `${JSON.stringify({ ...meta, log: join(rig.runs, log), exitCode: 1, failover: { kind: 'quota', to: 'inside2' } })}\n`)
+    }
+    expect((await lanePost(rig.url, '/api/orchestrator/failover', { lane: 'inside2', startedAt: backupStart }, primary.ticket)).status).toBe(200)
+    await waitFor(
+      async () => (await getJson(`${rig.url}/api/control/live-runs`)).body.runs?.some((run) => run.issueId === backupName),
+      { what: 'the live backup' }
+    )
+
+    if (firstStop) {
+      const stopped = await tokenPost(rig.url, '/api/orchestrator/stop-tree', { id: 'scout', confirmed: true }, rig.token('scout'))
+      expect(stopped).toMatchObject({ status: 200, body: { stoppedLanes: ['inside1', 'inside2'], stillRunning: [] } })
+    } else {
+      const stopped = await pagePost(rig.url, '/api/control/runs/stop', { lane: 'inside1', startedAt: primary.startedAt, confirmed: true })
+      expect(stopped.status).toBe(200)
+    }
+    expect(readFileSync(`${rig.stopStarted}.done`, 'utf8')).toBe(firstStop || 'inside1')
+    const backupRows = readJsonLines(records).filter((row) => row.lane === 'inside2')
+    expect(backupRows).toHaveLength(1)
+    expect(backupRows[0]).toMatchObject({ log: join(rig.runs, `${backupName}.log`), startedAt: backupStart, killed: true, startedBy: 'scout', failoverFrom })
+    const sub = rig.bridge.orchestrators().find('scout')
+    const wakes = () => sub.answer().messages.filter((message) => message.text.startsWith(`Run ${backupName} on lane inside2 ended: failed.`))
+    await waitFor(() => wakes().length > 0, { what: 'the backup completion wake' })
+    expect(wakes()).toHaveLength(1)
+  }, SLOW_TEST_TIMEOUT_MS)
 
   it.each(['claim', 'records'])('leaves a reused backup lane alone during sector Stop after a failover with %s', async (evidence) => {
     processList.fixture = [{ pid: process.pid, ppid: 0 }]
