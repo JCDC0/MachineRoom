@@ -1019,6 +1019,46 @@ describe('stopLane creation time rules', () => {
     }
   })
 
+  it.each([['with', '2026-12-06T08:00:00.000Z'], ['without', '']])('treats a lock deleted during the process list as an ended run %s a start time', (_label, startedAt) => {
+    const { runs, env } = setup('mr-stop-deleted-lock-')
+    const lockPath = join(runs, 'fake.lock')
+    writeFileSync(lockPath, laneLockText({ pid: 100, child: 200, startedAt: '2026-12-06T08:00:00.000Z', log: 'run.log' }))
+    const killed = []
+    const lines = []
+    const processes = [
+      { pid: 100, ppid: 1, created: 9000 },
+      { pid: 200, ppid: 100, created: 9500 },
+    ]
+    const log = console.log
+    console.log = (msg) => lines.push(msg)
+    try {
+      withEnv({ ...env, MACHINEROOM_STOP_REPORT: '' }, () => {
+        const code = stopLane('fake', {
+          platform: 'win32',
+          startedAt,
+          report: true,
+          stat: () => ({ mtimeMs: 10000 }),
+          list: () => {
+            rmSync(lockPath, { force: true })
+            return processes
+          },
+          kill: ({ pid }) => {
+            killed.push(pid)
+            return true
+          },
+          alive: fakeAlive(processes, killed),
+        })
+        expect(code).toBe(0)
+      })
+      expect(killed).toEqual([])
+      expect(lines).toContain('Nothing was running for the fake lane.')
+      expect(lines).toContain('lane stop result: null')
+      expect(lines.join('\n')).not.toMatch(/different run|newer run took it/)
+    } finally {
+      console.log = log
+    }
+  })
+
   it('leaves the runner alone when its readiness retry writes a new lock while the stop runs', () => {
     const { runs, env } = setup('mr-stop-retry-lock-')
     const lockPath = join(runs, 'fake.lock')

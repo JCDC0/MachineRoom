@@ -453,6 +453,10 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
     || isLockHolderStale(pid, lockMtime, { platform, processes: byPid })
   const descendants = isStranger(rootPid) ? [] : harnessDescendants(rootPid, { excludePids: [holder.pid ?? 0], processes })
   const checked = lockText(path)
+  if (before && checked.trim() === '') {
+    console.log(`Nothing was running for the ${laneKey} lane.`)
+    return finishStop(null)
+  }
   const differentRun = differentRunText(laneKey, checked, startedAt)
   if (differentRun !== '') {
     console.log(differentRun)
