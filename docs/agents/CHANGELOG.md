@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Give the lane process tests that timed out in a loaded full suite more room: the queue runner's child limit is 50 seconds inside its 60-second tests, and the OpenCode config and runner commit tests have 60 seconds (P916).
 - Strengthen the credential deadline and check timeout regression tests (P914).
 - Check the retained bridge history frames in `tests/soak.test.js` and wait for startup past the browser decision before draining stdout in `tests/machine-up.test.js` (P915).
 - Bind deferred interrupts to their dispatch and keep continuation and history on the stopped attempt (P913).

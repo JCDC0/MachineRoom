@@ -2079,7 +2079,7 @@ describe('scripts/run-lane.mjs', () => {
     } finally {
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
-  })
+  }, 60000)
 
   it('omits bridge API keys for a machineroom lane when model names a saved endpoint', async () => {
     const folder = makeTempDir('mr-lane-env-endpoints-')
@@ -2969,7 +2969,7 @@ async function runRunnerLane({ name, script, commits = 'runner', preCommit = '',
   return { folder, repo, record: JSON.parse(lines[lines.length - 1]), logs }
 }
 
-describe('a runner lane commit', () => {
+describe('a runner lane commit', { timeout: 60000 }, () => {
   it("puts the change on the brief's branch in one commit and names it in the record", async () => {
     const run = await runRunnerLane({ name: 'runner-commit-writes', script: runnerScript({ file: 'lane-note.txt' }) })
     try {

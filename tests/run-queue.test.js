@@ -150,7 +150,7 @@ function runLane(args, extra = {}) {
     const timer = setTimeout(() => {
       timedOut = true
       killTree(child)
-    }, 25000)
+    }, 50000)
     child.stdout.on('data', (chunk) => {
       stdout += chunk
     })
