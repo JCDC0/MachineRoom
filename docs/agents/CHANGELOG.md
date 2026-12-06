@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Update LIVE.md and LIMITS.md for Docs Audit 10 Findings 1, 3, 4, 5, 6, 7 and 8 (P905).
 - Replace the wall-time and short first-turn polling waits in the tree, slash command, sub effort and saved program tests with controlled completion signals and bounded waits (P908).
 - Keep frame and startup waits inside their test timeouts in `tests/lanes-source.test.js`, `tests/machine-up.test.js` and `tests/soak.test.js` (P910).
 - Make lock deadline, held tail and check timeout tests independent of machine speed (P909).
