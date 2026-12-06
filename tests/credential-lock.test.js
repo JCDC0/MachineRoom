@@ -331,18 +331,27 @@ it.each(['statSync', 'rmdirSync'])('stops retrying when %s keeps denying access 
   fs.mkdirSync(lock)
   fs.utimesSync(lock, old(), old())
   const actual = fs[operation].getMockImplementation()
-  const started = performance.now()
   fs[operation].mockImplementation((path, ...args) => {
-    if (path === lock && performance.now() - started < CREDENTIAL_LOCK_WAIT_MS + 1000) {
+    if (path === lock) {
       throw Object.assign(new Error('Access denied'), { code: 'EACCES' })
     }
     return actual(path, ...args)
   })
 
-  expect(() => writeKey(folder, 'demo', value)).toThrow(busy)
-  const elapsed = performance.now() - started
-  expect(elapsed).toBeGreaterThanOrEqual(CREDENTIAL_LOCK_WAIT_MS - 100)
-  expect(elapsed).toBeLessThan(CREDENTIAL_LOCK_WAIT_MS + 1000)
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const wait = vi.spyOn(Atomics, 'wait').mockImplementation((_array, _index, _value, ms) => {
+    now += ms
+    return 'timed-out'
+  })
+  try {
+    expect(() => writeKey(folder, 'demo', value)).toThrow(busy)
+    expect(now).toBe(CREDENTIAL_LOCK_WAIT_MS)
+    expect(wait).toHaveBeenCalled()
+  } finally {
+    clock.mockRestore()
+    wait.mockRestore()
+  }
   expect(fs.readdirSync(folder)).toEqual(['.credential-store.lock'])
 })
 

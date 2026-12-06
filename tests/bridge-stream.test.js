@@ -619,14 +619,27 @@ describe('masked keys', () => {
     const sse = await openSse(url)
     cleanups.push(() => sse.close())
 
-    const sent = Date.now()
-    send(sessionLog('r1', 1, 'export sk-ab'))
-    send(sessionFrame('heartbeat.run.status', { runId: 'r1', status: 'running' }))
-    const held = frameOf(await sse.next((event) => event.event === 'frame' && frameOf(event).type === 'heartbeat.run.log'))
-    const after = await sse.next((event) => event.event === 'frame' && frameOf(event).type === 'heartbeat.run.status')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      send(sessionLog('r1', 1, 'export sk-ab'))
+      send(sessionFrame('heartbeat.run.status', { runId: 'r1', status: 'running' }))
+      expect(vi.getTimerCount()).toBe(1)
+      vi.advanceTimersByTime(999)
+      expect(vi.getTimerCount()).toBe(1)
+      vi.advanceTimersByTime(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+    const frames = await waitFor(() => {
+      const found = sse.events.filter((event) => event.event === 'frame')
+      return found.length >= 2 ? found.map(frameOf) : null
+    }, { timeoutMs: 10000, what: 'the held tail and following frame' })
+    const [held, after] = frames
+    expect(held.type).toBe('heartbeat.run.log')
     expect(held.payload.chunk).toBe('export sk-ab')
-    expect(Date.now() - sent).toBeLessThan(2000)
-    expect(frameOf(after).payload.status).toBe('running')
+    expect(after.type).toBe('heartbeat.run.status')
+    expect(after.payload.status).toBe('running')
   })
 })
 

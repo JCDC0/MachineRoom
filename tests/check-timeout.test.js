@@ -51,22 +51,26 @@ describe('runCheck time limit', () => {
   })
 
   it('settles failed within the bounded wait when exit comes but close never does', async () => {
-    const child = fakeChild()
-    const started = Date.now()
-    const promise = runCheck(['x'], {
-      timeoutMs: 20,
-      settleWaitMs: 60,
-      spawnChild: () => child,
-      kill: () => {
-        child.emit('exit', null, 'SIGKILL')
-        return true
-      },
-    })
-    const result = await promise
-    expect(result.ok).toBe(false)
-    expect(result.timedOut).toBe(true)
-    expect(result.output).toContain(TIMEOUT_MESSAGE)
-    expect(Date.now() - started).toBeLessThan(2000)
+    vi.useFakeTimers()
+    try {
+      const child = fakeChild()
+      const promise = runCheck(['x'], {
+        timeoutMs: 20,
+        settleWaitMs: 60,
+        spawnChild: () => child,
+        kill: () => {
+          child.emit('exit', null, 'SIGKILL')
+          return true
+        },
+      })
+      await vi.advanceTimersByTimeAsync(80)
+      const result = await promise
+      expect(result.ok).toBe(false)
+      expect(result.timedOut).toBe(true)
+      expect(result.output).toContain(TIMEOUT_MESSAGE)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('settles failed when cleanup throws', async () => {
