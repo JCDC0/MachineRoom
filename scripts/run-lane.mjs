@@ -533,7 +533,8 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
   if (stopped === 0 && leftovers.found === 0 && descendants.length === 0 && failed === 0) {
     console.log(`Nothing was running for the ${laneKey} lane.`)
   }
-  if (lockText(path) !== before) {
+  const afterFinal = lockText(path)
+  if (afterFinal.trim() !== '' && afterFinal !== before) {
     console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
     return finishStop(attempt ?? { changed: true })
   }
