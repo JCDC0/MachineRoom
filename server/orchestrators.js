@@ -880,19 +880,17 @@ export function createOrchestrators({
         const out = instance.stop({ confirmed: true })
         if (out?.status === 200) stoppedOrchestrators.push(id)
       }
-      const backupLanes = new Set()
-      for (const [ticket, { lane: backup }] of laneBackups) {
+      const backupAttempts = []
+      for (const ticket of laneBackups.keys()) {
         const held = typeof laneTicket === 'function' ? laneTicket(ticket) : null
-        if (!held) {
-          laneBackups.delete(ticket)
-          continue
-        }
+        const backup = liveBackup(ticket, held)
+        if (!backup?.locked) continue
         if (
           isWholeTree ||
           targetLanes.has(held.lane) ||
           (held.startedBy && targetOrchestrators.includes(held.startedBy))
         ) {
-          backupLanes.add(backup)
+          backupAttempts.push(backup)
         }
       }
       let stoppedLanes = []
@@ -903,7 +901,7 @@ export function createOrchestrators({
           isWholeTree,
           targetOrchestrators,
           targetLanes,
-          backupLanes,
+          backupAttempts,
         })
         stoppedLanes = laneResult?.stoppedLanes ?? []
         stillRunning = laneResult?.stillRunning ?? []
@@ -931,20 +929,29 @@ export function createOrchestrators({
     return target.startsWith('lane:') ? target.slice(5).trim() : ''
   }
 
+  function liveBackup(ticket, held) {
+    const backup = laneBackups.get(ticket)
+    if (!backup) return null
+    if (held && held.startedAt === backup.dispatchStart) {
+      const locked = attachedRuns?.matchesBackupAttempt?.(backup.lane, backup.startedAt)
+      if (locked) backup.locked = true
+      if (locked || (locked == null && !backup.locked)) return backup
+    }
+    laneBackups.delete(ticket)
+    return null
+  }
+
   function laneName(ticket, held) {
-    const claimed = laneBackups.get(ticket)?.lane
-    return typeof claimed === 'string' && claimed !== '' ? claimed : held.lane
+    return liveBackup(ticket, held)?.lane ?? held.activeLane ?? held.lane
   }
 
   function backupHeld(lane) {
     for (const [ticket, backup] of laneBackups) {
       if (backup.lane !== lane) continue
       const held = typeof laneTicket === 'function' ? laneTicket(ticket) : null
-      if (held) {
-        const startedAt = held.activeLane === lane ? held.startedAt : backup.startedAt ?? held.startedAt
-        return { ...held, bridgeStartedAt: held.startedAt, startedAt }
+      if (liveBackup(ticket, held)) {
+        return { ...held, bridgeStartedAt: held.startedAt, startedAt: backup.startedAt }
       }
-      laneBackups.delete(ticket)
     }
     return null
   }
@@ -1001,6 +1008,7 @@ export function createOrchestrators({
 
   function endLaneTicket(ticket, inbox) {
     laneSent.delete(ticket)
+    laneBackups.delete(ticket)
     endedTickets.delete(ticket)
     endedTickets.set(ticket, { at: clock(), ids: (Array.isArray(inbox) ? inbox : []).map((entry) => entry?.id) })
     forgetEndedTickets()
@@ -1060,7 +1068,7 @@ export function createOrchestrators({
     if (!held) return { status: 403, body: { error: LANE_ENDED_PROBLEM } }
     const lane = typeof body.lane === 'string' ? body.lane.trim() : ''
     const allLanes = typeof lanes === 'function' ? lanes() : (lanes ?? {})
-    if (laneBackups.has(ticket)) {
+    if (liveBackup(ticket, held)) {
       return { status: 403, body: { error: LANE_TAKEOVER_PROBLEM } }
     }
     if (lane === '' || !Object.hasOwn(allLanes, lane)) {
@@ -1075,8 +1083,10 @@ export function createOrchestrators({
       return { status: 409, body: { error: SECTOR_STOPPING_PROBLEM } }
     }
     const startedAt = typeof body.startedAt === 'string' && Number.isFinite(Date.parse(body.startedAt)) ? body.startedAt : held.startedAt
-    laneBackups.set(ticket, { lane, startedAt })
-    return { status: 200, body: { lane: laneName(ticket, held), from: held.lane } }
+    const locked = attachedRuns?.matchesBackupAttempt?.(lane, startedAt)
+    if (locked === false) return { status: 403, body: { error: LANE_TAKEOVER_PROBLEM } }
+    laneBackups.set(ticket, { lane, startedAt, dispatchStart: held.startedAt, locked })
+    return { status: 200, body: { lane, from: held.lane } }
   }
 
   async function message(body, page, tokenValue = '', laneTicketValue = '') {

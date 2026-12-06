@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Save a stopped failover backup's record and tie backup messages, interrupts and sector Stop to the live attempt (P928).
 - Report the attempt on the first successful stop kill, keep cleanup warnings, and keep naturally ended runs from restarting on an interrupt (P927).
 - Update `COMMANDS.md` and `LIVE.md` for Docs Audit 11: stop start matching, stop route answers, stop report line and ticket copies (P926).
 - Copy laneTicketsFor entries so callers cannot mutate the bridge's tickets, and test that a pre-log refusal during a stop or interrupt wakes the starter orchestrator once (P922).

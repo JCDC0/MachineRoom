@@ -1432,6 +1432,24 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     } catch {}
   }
 
+  function recordStoppedBackup(lane, log, interrupted) {
+    const meta = readMeta(log)
+    if (meta?.lane !== lane || !meta.failoverFrom?.lane || !Number.isFinite(Date.parse(meta.startedAt))) return
+    if (hasRecordForLaneSince(lane, meta.startedAt, log)) return
+    const record = runRecord({
+      ...meta,
+      log,
+      queue: meta.queue ? { branch: meta.queue, index: meta.index } : undefined,
+      minutes: Math.max(0, Math.round((Date.now() - Date.parse(meta.startedAt)) / 6000) / 10),
+      exitCode: 1,
+      killed: true,
+      note: interrupted ? 'interrupted' : 'stopped by the owner',
+    })
+    try {
+      appendFileSync(recordsPath(), `${JSON.stringify(record)}\n`)
+    } catch {}
+  }
+
   function newestRecordForRun(lane, startedAt) {
     try {
       const records = readAllRunRecords(recordsPath())
@@ -1840,6 +1858,9 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       releaseUnstopped()
       return endedResult()
     }
+    if (logPath && (!item || targetLane !== item.entry.lane)) {
+      recordStoppedBackup(targetLane, logPath, item?.interrupting)
+    }
     if (item) {
       item.stopPending = false
       if (result.attempt || enteredKill || item.exitCode) recordRefusal(item, item.exitCode || 1)
@@ -1860,14 +1881,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     let item = running.get(targetLane)
     let sourceRun = null
     if (!item) {
-      let open = []
-      try {
-        const source = typeof lanesSource === 'function' ? lanesSource() : lanesSource
-        open = source && typeof source.openRuns === 'function' ? source.openRuns() : []
-      } catch {
-        open = []
-      }
-      sourceRun = (Array.isArray(open) ? open : []).find((run) => {
+      sourceRun = currentOpenRuns().find((run) => {
         return run?.lane === targetLane &&
           (matchesLockStart(run.startedAt, wantedStart) || matchesLockStart(run.attemptStartedAt, wantedStart))
       }) ?? null
@@ -1908,79 +1922,59 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     }
   }
 
-  async function stopSectorLanes({ isWholeTree = false, targetOrchestrators = [], targetLanes = null, backupLanes = null } = {}) {
+  async function stopSectorLanes({ isWholeTree = false, targetOrchestrators = [], targetLanes = null, backupAttempts = [] } = {}) {
     const orchSet = new Set(targetOrchestrators)
     const laneSet = targetLanes instanceof Set ? targetLanes : new Set(targetLanes ?? [])
-    const extraSet = backupLanes instanceof Set ? backupLanes : new Set(backupLanes ?? [])
     for (const state of activeInterrupts.values()) {
       const lane = state.item.entry.lane
-      if (isWholeTree || laneSet.has(lane) || extraSet.has(lane) || (state.item.startedBy && orchSet.has(state.item.startedBy))) {
+      if (isWholeTree || laneSet.has(lane) || orchSet.has(state.item.startedBy)) {
         state.cancelled = true
       }
     }
     const folder = recordsDir()
     const lanesConfig = readStartLanes({ lanesFile: laneFile, runsFolder: folder }) ?? {}
-    let open = []
-    try {
-      const source = typeof lanesSource === 'function' ? lanesSource() : lanesSource
-      open = source && typeof source.openRuns === 'function' ? source.openRuns() : []
-    } catch {
-      open = []
-    }
-    const openList = Array.isArray(open) ? open : []
+    const openList = currentOpenRuns()
     const lockLanes = lockFileNames(folder)
     if (running.size === 0 && openList.length === 0 && lockLanes.length === 0) {
       return { stoppedLanes: [], stillRunning: [] }
     }
 
-    const seedRuns = []
     const targets = new Map()
+    const inSector = (lane, startedBy) => isWholeTree || laneSet.has(lane) || orchSet.has(startedBy)
     for (const item of running.values()) {
       const lane = item.entry.lane
-      const matches = isWholeTree || laneSet.has(lane) || extraSet.has(lane) || (item.startedBy && orchSet.has(item.startedBy))
-      if (!matches) continue
-      seedRuns.push({ lane, startedAt: item.entry.startedAt })
+      if (!inSector(lane, item.startedBy)) continue
       targets.set(lane, { lane, startedAt: item.entry.startedAt, item, lockOnly: false })
-    }
-    for (const held of laneTickets.values()) {
-      if (isWholeTree || laneSet.has(held.lane) || extraSet.has(held.lane) || (held.startedBy && orchSet.has(held.startedBy))) {
-        seedRuns.push({ lane: held.lane, startedAt: held.startedAt })
-      }
-    }
-    if (!isWholeTree && seedRuns.length > 0) {
-      const records = readAllRunRecords(recordsPath())
-      for (const record of records) {
-        if (!record || typeof record !== 'object') continue
-        const recStart = Date.parse(record.startedAt)
-        const to = typeof record.failover?.to === 'string' ? record.failover.to.trim() : ''
-        if (to && seedRuns.some((seed) => seed.lane === record.lane && (!Number.isFinite(Date.parse(seed.startedAt)) || recStart >= Date.parse(seed.startedAt)))) {
-          extraSet.add(to)
-        }
-        const fromLane = typeof record.failoverFrom?.lane === 'string' ? record.failoverFrom.lane.trim() : ''
-        const fromStart = Date.parse(record.failoverFrom?.startedAt)
-        if (fromLane && seedRuns.some((seed) => seed.lane === fromLane && (!Number.isFinite(Date.parse(seed.startedAt)) || !Number.isFinite(fromStart) || fromStart >= Date.parse(seed.startedAt)))) {
-          extraSet.add(record.lane)
-        }
-      }
     }
 
     const isOrchestratorAgent = (lane) => lane === 'orchestrator' || (lane.startsWith('sub-') && !Object.hasOwn(lanesConfig, lane))
     for (const run of openList) {
       if (!run || !run.lane || isOrchestratorAgent(run.lane)) continue
-      const matches = isWholeTree || laneSet.has(run.lane) || extraSet.has(run.lane) || (run.startedBy && orchSet.has(run.startedBy))
-      if (!matches || targets.has(run.lane)) continue
+      if (!inSector(run.lane, run.startedBy) || targets.has(run.lane)) continue
       targets.set(run.lane, { lane: run.lane, startedAt: run.startedAt, item: running.get(run.lane) ?? null, lockOnly: false })
     }
 
-    const candidateLockLanes = lockLanes.filter((lane) => !isOrchestratorAgent(lane) && (isWholeTree || laneSet.has(lane) || extraSet.has(lane)) && !targets.has(lane))
-    const processesBefore = targets.size > 0 || candidateLockLanes.length > 0 ? safeListProcesses() : []
+    const candidateLocks = []
+    for (const lane of lockLanes) {
+      if (isOrchestratorAgent(lane) || targets.has(lane)) continue
+      const lock = readLockState(lane)
+      if (!lock.startedAt) continue
+      const claimed = backupAttempts.some((backup) => backup.lane === lane && lockMatchesAttempt(lock, backup.startedAt))
+      const log = lock.log && join(folder, lock.log)
+      const meta = !inSector(lane) && !claimed && log && runLogInside(log, folder) ? readMeta(log) : null
+      const from = meta?.failoverFrom
+      const primary = from && running.get(from.lane)
+      const linked = primary && inSector(from.lane, primary.startedBy) &&
+        Date.parse(from.startedAt) >= Date.parse(primary.entry.startedAt) &&
+        meta.lane === lane && lockMatchesAttempt(lock, meta.startedAt)
+      if (inSector(lane) || claimed || linked) candidateLocks.push({ lane, startedAt: lock.startedAt })
+    }
+    const processesBefore = targets.size > 0 || candidateLocks.length > 0 ? safeListProcesses() : []
     const byPidBefore = new Map((processesBefore ?? []).map((proc) => [proc.pid, proc]))
 
-    for (const lane of candidateLockLanes) {
+    for (const { lane, startedAt } of candidateLocks) {
       if (!laneLockAlive(folder, lane, { platform, list: () => processesBefore ?? [], stat })) continue
-      const lockStart = laneLockStartedAt(readTextAt(join(folder, `${lane}.lock`)) ?? '')
-      if (!lockStart) continue
-      targets.set(lane, { lane, startedAt: lockStart, item: null, lockOnly: true })
+      targets.set(lane, { lane, startedAt, item: null, lockOnly: true })
     }
 
     if (targets.size === 0) {
@@ -1994,8 +1988,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         await stopRun({ lane: entry.lane, startedAt: entry.startedAt, confirmed: true })
         return
       }
-      const result = await runStopCommand(entry.lane, false, entry.startedAt)
-      if (!stopped && result.ok && result.attempt !== null && !result.attempt?.changed) {
+      const result = await stopRunningItem(null, entry.lane, entry.startedAt)
+      if (!stopped && result.ok) {
         notifyHeadStop({ entry: { lane: entry.lane, briefs: [], startedAt: entry.startedAt }, task: '' }, entry.lane, new Date().toISOString())
       }
     }))
@@ -2037,9 +2031,19 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     return matchesLockStart(lock.bridgeStartedAt, bridgeStart) && matchesLockStart(lock.startedAt, attemptStart)
   }
 
+  function lockMatchesAttempt(lock, startedAt) {
+    return matchesLockStart(lock.bridgeStartedAt, startedAt) || matchesLockStart(lock.startedAt, startedAt)
+  }
+
+  function matchesBackupAttempt(lane, startedAt) {
+    const lock = readLockState(lane)
+    if (!lock.startedAt && runnerCommand) return null
+    return lockMatchesAttempt(lock, startedAt)
+  }
+
   function currentRunName(lane, startedAt, checkOpenRuns) {
     const info = readLockState(lane)
-    if (info.log !== '' && (matchesLockStart(info.bridgeStartedAt, startedAt) || matchesLockStart(info.startedAt, startedAt))) {
+    if (info.log !== '' && lockMatchesAttempt(info, startedAt)) {
       return logRunName(info.log)
     }
     if (!checkOpenRuns) return ''
@@ -2048,10 +2052,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     return found?.name || ''
   }
 
-  async function waitForRunName(item, lane, startedAt) {
+  async function waitForRunName(lane, startedAt, stillWaiting) {
     let nextOpenRunsAt = 0
     for (;;) {
-      if (stopped || item.closed || item.stopping) return ''
+      if (!stillWaiting()) return ''
       const now = performance.now()
       const checkOpenRuns = now >= nextOpenRunsAt
       if (checkOpenRuns) nextOpenRunsAt = now + 1000
@@ -2107,18 +2111,25 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     if (backup && !readStartLanes({ lanesFile: laneFile, runsFolder: recordsDir() })?.[lane]) return false
     const stopStartedAt = startedAt || (backup ? readLockState(lane).startedAt : held.startedAt)
     if (!stopStartedAt) return false
-    if (activeInterrupts.has(item.ticket)) return false
+    const stillSelected = () => !backup || matchesBackupAttempt(lane, stopStartedAt) === true
+    if (!stillSelected()) return false
+    const pending = activeInterrupts.get(item.ticket)
+    if (pending && pending.stillSelected()) return false
+    if (pending) pending.cancelled = true
     const interruptCount = laneTickets.get(item.ticket)?.interruptCount ?? continuesChainCount(item.continueFrom)
     if (interruptCount >= 3) return false
-    const interruptState = { item, cancelled: false }
+    const interruptState = { item, stillSelected, cancelled: false }
     activeInterrupts.set(item.ticket, interruptState)
     const nextLane = lane !== item.entry.lane ? lane : item.entry.lane
-    const canProceed = () =>
+    const stillWaiting = () =>
       !stopped &&
       !item.closed &&
       !item.stopping &&
-      !item.interrupting &&
       !interruptState.cancelled &&
+      stillSelected()
+    const canProceed = () =>
+      stillWaiting() &&
+      !item.interrupting &&
       running.get(item.entry.lane) === item &&
       (!backup || !running.has(nextLane)) &&
       !sectorStoppingError(nextLane, item.startedBy) &&
@@ -2129,7 +2140,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       let runName = ''
       for (let attempt = 0; attempt <= INTERRUPT_STOP_BACKOFF_MS.length; attempt += 1) {
         if (!canProceed()) return false
-        const selectedName = await waitForRunName(item, lane, stopStartedAt)
+        const selectedName = await waitForRunName(lane, stopStartedAt, stillWaiting)
         if (!selectedName || !canProceed()) return false
         unseen = typeof takeUnseen === 'function' ? takeUnseen() : []
         if (!Array.isArray(unseen) || unseen.length === 0) return false
@@ -2193,7 +2204,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       if (item.closed) dropTicket(item.ticket)
       return false
     } finally {
-      activeInterrupts.delete(item.ticket)
+      if (activeInterrupts.get(item.ticket) === interruptState) activeInterrupts.delete(item.ticket)
     }
   }
 
@@ -2966,6 +2977,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     stopAll,
     stopRun,
     stopSectorLanes,
+    matchesBackupAttempt,
     interruptLane,
     isRunning: (lane) => (lane !== undefined ? running.has(lane) : running.size > 0),
     startRun,
@@ -2982,7 +2994,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       if (!key) return []
       const found = []
       for (const held of laneTickets.values()) {
-        if (held.lane === key) found.push(copyLaneTicket(held))
+        if (held.activeLane === key) found.push(copyLaneTicket(held))
       }
       return found
     },

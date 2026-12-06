@@ -301,8 +301,8 @@ async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness =
   }
 }
 
-async function makeRetryRig({ stopOptions, writeAttempt: writeInitialAttempt = true, starter = '', ladder = null, orchestratorSpawn = null, orchestratorHarnessAvailable = null } = {}) {
-  const rig = await makeBridgeRig({ laneReplies: 'interrupt', ladder, orchestratorSpawn, orchestratorHarnessAvailable })
+async function makeRetryRig({ stopOptions, writeAttempt: writeInitialAttempt = true, starter = '', ladder = null, orchestratorSpawn = null, orchestratorHarnessAvailable = null, extraLanes = {}, queue = false } = {}) {
+  const rig = await makeBridgeRig({ laneReplies: 'interrupt', ladder, orchestratorSpawn, orchestratorHarnessAvailable, extraLanes })
   const lock = join(rig.runs, 'opencode.lock')
   const records = join(rig.runs, 'runs.jsonl')
   const launches = []
@@ -313,12 +313,12 @@ async function makeRetryRig({ stopOptions, writeAttempt: writeInitialAttempt = t
     const name = `${run.name}${suffix}`
     const log = join(rig.runs, `${name}.log`)
     const bridge = suffix ? { bridgeStartedAt: run.startedAt } : {}
-    writeFileSync(join(rig.runs, `${name}.meta.json`), JSON.stringify({ lane: 'opencode', project: rig.project, startedAt, ...bridge }))
+    writeFileSync(join(rig.runs, `${name}.meta.json`), JSON.stringify({ lane: run.lane, project: rig.project, startedAt, ...bridge }))
     writeFileSync(log, JSON.stringify({
       type: 'tool_use',
       part: { type: 'tool', id: name, tool: 'write', state: { status: 'completed', input: { filePath: suffix ? 'retry.txt' : 'first.txt' }, output: '' } },
     }) + '\n')
-    writeFileSync(lock, JSON.stringify({ pid: run.pid, projectRun: true, startedAt, log: basename(log), ...bridge }))
+    writeFileSync(join(rig.runs, `${run.lane}.lock`), JSON.stringify({ pid: run.pid, projectRun: true, startedAt, log: basename(log), ...bridge }))
     return { name, log, startedAt }
   }
   fsHooks.spawnRunner = (args, options) => {
@@ -326,7 +326,8 @@ async function makeRetryRig({ stopOptions, writeAttempt: writeInitialAttempt = t
     if (args[0] !== '--stop') {
       const startedAt = args[args.indexOf('--started-at') + 1]
       const run = {
-        args, child, startedAt, name: `opencode-project-test-${launches.length + 1}`,
+        args, child, startedAt, lane: args[0], name: `${args[0]}-project-test-${launches.length + 1}`,
+        ticket: options.env.MACHINEROOM_LANE_TICKET,
         pid: 100001 + launches.length,
       }
       launches.push(run)
@@ -373,9 +374,12 @@ async function makeRetryRig({ stopOptions, writeAttempt: writeInitialAttempt = t
     })
     return child
   }
-  const dispatch = (task) => starter
-    ? tokenPost(rig.url, '/api/control/runs', { lane: 'opencode', task, confirmed: true }, rig.token(starter))
-    : pagePost(rig.url, '/api/control/runs', { lane: 'opencode', task, confirmed: true })
+  const dispatch = (task) => {
+    const body = { lane: 'opencode', confirmed: true, ...(queue ? { tasks: [task, 'Run the next task.'] } : { task }) }
+    return starter
+      ? tokenPost(rig.url, '/api/control/runs', body, rig.token(starter))
+      : pagePost(rig.url, '/api/control/runs', body)
+  }
   const oldClock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 120000)
   try {
     expect((await dispatch('Run the first attempt.')).status).toBe(202)
@@ -397,9 +401,113 @@ async function makeRetryRig({ stopOptions, writeAttempt: writeInitialAttempt = t
   }
 }
 
+const FAILOVER_LANES = {
+  opencode: { name: 'Primary', fallback: 'backup', cli: { harness: 'opencode', bin: process.execPath, model: 'fake/model' } },
+  backup: { name: 'Backup', cli: { harness: 'opencode', bin: process.execPath, model: 'fake/backup' } },
+}
+
+async function publishBackup(rig, { starter = '', logReady = true } = {}) {
+  const name = 'backup-project-20261206-120000'
+  const log = join(rig.runs, `${name}.log`)
+  const lock = join(rig.runs, 'backup.lock')
+  const startedAt = new Date(Date.parse(rig.run.startedAt) + 30000).toISOString()
+  const meta = {
+    lane: 'backup', briefs: [], project: rig.project, startedAt, startedBy: starter,
+    branch: 'work-on-backup', model: 'fake/backup', failoverFrom: { lane: 'opencode', startedAt: rig.run.startedAt },
+  }
+  if (logReady) {
+    writeFileSync(join(rig.runs, `${name}.meta.json`), JSON.stringify(meta))
+    writeFileSync(log, '{"type":"text","part":{"type":"text","text":"Backup is working."}}\n')
+  }
+  writeFileSync(lock, JSON.stringify({ pid: rig.run.pid, projectRun: true, startedAt, ...(logReady ? { log: basename(log) } : {}) }))
+  expect((await getJson(`${rig.url}/api/orchestrator/failover`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'X-MachineRoom-Lane': rig.run.ticket },
+    body: JSON.stringify({ lane: 'backup', startedAt }),
+  })).status).toBe(200)
+  return { log, lock, name, startedAt, meta }
+}
+
 describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () => {
   const CLI_WAIT_MS = slowMs(30000)
   const CONTINUATION_WAIT_MS = slowMs(45000)
+
+  it.each(['owner stop', 'interrupt'])('records a live backup once during an %s and wakes its sub', async (action) => {
+    const rig = await makeRetryRig({
+      extraLanes: FAILOVER_LANES,
+      starter: 'frontend',
+      ladder: { subs: [{ id: 'frontend', name: 'Frontend', harness: 'claude', model: 'sonnet', lanes: ['opencode', 'backup'], scope: ['src/**'], setBy: 'owner' }] },
+      orchestratorHarnessAvailable: () => true,
+      orchestratorSpawn: () => {
+        const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() })
+        queueMicrotask(() => {
+          child.emit('spawn')
+          child.stdout.end(`${JSON.stringify({ type: 'result', subtype: 'success', result: 'NO_REPORT' })}\n`)
+          child.emit('close', 0)
+        })
+        return child
+      },
+      stopOptions: ({ run, args }) => ({
+        kill: () => {
+          expect(args[1]).toBe('backup')
+          rmSync(join(rig.runs, 'opencode.lock'), { force: true })
+          run.child.emit('close', null)
+          return true
+        },
+      }),
+    })
+    rig.saveFirst()
+    const backup = await publishBackup(rig, { starter: 'frontend' })
+    await waitFor(() => fsHooks.source.openRuns().some((run) => run.name === backup.name), { what: 'the live backup' })
+
+    const selected = { lane: 'backup', startedAt: backup.startedAt }
+    if (action === 'owner stop') {
+      expect((await pagePost(rig.url, '/api/control/runs/stop', { ...selected, confirmed: true })).status).toBe(200)
+    } else {
+      expect((await pagePost(rig.url, '/api/orchestrator/messages', {
+        to: 'lane:backup', text: 'Keep working on the backup.', startedAt: selected.startedAt,
+      })).status).toBe(202)
+      const continuation = await waitFor(() => rig.launches[1], { what: 'the backup continuation' })
+      expect(continuation.args[0]).toBe('backup')
+      expect(continuation.args[continuation.args.indexOf('--continue-from') + 1]).toBe(backup.name)
+      expect((await pagePost(rig.url, '/api/orchestrator/messages', {
+        to: 'lane:backup', text: 'For the continuation.', startedAt: continuation.startedAt, interrupt: false,
+      })).status).toBe(202)
+    }
+    const records = readRecords(rig.runs).filter((record) => record.lane === 'backup')
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      ...backup.meta, log: backup.log, killed: true, exitCode: 1,
+      note: action === 'interrupt' ? 'interrupted' : 'stopped by the owner',
+    })
+    const sub = rig.bridge.orchestrators().find('frontend')
+    const completion = `Run ${backup.name} on lane backup ended: failed.`
+    await waitFor(() => sub.answer().messages.some((message) => message.text.startsWith(completion)), { what: 'the sub completion wake' })
+  })
+
+  it('refuses a stale backup message and interrupts the next primary queue task', async () => {
+    const rig = await makeRetryRig({ extraLanes: FAILOVER_LANES, queue: true })
+    rig.saveFirst()
+    const backup = await publishBackup(rig, { logReady: false })
+    fsHooks.hideOpenRuns = true
+    let waiting = false
+    fsHooks.onOpenRuns = () => { waiting = true }
+    const message = (lane, text) => pagePost(rig.url, '/api/orchestrator/messages', { to: `lane:${lane}`, text })
+    expect((await message('backup', 'For the live backup.')).status).toBe(202)
+    await waitFor(() => waiting, { what: 'the backup interrupt to wait for its log' })
+
+    rmSync(backup.lock)
+    const primary = rig.publishRetry()
+    expect((await message('backup', 'The backup is finished.')).status).toBe(409)
+    expect((await message('opencode', 'For the next task.')).status).toBe(202)
+    const continuation = await waitFor(() => rig.launches[1], { timeoutMs: 3000, what: 'the primary continuation' })
+    expect(continuation.args[0]).toBe('opencode')
+    expect(continuation.args[continuation.args.indexOf('--continue-from') + 1]).toBe(primary.name)
+    expect(rig.stops).toEqual([basename(primary.log)])
+    const prompt = readFileSync(join(rig.runs, `${primary.name}.interrupt.txt`), 'utf8')
+    expect(prompt).toContain('For the next task.')
+    expect(prompt).not.toContain('The backup is finished.')
+  })
   it('keeps a deferred message in its ended dispatch when a newer dispatch is running', async () => {
     const rig = await makeRetryRig()
     const registry = rig.bridge.orchestrators()
