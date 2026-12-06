@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Report the attempt on the first successful stop kill, keep cleanup warnings, and keep naturally ended runs from restarting on an interrupt (P927).
 - Update `COMMANDS.md` and `LIVE.md` for Docs Audit 11: stop start matching, stop route answers, stop report line and ticket copies (P926).
 - Copy laneTicketsFor entries so callers cannot mutate the bridge's tickets, and test that a pre-log refusal during a stop or interrupt wakes the starter orchestrator once (P922).
 - A stop that finds the lock gone after its process list treats the run as ended, not as a different or newer run, and a failure before the log during a stop that was not carried out wakes its starter again (review 105 Medium Findings 1 and 2).

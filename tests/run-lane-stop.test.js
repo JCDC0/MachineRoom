@@ -948,11 +948,11 @@ describe('stopLane creation time rules', () => {
     }
   })
 
-  it('treats a process that is gone by the time the kill runs as stopped', () => {
+  it('reports an ended run when the harness and runner exit before either kill lands', () => {
     const { runs, env } = setup('mr-stop-gone-')
     const lockPath = join(runs, 'fake.lock')
     const worktreePath = 'C:\\fake\\worktree'
-    writeFileSync(lockPath, laneLockText({ pid: 100, child: 200, folder: worktreePath }))
+    writeFileSync(lockPath, laneLockText({ pid: 100, child: 200, folder: worktreePath, log: 'run.log' }))
     const killed = []
     const lines = []
     const log = console.log
@@ -960,6 +960,7 @@ describe('stopLane creation time rules', () => {
     try {
       withEnv(env, () => {
         const code = stopLane('fake', {
+          report: true,
           platform: 'win32',
           stat: () => ({ mtimeMs: 10000 }),
           list: () => [
@@ -970,6 +971,7 @@ describe('stopLane creation time rules', () => {
           ],
           kill: ({ pid }) => {
             killed.push(pid)
+            if (pid === 200) rmSync(lockPath, { force: true })
             return false
           },
           alive: () => false,
@@ -977,8 +979,10 @@ describe('stopLane creation time rules', () => {
         expect(code).toBe(0)
       })
       expect(killed).toEqual([200, 100, 300, 400])
-      expect(lines).toContain('stopped: 200 (the harness)')
-      expect(lines).toContain('stopped: 100 (the run)')
+      expect(lines).toContain('already ended: 200 (the harness)')
+      expect(lines).toContain('already ended: 100 (the run)')
+      expect(lines).toContain('Nothing was running for the fake lane.')
+      expect(lines.filter((line) => line.startsWith('lane stop result: '))).toEqual(['lane stop result: {"ended":true}'])
       expect(lines).toContain('leftover: stopped 300')
       expect(lines).toContain('leftover: stopped 400')
       expect(existsSync(lockPath)).toBe(false)
@@ -1218,7 +1222,7 @@ describe('stopLane creation time rules', () => {
     }
   })
 
-  function runStopWithLists({ prefix, lockFields, lists }) {
+  function runStopWithLists({ prefix, lockFields, lists, aliveAfterListFailure }) {
     const { runs, env } = setup(prefix)
     const lockPath = join(runs, 'fake.lock')
     writeFileSync(lockPath, laneLockText(lockFields))
@@ -1231,6 +1235,7 @@ describe('stopLane creation time rules', () => {
       const code = withEnv(env, () =>
         stopLane('fake', {
           platform: 'win32',
+          report: true,
           stat: () => ({ mtimeMs: 10000 }),
           list: () => {
             const index = Math.min(listCalls, lists.length - 1)
@@ -1241,7 +1246,7 @@ describe('stopLane creation time rules', () => {
             killed.push(pid)
             return true
           },
-          alive: fakeAlive(() => lists[Math.min(Math.max(listCalls - 1, 0), lists.length - 1)], killed),
+          alive: aliveAfterListFailure ?? fakeAlive(() => lists[Math.min(Math.max(listCalls - 1, 0), lists.length - 1)], killed),
         }),
       )
       return { code, killed, lines, listCalls, lockPath }
@@ -1249,6 +1254,34 @@ describe('stopLane creation time rules', () => {
       console.log = log
     }
   }
+
+  it('reports the first kill before a failed second list leaves a descendant unverified', () => {
+    const startedAt = '2026-12-06T08:00:00.000Z'
+    const { code, killed, lines, listCalls, lockPath } = runStopWithLists({
+      prefix: 'mr-stop-failed-list-',
+      lockFields: { pid: 100, child: 200, log: 'run.log', startedAt },
+      lists: [
+        [
+          { pid: 100, ppid: 1, created: 9000 },
+          { pid: 200, ppid: 100, created: 9500 },
+          { pid: 300, ppid: 200, created: 9600 },
+        ],
+        [],
+      ],
+      aliveAfterListFailure: (pid) => pid === 300,
+    })
+    expect(code).toBe(1)
+    expect(killed).toEqual([200, 100])
+    expect(listCalls).toBe(2)
+    expect(lines).toEqual([
+      `lane stop result: ${JSON.stringify({ log: 'run.log', startedAt })}`,
+      'stopped: 200 (the harness)',
+      'stopped: 100 (the run)',
+      'leftover: could not verify 300',
+      'kept the fake lock: 1 process could not be stopped, so the lane stays busy',
+    ])
+    expect(existsSync(lockPath)).toBe(true)
+  })
 
   it('does not kill a descendant whose pid is reused by a newer process and removes the lock', () => {
     const { code, killed, lines, listCalls, lockPath } = runStopWithLists({

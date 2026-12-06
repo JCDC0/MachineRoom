@@ -528,6 +528,114 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(rig.launches).toHaveLength(1)
   })
 
+  it.each(['owner stop', 'interrupt'])('keeps the completed run when it exits during an %s', async (action) => {
+    const killed = []
+    let saved
+    const rig = await makeRetryRig({
+      stopOptions: ({ run, lock }) => {
+        const harness = run.pid + 100
+        writeFileSync(lock, JSON.stringify({ ...JSON.parse(readFileSync(lock, 'utf8')), child: harness }))
+        return {
+          list: () => [{ pid: run.pid, ppid: 0 }, { pid: harness, ppid: run.pid }],
+          kill: ({ pid }) => {
+            killed.push(pid)
+            if (pid === harness) {
+              saved = { lane: 'opencode', log: run.first.log, startedAt: run.startedAt, exitCode: 0, killed: false }
+              appendFileSync(join(dirname(lock), 'runs.jsonl'), `${JSON.stringify(saved)}\n`)
+              rmSync(lock)
+            } else if (action === 'interrupt') {
+              run.child.emit('close', 0)
+            }
+            return false
+          },
+          alive: () => false,
+        }
+      },
+    })
+    if (action === 'owner stop') {
+      const stopped = await pagePost(rig.url, '/api/control/runs/stop', {
+        lane: 'opencode', startedAt: rig.run.startedAt, confirmed: true,
+      })
+      expect(stopped).toMatchObject({ status: 409, body: { error: 'No run is running on opencode.' } })
+      rig.run.child.emit('close', 0)
+    } else {
+      const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
+        to: 'lane:opencode', text: 'Leave this queued.', startedAt: rig.run.startedAt,
+      })
+      expect(sent.status).toBe(202)
+      await waitFor(() => killed.length === 2, { what: 'both kill calls' })
+    }
+    expect(killed).toEqual([rig.run.pid + 100, rig.run.pid])
+    expect(readRecords(rig.runs)).toEqual([saved])
+    expect(rig.launches).toHaveLength(1)
+    expect(interruptFiles(rig.runs)).toEqual([])
+  })
+
+  it.each([
+    ['owner stop', 'list failure'],
+    ['interrupt', 'list failure'],
+    ['interrupt', 'deadline'],
+  ])('keeps the %s after a cleanup %s', async (action, cleanup) => {
+    let expireStop
+    if (cleanup === 'deadline') {
+      const schedule = globalThis.setTimeout
+      vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+        if (delay === 15000) expireStop = callback
+        return schedule(callback, delay, ...args)
+      })
+    }
+    const killed = []
+    let lists = 0
+    const rig = await makeRetryRig({
+      stopOptions: ({ run, lock }) => {
+        const harness = run.pid + 100
+        const descendant = harness + 1
+        writeFileSync(lock, JSON.stringify({ ...JSON.parse(readFileSync(lock, 'utf8')), child: harness }))
+        return {
+          list: () => {
+            lists += 1
+            if (lists === 1) return [
+              { pid: run.pid, ppid: 0 },
+              { pid: harness, ppid: run.pid },
+              { pid: descendant, ppid: harness },
+            ]
+            if (cleanup === 'deadline') expireStop()
+            return []
+          },
+          kill: ({ pid }) => {
+            killed.push(pid)
+            if (pid === run.pid) run.child.emit('close', null)
+            return true
+          },
+          alive: (pid) => pid === descendant,
+        }
+      },
+    })
+    if (action === 'owner stop') {
+      const stopped = await pagePost(rig.url, '/api/control/runs/stop', {
+        lane: 'opencode', startedAt: rig.run.startedAt, confirmed: true,
+      })
+      expect(stopped.status).toBe(200)
+      expect(stopped.body.output).toContain(`leftover: could not verify ${rig.run.pid + 101}`)
+      expect(stopped.body.output).not.toContain('lane stop result:')
+    } else {
+      const message = 'Continue after cleanup stalls.'
+      const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
+        to: 'lane:opencode', text: message, startedAt: rig.run.startedAt,
+      })
+      expect(sent.status).toBe(202)
+      const continuation = await waitFor(() => rig.launches[1], { what: 'the continuation after cleanup' })
+      expect(continuation.args[continuation.args.indexOf('--continue-from') + 1]).toBe(rig.run.first.name)
+      expect(readFileSync(join(rig.runs, `${rig.run.first.name}.interrupt.txt`), 'utf8')).toContain(message)
+    }
+    expect(lists).toBe(2)
+    expect(rig.stopCount()).toBe(1)
+    expect(killed).toEqual([rig.run.pid + 100, rig.run.pid])
+    expect(readRecords(rig.runs)).toMatchObject([
+      { log: rig.run.first.log, startedAt: rig.run.startedAt, killed: true, note: action === 'interrupt' ? 'interrupted' : 'stopped by the owner' },
+    ])
+  })
+
   async function makeRefusalWakeRig() {
     const orchestratorCalls = []
     const rig = await makeRetryRig({

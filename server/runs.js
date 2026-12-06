@@ -1690,15 +1690,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       child.stderr?.on('data', (chunk) => {
         stderr += chunk.toString('utf8')
       })
-      timer = setTimeout(() => {
-        killTree(child)
-        finishStop({ ok: false, status: 500, error: 'Stopping that run took too long.', output: '' })
-      }, STOP_TIMEOUT_MS)
-      timer.unref?.()
-      child.on('error', () => {
-        finishStop({ ok: false, status: 500, error: 'The bridge could not stop that run.', output: '' })
-      })
-      child.on('close', (code) => {
+      const readStopResult = (code, problem = '') => {
+        if (settled) return
         const prefix = 'lane stop result: '
         let attempt
         const lines = stdout.trim().split(/\r?\n/).filter((line) => {
@@ -1707,6 +1700,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
           return false
         })
         const output = [lines.join('\n'), stderr.trim()].filter(Boolean).join('\n')
+        if (typeof attempt?.log === 'string' || attempt?.ended === true) {
+          finishStop({ ok: true, output: [output, problem].filter(Boolean).join('\n'), attempt })
+          return
+        }
         if (code === 0 && (attempt !== undefined || runnerCommand)) {
           finishStop({ ok: true, output, attempt })
           return
@@ -1715,8 +1712,17 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
           finishStop({ ok: false, status: 409, error: STOP_MISMATCH_PROBLEM, output })
           return
         }
-        finishStop({ ok: false, status: 500, error: output || 'The bridge could not stop that run.', output })
+        finishStop({ ok: false, status: 500, error: problem || output || 'The bridge could not stop that run.', output })
+      }
+      timer = setTimeout(() => {
+        readStopResult(null, 'Stopping that run took too long.')
+        killTree(child)
+      }, STOP_TIMEOUT_MS)
+      timer.unref?.()
+      child.on('error', () => {
+        readStopResult(null, 'The bridge could not stop that run.')
       })
+      child.on('close', (code) => readStopResult(code))
     })
   }
 
@@ -1803,7 +1809,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       }
     }
     const endedResult = () => ({ ok: false, status: 409, error: `No run is running on ${targetLane}.`, output: '' })
-    if (!result.ok || (result.attempt === null && (!item || item.closed))) {
+    const ended = result.attempt?.ended === true || (result.attempt === null && (!item || item.closed))
+    if (!result.ok || ended) {
       releaseUnstopped()
       return result.ok ? endedResult() : result
     }
