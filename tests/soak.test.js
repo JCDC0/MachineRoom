@@ -104,6 +104,7 @@ describe('a long live session', () => {
       },
     })
     for (let guard = 0; guard < 1000 && !statuses.includes('finished'); guard += 1) vi.advanceTimersByTime(10000)
+    vi.useRealTimers()
 
     expect(statuses.at(-1)).toBe('finished')
     expect(ends).toBe(COPIES * runsPerCopy)
@@ -135,6 +136,12 @@ describe('a long live session', () => {
   })
 
   it('keeps the last 500 frames in the bridge history however many lines a lane writes', async () => {
+    const deadline = Date.now() + 70000
+    const remaining = (what) => {
+      const left = deadline - Date.now()
+      if (left <= 0) throw new Error(`Timed out before ${what}.`)
+      return left
+    }
     const runs = makeTempDir('mr-soak-runs-')
     const log = join(runs, 'opencode-Y1-20261024-120000.log')
     const lines = Array.from({ length: HISTORY_LIMIT + 30 }, (_, index) =>
@@ -150,8 +157,8 @@ describe('a long live session', () => {
     const loop = await startLaneBridge({ runsDir: runs, lanesSource: { quietMs: 200 } })
     try {
       const ended = (seen) => seen.at(-1)?.type === 'heartbeat.run.status' && seen.at(-1).payload?.status === 'succeeded'
-      await readFrames(loop.url, ended, { timeoutMs: 60000 })
-      const kept = await readFrames(loop.url, ended, { timeoutMs: 60000 })
+      await readFrames(loop.url, ended, { timeoutMs: remaining('the initial run end') })
+      const kept = await readFrames(loop.url, ended, { timeoutMs: remaining('the bridge history frames') })
       expect(kept).toHaveLength(HISTORY_LIMIT)
       expect(kept.at(-1).payload.status).toBe('succeeded')
     } finally {
