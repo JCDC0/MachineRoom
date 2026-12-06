@@ -24,6 +24,23 @@ function makeRig() {
   const runs = join(base, 'runs')
   mkdirSync(runs)
   const calls = []
+  const waiters = []
+  function waitForCall(timeoutMs = 10000) {
+    if (calls.length > 0) return Promise.resolve(calls[0])
+    let timer = null
+    return new Promise((resolve, reject) => {
+      const settle = (call) => {
+        clearTimeout(timer)
+        resolve(call)
+      }
+      timer = setTimeout(() => {
+        const at = waiters.indexOf(settle)
+        if (at !== -1) waiters.splice(at, 1)
+        reject(new Error('Timed out waiting for the first turn spawn.'))
+      }, timeoutMs)
+      waiters.push(settle)
+    })
+  }
   const lanes = {
     orchestrator: {
       name: 'Orchestrator',
@@ -42,11 +59,13 @@ function makeRig() {
     lanes,
     harnessAvailable: () => true,
     spawn: (file, args, options) => {
-      calls.push({ file, args })
+      const call = { file, args }
+      calls.push(call)
+      while (waiters.length > 0) waiters.shift()(call)
       return spawn(process.execPath, ['-e', ''], options)
     },
   })
-  const rig = { base, runs, calls, orchestrators }
+  const rig = { base, runs, calls, orchestrators, waitForCall }
   rigs.push(rig)
   return rig
 }
@@ -71,12 +90,11 @@ function saveLadder(rig, subs) {
 
 async function firstTurn(rig, id) {
   const instance = rig.orchestrators.find(id)
+  const called = rig.waitForCall()
   expect(instance.send({ text: 'Work', confirmed: true }).status).toBe(202)
-  for (let index = 0; index < 200 && rig.calls.length === 0; index += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
+  const call = await called
   expect(rig.calls).toHaveLength(1)
-  return rig.calls[0]
+  return call
 }
 
 describe('a sub orchestrator takes the effort of its ladder entry', () => {

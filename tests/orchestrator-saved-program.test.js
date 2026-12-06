@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { COMPACT_RUNNING_PROBLEM } from '../server/orchestrator.js'
 import { availableHarnesses, createOrchestrators } from '../server/orchestrators.js'
+import { waitFor } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
 const rigs = []
@@ -28,10 +29,6 @@ afterEach(() => {
   }
 })
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 function makeRig({ lanes = OPENCODE_LANE, hold = false } = {}) {
   const base = makeTempDir('mr-saved-program-')
   const runs = join(base, 'runs')
@@ -40,17 +37,36 @@ function makeRig({ lanes = OPENCODE_LANE, hold = false } = {}) {
   const holdScript = join(base, 'hold.mjs')
   writeFileSync(holdScript, `${HOLD}\n`)
   const calls = []
+  const waiters = []
+  function waitForCall(timeoutMs = 10000) {
+    if (calls.length > 0) return Promise.resolve(calls[0])
+    let timer = null
+    return new Promise((resolve, reject) => {
+      const settle = (call) => {
+        clearTimeout(timer)
+        resolve(call)
+      }
+      timer = setTimeout(() => {
+        const at = waiters.indexOf(settle)
+        if (at !== -1) waiters.splice(at, 1)
+        reject(new Error('Timed out waiting for the first turn spawn.'))
+      }, timeoutMs)
+      waiters.push(settle)
+    })
+  }
   const orchestrators = createOrchestrators({
     projectRoot: base,
     runsFolder: runs,
     lanes,
     harnessAvailable: () => true,
     spawn: (file, args, options) => {
-      calls.push({ file, args })
+      const call = { file, args }
+      calls.push(call)
+      while (waiters.length > 0) waiters.shift()(call)
       return hold ? spawn(process.execPath, [holdScript, release], options) : spawn(process.execPath, ['-e', ''], options)
     },
   })
-  const rig = { base, runs, release, calls, orchestrators }
+  const rig = { base, runs, release, calls, orchestrators, waitForCall }
   rigs.push(rig)
   return rig
 }
@@ -96,12 +112,11 @@ function saveLadder(rig, subs) {
 async function firstTurn(rig, id = 'orchestrator') {
   const instance = rig.orchestrators.find(id)
   expect(instance).not.toBeNull()
+  const called = rig.waitForCall()
   expect(instance.send({ text: 'Work', confirmed: true }).status).toBe(202)
-  for (let index = 0; index < 300 && rig.calls.length === 0; index += 1) {
-    await sleep(10)
-  }
+  const call = await called
   expect(rig.calls).toHaveLength(1)
-  return rig.calls[0]
+  return call
 }
 
 describe('a saved harness program starts chat and subs', () => {
@@ -197,9 +212,11 @@ describe('an effort-only ladder save reaches the live sub', () => {
     expect(saveLadder(rig, [codexSub('high')]).status).toBe(200)
     const instance = rig.orchestrators.find('codex-sub')
     expect(instance.send({ text: 'Work', confirmed: true }).status).toBe(202)
-    for (let index = 0; index < 300 && instance.answer().state !== 'working'; index += 1) {
-      await sleep(10)
-    }
+    await waitFor(() => instance.answer().state === 'working', {
+      timeoutMs: 6000,
+      everyMs: 10,
+      what: 'the sub to start working',
+    })
     expect(instance.answer().state).toBe('working')
 
     const refused = saveLadder(rig, [codexSub('low')])
@@ -210,9 +227,11 @@ describe('an effort-only ladder save reaches the live sub', () => {
     expect(rig.orchestrators.getLadder().subs.find((sub) => sub.id === 'codex-sub').effort).toBe('high')
 
     writeFileSync(rig.release, 'go')
-    for (let index = 0; index < 500 && instance.answer().state !== 'idle'; index += 1) {
-      await sleep(10)
-    }
+    await waitFor(() => instance.answer().state === 'idle', {
+      timeoutMs: 8000,
+      everyMs: 10,
+      what: 'the sub to return to idle',
+    })
     expect(instance.answer().state).toBe('idle')
   })
 })

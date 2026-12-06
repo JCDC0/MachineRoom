@@ -71,18 +71,31 @@ describe('readTree without git', () => {
 
   it('walks the disk without waiting when git says the folder is not a work tree', async () => {
     const dir = makeTempDir('mr-tree-')
+    let releaseDeleted = null
+    let deletedSettled = false
+    let timer = null
     try {
       writeFileSync(join(dir, 'kept.txt'), 'x')
-      const startedAt = Date.now()
-      const { files } = await readTree(dir, {
+      const deletedPromise = new Promise((settle) => {
+        releaseDeleted = () => {
+          deletedSettled = true
+          settle([])
+        }
+      })
+      const treePromise = readTree(dir, {
         gitList: () => Promise.resolve(null),
-        gitDeleted: () => new Promise((settle) => setTimeout(() => settle([]), 500)),
+        gitDeleted: () => deletedPromise,
         gitWorkTree: () => Promise.resolve(false),
       })
-      const elapsed = Date.now() - startedAt
-      expect(elapsed).toBeLessThan(100)
+      const boundPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Timed out waiting for the disk tree fallback.')), 10000)
+      })
+      const { files } = await Promise.race([treePromise, boundPromise])
+      expect(deletedSettled).toBe(false)
       expect(files).toEqual(['kept.txt'])
     } finally {
+      if (timer !== null) clearTimeout(timer)
+      releaseDeleted?.()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })

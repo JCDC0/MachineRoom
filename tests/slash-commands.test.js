@@ -23,6 +23,7 @@ import {
   nextCommandIndex,
   parseRoomCommand,
 } from '../src/ui/slashCommands.js'
+import { waitFor } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
 const cleanups = []
@@ -577,12 +578,8 @@ describe('the seat slash commands on the server', () => {
       }
     }
 
-    async function waitFor(check, label) {
-      for (let tries = 0; tries < 400; tries += 1) {
-        if (check()) return
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      }
-      throw new Error(`Timed out waiting for ${label}`)
+    function waitForTurn(check, what) {
+      return waitFor(check, { timeoutMs: 5000, everyMs: 10, what })
     }
 
     function chatRig(harness) {
@@ -613,14 +610,14 @@ describe('the seat slash commands on the server', () => {
       expect(captured).toHaveLength(0)
 
       instance.send({ text: 'Hello now', confirmed: true })
-      await waitFor(() => captured.length === 1, 'the first turn to start')
+      await waitForTurn(() => captured.length === 1, 'the first turn to start')
       const firstPrompt = captured[0].args.at(-1)
       expect(firstPrompt).not.toContain(seats.body.reply)
       expect(firstPrompt).not.toContain('turned on')
-      await waitFor(() => instance.answer().state === 'idle' && instance.answer().messages.length === 3, 'the first turn to end')
+      await waitForTurn(() => instance.answer().state === 'idle' && instance.answer().messages.length === 3, 'the first turn to end')
 
       instance.send({ text: 'Second now', confirmed: true })
-      await waitFor(() => captured.length === 2, 'the second turn to start')
+      await waitForTurn(() => captured.length === 2, 'the second turn to start')
       const secondPrompt = captured[1].args.at(-1)
       expect(secondPrompt).toContain('Owner: Hello now')
       expect(secondPrompt).toContain('Orchestrator: ok')
@@ -635,7 +632,7 @@ describe('the seat slash commands on the server', () => {
       expect(captured).toHaveLength(0)
 
       instance.send({ text: 'First task', confirmed: true })
-      await waitFor(() => captured.length === 1 && instance.answer().state === 'idle' && instance.answer().messages.length === 3, 'the turn to end')
+      await waitForTurn(() => captured.length === 1 && instance.answer().state === 'idle' && instance.answer().messages.length === 3, 'the turn to end')
 
       const messages = instance.answer().messages
       expect(messages[0]).toMatchObject({ from: 'room', chatOnly: true })
@@ -643,7 +640,7 @@ describe('the seat slash commands on the server', () => {
       expect(branched.status).toBe(200)
 
       instance.send({ text: 'Carry on', confirmed: true })
-      await waitFor(() => captured.length === 2, 'the branch turn to start')
+      await waitForTurn(() => captured.length === 2, 'the branch turn to start')
       const prompt = captured[1].args[captured[1].args.indexOf('-p') + 1]
       expect(prompt).toContain('Earlier messages in this conversation, quoted:')
       expect(prompt).toContain('> Owner: First task')
@@ -812,9 +809,11 @@ describe('the seat slash commands on the server', () => {
     writeSeats(seatsFileFor(project, runs), { rings: [3, 4], grants: {} })
 
     await registry.message({ text: 'First task', confirmed: true }, true)
-    for (let i = 0; i < 40 && registry.main.answer().state === 'working'; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
+    await waitFor(() => registry.main.answer().state === 'idle', {
+      timeoutMs: 10000,
+      everyMs: 10,
+      what: 'the first turn to finish',
+    })
     expect(captured).toHaveLength(1)
     expect(registry.main.answer().state).toBe('idle')
 
