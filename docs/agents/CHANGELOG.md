@@ -4,7 +4,6 @@
 
 - Replace the wall-time and short first-turn polling waits in the tree, slash command, sub effort and saved program tests with controlled completion signals and bounded waits (P908).
 - Keep frame and startup waits inside their test timeouts in `tests/lanes-source.test.js`, `tests/machine-up.test.js` and `tests/soak.test.js` (P910).
-
 - Make lock deadline, held tail and check timeout tests independent of machine speed (P909).
 - Document Family Tree mode edits across harness switches, mode write ordering and retry, and Save confirmation rechecks in ROOM.md and GUIDE.md (P906).
 - Keep readiness retries interruptible with the original run start time (P901).
