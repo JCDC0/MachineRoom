@@ -16,6 +16,7 @@ import { branchFor, briefFileList, parseBriefs } from '../src/briefs/briefs.js'
 import { harnessByKey } from '../src/harnesses/index.js'
 import { appendRunRecord, printCommand, prepareWorktree, printedRunsFolder, projectLockName, resolveBatchShim, runnerCommitVersion, sessionStartedBy, startLane, takeProjectLock, worktreePlan } from '../scripts/run-lane.mjs'
 import { makeTempDir } from './helpers/tempRoot.js'
+import { waitFor } from './helpers/bridge.js'
 
 const lanes = JSON.parse(readFileSync(new URL('../docs/agents/lanes.json', import.meta.url), 'utf8'))
 const env = { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local', APPDATA: 'C:\\Users\\me\\AppData\\Roaming' }
@@ -3533,36 +3534,27 @@ describe('run-lane session attribution', () => {
     const usagePath = join(folder, `${name}.usage.json`)
     const script = join(folder, 'fake-harness.mjs')
     const hermesHome = join(folder, 'hermes')
+    const release = join(folder, 'release')
+    const ready = join(folder, 'ready')
     mkdirSync(hermesHome)
     writeFileSync(script, [
-      "import { readFileSync, writeFileSync } from 'node:fs'",
+      "import { existsSync, readFileSync, watch, writeFileSync } from 'node:fs'",
       "import { join } from 'node:path'",
       "import { DatabaseSync } from 'node:sqlite'",
       'let db',
       ...output,
       `const file = ${JSON.stringify(metaPath)}`,
-      'for (let attempt = 0; attempt < 300; attempt += 1) {',
-      "  const meta = JSON.parse(readFileSync(file, 'utf8'))",
+      `await new Promise((resolve) => { const check = () => { if (existsSync(${JSON.stringify(release)})) { watcher.close(); resolve() } }; const watcher = watch(${JSON.stringify(folder)}, check); writeFileSync(${JSON.stringify(ready)}, ''); check() })`,
+      "const meta = JSON.parse(readFileSync(file, 'utf8'))",
       ...(output === walOutput ? [
-        `  if (meta.tentativeSessionId === '${databaseSession}') {`,
-        '    await new Promise((done) => setTimeout(done, 1100))',
-        "    const live = JSON.parse(readFileSync(file, 'utf8'))",
-        `    if (live.sessionId || live.tentativeSessionId !== '${databaseSession}') process.exit(1)`,
-        ...(usage ? [`    writeFileSync(${JSON.stringify(usagePath)}, JSON.stringify({ session_id: 'usage-session' }))`] : []),
-        "    console.log('The database candidate is tentative.')",
-        '    db.close()',
-        '    process.exit(0)',
-        '  }',
+        `if (meta.sessionId || meta.tentativeSessionId !== '${databaseSession}') process.exit(1)`,
+        ...(usage ? [`writeFileSync(${JSON.stringify(usagePath)}, JSON.stringify({ session_id: 'usage-session' }))`] : []),
+        "console.log('The database candidate is tentative.')",
+        'db.close()',
       ] : [
-        '  if (meta.sessionId) {',
-        "    console.log('The sidecar has the session id.')",
-        '    process.exit(0)',
-        '  }',
+        'if (!meta.sessionId) process.exit(1)',
+        "console.log('The sidecar has the session id.')",
       ]),
-      '  await new Promise((done) => setTimeout(done, 50))',
-      '}',
-      'db?.close()',
-      'process.exit(1)',
       '',
     ].join('\n'))
     const command = vi.spyOn(harnessByKey[harness], 'command').mockReturnValue({
@@ -3573,14 +3565,32 @@ describe('run-lane session attribution', () => {
     if (rename) syncBuiltinESMExports()
     vi.stubEnv('MACHINEROOM_RUNS', folder)
     vi.stubEnv('HERMES_HOME', hermesHome)
+    const interval = vi.spyOn(globalThis, 'setInterval')
+    let run
     try {
       const lane = { name: harness, worktree: folder, cli: { harness, bin: process.execPath } }
       const logPath = join(folder, `${name}.log`)
-      const result = await startLane({
+      run = startLane({
         options: { lane: harness, minutes: 1 },
         lane, lanes: { [harness]: lane }, wanted: [], prompt, name, logPath,
         project: folder, task: prompt, usageFile: usagePath,
       })
+      await waitFor(() => {
+        if (!existsSync(ready) || !existsSync(metaPath)) return false
+        const meta = JSON.parse(readFileSync(metaPath, 'utf8'))
+        return output === walOutput ? meta.tentativeSessionId === databaseSession : meta.sessionId
+      }, { timeoutMs: 10000, what: 'the session id and harness readiness' })
+      if (output === walOutput) {
+        const refresh = interval.mock.calls.find(([, ms]) => ms === 500)?.[0]
+        expect(refresh).toBeTypeOf('function')
+        refresh()
+        const live = JSON.parse(readFileSync(metaPath, 'utf8'))
+        expect(live.sessionId).toBeUndefined()
+        expect(live.tentativeSessionId).toBe(databaseSession)
+      }
+      interval.mockRestore()
+      writeFileSync(release, '')
+      const result = await run
       const meta = JSON.parse(readFileSync(metaPath, 'utf8'))
       expect(result.code).toBe(0)
       expect(meta.harness).toBe(harness)
@@ -3592,6 +3602,8 @@ describe('run-lane session attribution', () => {
       if (builtin) expect(builtin.mock.calls.filter(([name]) => name === 'node:sqlite')).toHaveLength(1)
       if (rename) expect(rename.mock.calls.filter(([, to]) => to === metaPath)).toHaveLength(2)
     } finally {
+      interval.mockRestore()
+      if (run) { writeFileSync(release, ''); await run }
       builtin?.mockRestore()
       if (rename) {
         rename.mockRestore()
@@ -3608,10 +3620,12 @@ describe('run-lane session attribution', () => {
     const name = 'hermes-tentative-run'
     const hermesHome = join(folder, 'hermes')
     const script = join(folder, 'fake-harness.mjs')
+    const release = join(folder, 'release')
+    const ready = join(folder, 'ready')
     mkdirSync(hermesHome)
     writeFileSync(script, [
       "import { join } from 'node:path'",
-      "import { readFileSync } from 'node:fs'",
+      "import { existsSync, readFileSync, watch, writeFileSync } from 'node:fs'",
       "import { DatabaseSync } from 'node:sqlite'",
       "const db = new DatabaseSync(join(process.env.HERMES_HOME, 'state.db'))",
       "db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0')",
@@ -3619,10 +3633,7 @@ describe('run-lane session attribution', () => {
       "const add = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)')",
       "add.run('unrelated-session', process.cwd(), Date.now() / 1000, null)",
       `const file = ${JSON.stringify(join(folder, `${name}.meta.json`))}`,
-      'for (let attempt = 0; attempt < 300; attempt += 1) {',
-      "  if (JSON.parse(readFileSync(file, 'utf8')).tentativeSessionId === 'unrelated-session') break",
-      '  await new Promise((done) => setTimeout(done, 50))',
-      '}',
+      `await new Promise((resolve) => { const check = () => { if (existsSync(${JSON.stringify(release)})) { watcher.close(); resolve() } }; const watcher = watch(${JSON.stringify(folder)}, check); writeFileSync(${JSON.stringify(ready)}, ''); check() })`,
       "const meta = JSON.parse(readFileSync(file, 'utf8'))",
       "if (meta.sessionId || meta.tentativeSessionId !== 'unrelated-session') process.exit(1)",
       ...(replace ? ["db.exec('DELETE FROM sessions')"] : []),
@@ -3632,17 +3643,25 @@ describe('run-lane session attribution', () => {
     const command = vi.spyOn(harnessByKey.hermes, 'command').mockReturnValue({ file: process.execPath, args: [script], cwd: folder })
     vi.stubEnv('MACHINEROOM_RUNS', folder)
     vi.stubEnv('HERMES_HOME', hermesHome)
+    let run
     try {
       const lane = { name: 'hermes', worktree: folder, cli: { harness: 'hermes', bin: process.execPath } }
-      const result = await startLane({
+      run = startLane({
         options: { lane: 'hermes', minutes: 1 }, lane, lanes: { hermes: lane }, wanted: [], prompt, name,
         logPath: join(folder, `${name}.log`), project: folder, task: prompt, usageFile: join(folder, `${name}.usage.json`),
       })
+      await waitFor(() => {
+        const metaPath = join(folder, `${name}.meta.json`)
+        return existsSync(ready) && existsSync(metaPath) && JSON.parse(readFileSync(metaPath, 'utf8')).tentativeSessionId === 'unrelated-session'
+      }, { timeoutMs: 10000, what: 'the tentative session and harness readiness' })
+      writeFileSync(release, '')
+      const result = await run
       expect(result.code).toBe(0)
       const meta = JSON.parse(readFileSync(join(folder, `${name}.meta.json`), 'utf8'))
       expect(meta).not.toHaveProperty('sessionId')
       expect(meta).not.toHaveProperty('tentativeSessionId')
     } finally {
+      if (run) { writeFileSync(release, ''); await run }
       command.mockRestore()
       vi.unstubAllEnvs()
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })

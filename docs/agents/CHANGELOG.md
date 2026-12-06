@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Release the Hermes session test harness after the needed metadata and a controlled polling cycle (P911).
 - Replace the wall-time and short first-turn polling waits in the tree, slash command, sub effort and saved program tests with controlled completion signals and bounded waits (P908).
 - Keep frame and startup waits inside their test timeouts in `tests/lanes-source.test.js`, `tests/machine-up.test.js` and `tests/soak.test.js` (P910).
 - Make lock deadline, held tail and check timeout tests independent of machine speed (P909).
