@@ -53,6 +53,7 @@ const CONVERSATION_LOG_BYTES = 8 * 1024 * 1024
 const LIVE_TOUCH_LIMIT = 50
 const STOP_TIMEOUT_MS = 15 * 1000
 const STOP_SETTLE_MS = 50
+const INTERRUPT_STOP_BACKOFF_MS = [250, 500, 1000]
 export function notGitProblem(project, { queue = false } = {}) {
   return `The project folder ${project} is not a git folder. ${queue ? 'A queue needs one.' : '--worktree needs one.'}`
 }
@@ -2044,6 +2045,33 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     writeFileSync(join(folder, `${runName}.interrupt.txt`), formatInterruptMessage(messages), 'utf8')
   }
 
+  function isRetryableInterruptStop(stopResult) {
+    if (!stopResult || stopResult.ok) return false
+    if (stopResult.status && stopResult.status !== 500) return false
+    const detail = [stopResult.error, stopResult.output].filter(Boolean).join('\n')
+    if (!detail || /is running a different run now/i.test(detail)) return false
+    if (stopResult.error === 'Stopping that run took too long.') return true
+    return /could not see the .+ run in the process list|could not verify |process list|ETIMEDOUT|timed out/i.test(detail)
+  }
+
+  function waitInterruptBackoff(item, delayMs) {
+    if (stopped || item.closed) return Promise.resolve()
+    return new Promise((done) => {
+      let finished = false
+      const settle = () => {
+        if (finished) return
+        finished = true
+        clearTimeout(timer)
+        const index = item.onClose.indexOf(settle)
+        if (index !== -1) item.onClose.splice(index, 1)
+        done()
+      }
+      const timer = setTimeout(settle, delayMs)
+      timer.unref?.()
+      item.onClose.push(settle)
+    })
+  }
+
   async function interruptLane({ lane = '', held = null, startedAt = '', takeUnseen, markSeen } = {}) {
     if (stopped || !held) return false
     const acceptedStart = held.bridgeStartedAt || held.startedAt
@@ -2060,31 +2088,57 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     if (interruptCount >= 3) return false
     const interruptState = { item, cancelled: false }
     activeInterrupts.set(item.ticket, interruptState)
+    const nextLane = lane !== item.entry.lane ? lane : item.entry.lane
+    const canProceed = () =>
+      !stopped &&
+      !item.closed &&
+      !item.stopping &&
+      !item.interrupting &&
+      !interruptState.cancelled &&
+      running.get(item.entry.lane) === item &&
+      (!backup || !running.has(nextLane)) &&
+      !sectorStoppingError(nextLane, item.startedBy) &&
+      !sectorStoppingError(item.entry.lane, item.startedBy)
     try {
-      const selectedName = await waitForRunName(item, lane, stopStartedAt)
-      if (!selectedName || stopped || item.closed || item.stopping || item.interrupting) return false
-      const unseen = typeof takeUnseen === 'function' ? takeUnseen() : []
-      if (!Array.isArray(unseen) || unseen.length === 0) return false
-      const sender = String(unseen[0]?.from ?? '').trim() || 'orchestrator'
-      item.interrupting = true
-      item.stopping = true
-      const stopResult = await stopRunningItem(item, lane, stopStartedAt, join(recordsDir(), `${selectedName}.log`))
-      if (stopped) {
-        dropTicket(item.ticket)
-        return false
-      }
-      const runName = logRunName(stopResult.logPath)
-      if (!stopResult.ok || !runName) {
+      let unseen = []
+      let sender = ''
+      let runName = ''
+      for (let attempt = 0; attempt <= INTERRUPT_STOP_BACKOFF_MS.length; attempt += 1) {
+        if (!canProceed()) return false
+        const selectedName = await waitForRunName(item, lane, stopStartedAt)
+        if (!selectedName || !canProceed()) return false
+        unseen = typeof takeUnseen === 'function' ? takeUnseen() : []
+        if (!Array.isArray(unseen) || unseen.length === 0) return false
+        sender = String(unseen[0]?.from ?? '').trim() || 'orchestrator'
+        item.interrupting = true
+        item.stopping = true
+        const stopResult = await stopRunningItem(item, lane, stopStartedAt, join(recordsDir(), `${selectedName}.log`))
+        if (stopped) {
+          dropTicket(item.ticket)
+          return false
+        }
+        runName = logRunName(stopResult.logPath)
+        if (stopResult.ok && runName) break
         item.stopping = false
         item.interrupting = false
-        if (item.closed) dropTicket(item.ticket)
-        return false
+        if (item.closed) {
+          dropTicket(item.ticket)
+          return false
+        }
+        if (
+          attempt >= INTERRUPT_STOP_BACKOFF_MS.length ||
+          !isRetryableInterruptStop(stopResult) ||
+          !canProceed()
+        ) {
+          return false
+        }
+        await waitInterruptBackoff(item, INTERRUPT_STOP_BACKOFF_MS[attempt])
       }
+      if (!runName) return false
       if (backup && existsSync(join(recordsDir(), `${item.entry.lane}.lock`))) {
         await runStopCommand(item.entry.lane, Boolean(item.project), item.entry.startedAt)
       }
-      const nextLane = lane !== item.entry.lane ? lane : item.entry.lane
-      if (interruptState.cancelled || sectorStoppingError(nextLane, item.startedBy) || running.has(nextLane)) {
+      if (stopped || interruptState.cancelled || sectorStoppingError(nextLane, item.startedBy) || running.has(nextLane)) {
         item.stopping = false
         item.interrupting = false
         if (item.closed) dropTicket(item.ticket)
@@ -2110,6 +2164,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       notify({ topic: 'runs' })
       return true
     } catch {
+      item.stopping = false
+      item.interrupting = false
       if (item.closed) dropTicket(item.ticket)
       return false
     } finally {

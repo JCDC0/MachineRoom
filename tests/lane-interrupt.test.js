@@ -299,12 +299,13 @@ async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness =
   }
 }
 
-async function makeRetryRig() {
+async function makeRetryRig({ stopOptions } = {}) {
   const rig = await makeBridgeRig({ laneReplies: 'interrupt' })
   const lock = join(rig.runs, 'opencode.lock')
   const records = join(rig.runs, 'runs.jsonl')
   const launches = []
   const stops = []
+  let stopCount = 0
   let beforeStop
   function writeAttempt(run, suffix, startedAt) {
     const name = `${run.name}${suffix}`
@@ -332,23 +333,32 @@ async function makeRetryRig() {
     }
     queueMicrotask(() => {
       beforeStop?.()
+      stopCount += 1
       const run = launches.at(-1)
       const env = process.env.MACHINEROOM_RUNS
       process.env.MACHINEROOM_RUNS = rig.runs
       const log = vi.spyOn(console, 'log').mockImplementation((line) => child.stdout.write(`${line}\n`))
       let code
       try {
-        code = stopLane(args[1], {
-          platform: 'linux',
-          startedAt: args[args.indexOf('--started-at') + 1],
-          list: () => [{ pid: run.pid, ppid: 0 }],
-          kill: () => {
-            stops.push(JSON.parse(readFileSync(lock, 'utf8')).log)
-            run.child.emit('close', null)
-            return true
-          },
-          report: options.env.MACHINEROOM_STOP_REPORT === '1',
-        })
+        const extra = typeof stopOptions === 'function' ? stopOptions({ attempt: stopCount, run, lock, child, args }) : null
+        if (typeof extra?.exitCode === 'number') {
+          if (extra.stderr) child.stderr.write(extra.stderr)
+          if (extra.stdout) child.stdout.write(extra.stdout)
+          code = extra.exitCode
+        } else {
+          code = stopLane(args[1], {
+            platform: 'linux',
+            startedAt: args[args.indexOf('--started-at') + 1],
+            list: () => [{ pid: run.pid, ppid: 0 }],
+            kill: () => {
+              stops.push(JSON.parse(readFileSync(lock, 'utf8')).log)
+              run.child.emit('close', null)
+              return true
+            },
+            report: options.env.MACHINEROOM_STOP_REPORT === '1',
+            ...extra,
+          })
+        }
       } catch (error) {
         child.stderr.write(String(error))
         code = 1
@@ -376,6 +386,7 @@ async function makeRetryRig() {
   })}\n`)
   return {
     ...rig, run, dispatch, launches, stops,
+    stopCount: () => stopCount,
     saveFirst,
     publishRetry: () => writeAttempt(run, '-retry', retryStart),
     onStop: (callback) => { beforeStop = callback },
@@ -467,6 +478,116 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       { log: rig.run.first.log, retried: true },
       { log: retry.log, startedAt: retry.startedAt, exitCode: 1 },
     ])
+  })
+
+  it('retries an interrupt stop that fails once like a slow process list and continues the run once', async () => {
+    const rig = await makeRetryRig({
+      stopOptions: ({ attempt, run }) => ({
+        platform: 'win32',
+        stat: () => ({ mtimeMs: 10000 }),
+        alive: () => true,
+        list: () => attempt === 1 ? [] : [{ pid: run.pid, ppid: 0, created: 9000 }],
+      }),
+    })
+    writeFileSync(
+      join(rig.runs, 'opencode.lock.processes'),
+      JSON.stringify({ log: basename(rig.run.first.log), worktree: '', recorded: [[rig.run.pid, 9000]] })
+    )
+    const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
+      to: 'lane:opencode', text: 'Retry after slow process list.', startedAt: rig.run.startedAt,
+    })
+    expect(sent.status).toBe(202)
+    const continuation = await waitFor(() => rig.launches[1], { what: 'the retried continuation launch' })
+    expect(rig.stopCount()).toBe(2)
+    expect(rig.stops).toEqual([basename(rig.run.first.log)])
+    expect(rig.launches).toHaveLength(2)
+    expect(continuation.args[continuation.args.indexOf('--continue-from') + 1]).toBe(rig.run.first.name)
+    expect(interruptFiles(rig.runs)).toEqual([`${rig.run.first.name}.interrupt.txt`])
+    expect(readFileSync(join(rig.runs, `${rig.run.first.name}.interrupt.txt`), 'utf8')).toContain('Retry after slow process list.')
+  })
+
+  it('leaves the message queued after bounded retries when the process list keeps failing', async () => {
+    const rig = await makeRetryRig({
+      stopOptions: () => ({
+        platform: 'win32',
+        stat: () => ({ mtimeMs: 10000 }),
+        alive: () => true,
+        list: () => [],
+      }),
+    })
+    writeFileSync(
+      join(rig.runs, 'opencode.lock.processes'),
+      JSON.stringify({ log: basename(rig.run.first.log), worktree: '', recorded: [[rig.run.pid, 9000]] })
+    )
+    const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
+      to: 'lane:opencode', text: 'Wait for next turn.', startedAt: rig.run.startedAt,
+    })
+    expect(sent.status).toBe(202)
+    await waitFor(() => rig.stopCount() === 4, { what: 'bounded interrupt retries' })
+    await new Promise((done) => setTimeout(done, 150))
+    expect(rig.stopCount()).toBe(4)
+    expect(rig.stops).toEqual([])
+    expect(rig.launches).toHaveLength(1)
+    expect(interruptFiles(rig.runs)).toEqual([])
+    const delivery = await getJson(rig.url + `/api/orchestrator/messages/status?id=${sent.body.id}`, {
+      headers: { origin: 'http://localhost:5173' },
+    })
+    expect(delivery.body.status).toBe('queued')
+  })
+
+  it.each([
+    ['different run', 'The opencode lane is running a different run now, so nothing was stopped.\n'],
+    ['refusal', 'Refused to stop the lane.\n'],
+  ])('does not retry an interrupt stop that fails for a %s', async (_kind, stdout) => {
+    const rig = await makeRetryRig({
+      stopOptions: () => ({ exitCode: 1, stdout }),
+    })
+    const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
+      to: 'lane:opencode', text: 'Do not retry refusal.', startedAt: rig.run.startedAt,
+    })
+    expect(sent.status).toBe(202)
+    await waitFor(() => rig.stopCount() === 1, { what: 'the single stop attempt' })
+    await new Promise((done) => setTimeout(done, 350))
+    expect(rig.stopCount()).toBe(1)
+    expect(rig.launches).toHaveLength(1)
+    expect(interruptFiles(rig.runs)).toEqual([])
+    const delivery = await getJson(rig.url + `/api/orchestrator/messages/status?id=${sent.body.id}`, {
+      headers: { origin: 'http://localhost:5173' },
+    })
+    expect(delivery.body.status).toBe('queued')
+  })
+
+  it('does not stop a newer run if the accepted run ends during interrupt backoff', async () => {
+    const rig = await makeRetryRig({
+      stopOptions: ({ attempt, run }) => ({
+        platform: 'win32',
+        stat: () => ({ mtimeMs: 10000 }),
+        alive: () => true,
+        list: () => attempt === 1 ? [] : [{ pid: run.pid, ppid: 0, created: 9000 }],
+      }),
+    })
+    writeFileSync(
+      join(rig.runs, 'opencode.lock.processes'),
+      JSON.stringify({ log: basename(rig.run.first.log), worktree: '', recorded: [[rig.run.pid, 9000]] })
+    )
+    const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
+      to: 'lane:opencode', text: 'For the first run only.', startedAt: rig.run.startedAt,
+    })
+    expect(sent.status).toBe(202)
+    await waitFor(() => rig.stopCount() === 1, { what: 'the first failed stop' })
+    await new Promise((done) => setTimeout(done, 50))
+    rig.run.child.emit('close', 0)
+    expect((await rig.dispatch('Run a newer task.')).status).toBe(202)
+    await new Promise((done) => setTimeout(done, 350))
+    expect(rig.stopCount()).toBe(1)
+    expect(rig.stops).toEqual([])
+    expect(rig.launches).toHaveLength(2)
+    expect(interruptFiles(rig.runs)).toEqual([])
+    const delivery = await getJson(rig.url + `/api/orchestrator/messages/status?id=${sent.body.id}`, {
+      headers: { origin: 'http://localhost:5173' },
+    })
+    expect(delivery.body.status).toBe('queued')
+    expect((await getJson(rig.url + '/api/control/runs')).body.running).toMatchObject([{ startedAt: rig.launches[1].startedAt }])
   })
 
   it('never stops a run when laneReplies is next-turn', async () => {

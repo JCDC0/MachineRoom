@@ -4,6 +4,7 @@ import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 import { KILL_TIMEOUT_MS, WINDOWS_LIST_COMMAND, descendantProcesses, isCreatedAfterLock, isLockHolderStale, isRunnerCommand, killTree, leftoverProcesses, listProcesses, listProcessesAsync, parseProcessList, processListCommand, sampleProcesses, treeSpawnOptions } from '../server/processTree.js'
 import { makeTempDir } from './helpers/tempRoot.js'
+import { slowMs } from './helpers/timeout.js'
 
 vi.mock('node:child_process', { spy: true })
 
@@ -363,7 +364,7 @@ describe('sampleProcesses', () => {
         }
       `
       const result = spawnSync(file, [...args.slice(0, -1), query + args.at(-1)], {
-        input: '\n\n', encoding: 'utf8', windowsHide: true, timeout: 5000,
+        input: '\n\n', encoding: 'utf8', windowsHide: true, timeout: slowMs(5000),
       })
       expect(result.status, result.error?.message ?? result.stderr).toBe(0)
       expect(result.stdout.trim().split(/\r?\n/).map(JSON.parse)).toEqual([
@@ -374,7 +375,7 @@ describe('sampleProcesses', () => {
       stop()
       vi.unstubAllEnvs()
     }
-  })
+  }, slowMs(10000))
 
   it('uses the default or a valid interval and turns off at zero', () => {
     const cases = [[undefined, 2000], ['250', 250], ['60000', 60000], ['249', 2000], ['60001', 2000], ['250.5', 2000], ['0x100', 2000], ['0', 0]]
