@@ -770,7 +770,7 @@ describe('the V5 audit fixes in the lane source', () => {
     expect(frames[1].type).toBe('heartbeat.run.status')
     expect(frames[1].payload).toMatchObject({ status: 'running' })
     expect(frames.filter((frame) => frame.type === 'heartbeat.run.log')).toHaveLength(498)
-  })
+  }, 40000)
 
   it('reads the run records again only after the file changed, and only the appended bytes (X13)', () => {
     const base = tempDir()

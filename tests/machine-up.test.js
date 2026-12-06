@@ -69,8 +69,11 @@ function outputLines(run) {
   return run.stdout.trim().split(/\r?\n/).filter(Boolean)
 }
 
-function waitForAddress(run, timeoutMs = 20000) {
-  return new Promise((resolveAddress, rejectAddress) => {
+function waitForOutput(run, readMatch, describeMiss, timeoutMs = 15000) {
+  const immediate = readMatch()
+  if (immediate !== null) return Promise.resolve(immediate)
+  if (timeoutMs <= 0) return Promise.reject(new Error(`${describeMiss()}. stderr: ${run.stderr}`))
+  return new Promise((resolveMatch, rejectMatch) => {
     let timer
     const finish = (settle, value) => {
       clearTimeout(timer)
@@ -79,14 +82,14 @@ function waitForAddress(run, timeoutMs = 20000) {
       settle(value)
     }
     const check = () => {
-      const match = OPEN.exec(run.stdout)
-      if (match) finish(resolveAddress, match[1])
+      const matched = readMatch()
+      if (matched !== null) finish(resolveMatch, matched)
     }
     const onExit = (code) => {
-      finish(rejectAddress, new Error(`the bin exited ${code}. stderr: ${run.stderr}`))
+      finish(rejectMatch, new Error(`the bin exited ${code}. stderr: ${run.stderr}`))
     }
     timer = setTimeout(() => {
-      finish(rejectAddress, new Error(`the bin printed no address. stderr: ${run.stderr}`))
+      finish(rejectMatch, new Error(`${describeMiss()}. stderr: ${run.stderr}`))
     }, timeoutMs)
     run.child.stdout.on('data', check)
     run.child.once('exit', onExit)
@@ -94,28 +97,17 @@ function waitForAddress(run, timeoutMs = 20000) {
   })
 }
 
-function waitForText(run, marker, timeoutMs = 20000) {
-  return new Promise((resolveText, rejectText) => {
-    let timer
-    const finish = (settle, value) => {
-      clearTimeout(timer)
-      run.child.stdout.off('data', check)
-      run.child.off('exit', onExit)
-      settle(value)
-    }
-    const check = () => {
-      if (run.stdout.includes(marker)) finish(resolveText, run.stdout)
-    }
-    const onExit = (code) => {
-      finish(rejectText, new Error(`the bin exited ${code}. stderr: ${run.stderr}`))
-    }
-    timer = setTimeout(() => {
-      finish(rejectText, new Error(`the bin did not print ${marker}. stderr: ${run.stderr}`))
-    }, timeoutMs)
-    run.child.stdout.on('data', check)
-    run.child.once('exit', onExit)
-    check()
-  })
+function waitForAddress(run, timeoutMs = 15000) {
+  return waitForOutput(run, () => OPEN.exec(run.stdout)?.[1] ?? null, () => 'the bin printed no address', timeoutMs)
+}
+
+function waitForText(run, marker, timeoutMs = 15000) {
+  return waitForOutput(
+    run,
+    () => (run.stdout.includes(marker) ? run.stdout : null),
+    () => `the bin did not print ${marker}`,
+    timeoutMs
+  )
 }
 
 function waitForExit(child, timeoutMs = 10000) {
@@ -218,10 +210,11 @@ describe('machine-room up', () => {
     delete env.Path
     delete env.ComSpec
     delete env.COMSPEC
+    const deadline = Date.now() + 15000
     const run = startBin(['up', '--open', '--root', project, '--dist', dist, '--port', '0'], env)
 
-    await waitForAddress(run)
-    await waitForText(run, 'program was not found.')
+    await waitForAddress(run, deadline - Date.now())
+    await waitForText(run, 'program was not found.', deadline - Date.now())
     const lines = outputLines(run)
     expect(lines).toContainEqual(expect.stringMatching(/The (?:rundll32|open|xdg-open) program was not found\./))
 
