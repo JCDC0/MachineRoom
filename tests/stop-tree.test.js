@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -12,15 +12,16 @@ import { getJson, readJsonLines, waitFor } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
-const listCalls = vi.hoisted(() => [])
+const { listCalls, processList } = vi.hoisted(() => ({ listCalls: [], processList: { fixture: null } }))
 
 vi.mock('../server/processTree.js', async (importOriginal) => {
   const real = await importOriginal()
   return {
     ...real,
+    listProcesses: (options) => processList.fixture ?? real.listProcesses(options),
     listProcessesAsync: (options) => {
       listCalls.push({ at: Date.now(), timeout: options?.timeout })
-      return real.listProcessesAsync(options)
+      return Promise.resolve(processList.fixture ?? real.listProcessesAsync(options))
     },
   }
 })
@@ -118,6 +119,7 @@ const SURVIVOR_SCRIPT = [
 const cleanups = []
 
 afterEach(async () => {
+  processList.fixture = null
   while (cleanups.length > 0) {
     const fn = cleanups.pop()
     await fn()
@@ -222,6 +224,7 @@ async function makeRig({ ladder, stopRelease = '', stopBehavior = '', spawnSurvi
     env: {},
     briefsDir: join(REPO_ROOT, 'docs', 'agents'),
     lanesFile,
+    runsFolder: runs,
     orchestratorPrompt: promptFile,
     orchestratorSpawn: spawnFake,
     orchestratorHarnessAvailable: () => true,
@@ -440,6 +443,37 @@ describe('POST /api/orchestrator/stop-tree', () => {
       { what: 'backup process to exit' }
     )
   })
+
+  it.each(['claim', 'records'])('leaves a reused backup lane alone during sector Stop after a failover with %s', async (evidence) => {
+    processList.fixture = [{ pid: process.pid, ppid: 0 }]
+    const rig = await makeRig({
+      ladder: { subs: [{ id: 'scout', name: 'Scout', harness: 'claude', model: 'sonnet', lanes: ['inside1'], scope: ['src/**'], setBy: 'owner' }] },
+    })
+    const start = (lane) => pagePost(rig.url, '/api/control/runs', { lane, task: 'Work on the project.', allowDirty: true, confirmed: true })
+    expect((await start('inside1')).status).toBe(202)
+    const primary = await waitFor(() => readJsonLines(rig.calls)[0], { what: 'the primary runner' })
+    const lock = join(rig.runs, 'inside2.lock')
+    const backupStartedAt = new Date().toISOString()
+    writeFileSync(lock, laneLockText({ pid: primary.pid, startedAt: Date.parse(backupStartedAt), log: 'inside2-project-20261206-120000.log' }))
+    if (evidence === 'claim') {
+      expect((await lanePost(rig.url, '/api/orchestrator/failover', { lane: 'inside2', startedAt: backupStartedAt }, primary.ticket)).status).toBe(200)
+    } else {
+      writeFileSync(join(rig.runs, 'runs.jsonl'), [
+        { lane: 'inside1', startedAt: primary.startedAt, failover: { kind: 'quota', to: 'inside2' } },
+        { lane: 'inside2', startedAt: backupStartedAt, failoverFrom: { lane: 'inside1', startedAt: primary.startedAt } },
+      ].map((record) => JSON.stringify(record)).join('\n') + '\n')
+    }
+    rmSync(lock)
+
+    expect((await start('inside2')).status).toBe(202)
+    const unrelated = await waitFor(() => readJsonLines(rig.calls)[1], { what: 'the unrelated runner' })
+    writeFileSync(lock, laneLockText({ pid: unrelated.pid, folder: rig.projectRoot, projectRun: true, startedAt: Date.parse(unrelated.startedAt), log: 'inside2-project-20261206-120001.log' }))
+
+    const stopped = await tokenPost(rig.url, '/api/orchestrator/stop-tree', { id: 'scout', confirmed: true }, rig.token('scout'))
+    expect(stopped).toMatchObject({ status: 200, body: { stoppedLanes: ['inside1'], stillRunning: [] } })
+    expect(readFileSync(rig.stopStarted, 'utf8').trim()).toBe('inside1')
+    expect((await getJson(`${rig.url}/api/control/runs`)).body.running).toMatchObject([{ lane: 'inside2', startedAt: unrelated.startedAt }])
+  }, SLOW_TEST_TIMEOUT_MS)
 
   it('reports a lane with a surviving child process in stillRunning even when stop answers ok', async () => {
     const ladder = {
