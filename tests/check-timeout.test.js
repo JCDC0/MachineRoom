@@ -54,16 +54,28 @@ describe('runCheck time limit', () => {
     vi.useFakeTimers()
     try {
       const child = fakeChild()
+      const exited = vi.fn()
+      child.once('exit', exited)
+      const kill = vi.fn(() => {
+        child.emit('exit', null, 'SIGKILL')
+        return true
+      })
       const promise = runCheck(['x'], {
         timeoutMs: 20,
         settleWaitMs: 60,
         spawnChild: () => child,
-        kill: () => {
-          child.emit('exit', null, 'SIGKILL')
-          return true
-        },
+        kill,
+        list: () => [],
       })
-      await vi.advanceTimersByTimeAsync(80)
+      const settled = vi.fn()
+      promise.then(settled)
+      await vi.advanceTimersByTimeAsync(20)
+      expect(kill).toHaveBeenCalledExactlyOnceWith(child)
+      expect(exited).toHaveBeenCalledExactlyOnceWith(null, 'SIGKILL')
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(59)
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
       const result = await promise
       expect(result.ok).toBe(false)
       expect(result.timedOut).toBe(true)

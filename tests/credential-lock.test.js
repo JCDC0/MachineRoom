@@ -339,15 +339,15 @@ it.each(['statSync', 'rmdirSync'])('stops retrying when %s keeps denying access 
   })
 
   let now = 0
-  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now++)
   const wait = vi.spyOn(Atomics, 'wait').mockImplementation((_array, _index, _value, ms) => {
     now += ms
     return 'timed-out'
   })
   try {
     expect(() => writeKey(folder, 'demo', value)).toThrow(busy)
-    expect(now).toBe(CREDENTIAL_LOCK_WAIT_MS)
-    expect(wait).toHaveBeenCalled()
+    expect(now).toBeGreaterThanOrEqual(CREDENTIAL_LOCK_WAIT_MS)
+    expect(wait.mock.calls.map((args) => args[3])).toEqual(Array(74).fill(25))
   } finally {
     clock.mockRestore()
     wait.mockRestore()
