@@ -1091,11 +1091,13 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
 
   function readLockState(laneKey) {
     const text = readTextAt(join(recordsDir(), `${laneKey}.lock`)) ?? ''
+    const { pid, folder } = laneLockPids(text)
     return {
       log: laneLockLog(text),
       startedAt: laneLockStartedAt(text),
       bridgeStartedAt: laneLockBridgeStartedAt(text),
-      folder: laneLockPids(text).folder,
+      pid,
+      folder,
     }
   }
 
@@ -1821,8 +1823,29 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     lastNotedSource = list
   }
 
+  function sharedBackupForStop(primaryLane, wantedStart) {
+    const primary = readLockState(primaryLane)
+    if (!primary.pid || !lockMatchesAttempt(primary, wantedStart)) return null
+    const folder = recordsDir()
+    for (const lane of lockFileNames(folder)) {
+      if (lane === primaryLane) continue
+      const lock = readLockState(lane)
+      if (lock.pid !== primary.pid || !lock.log) continue
+      const log = join(folder, lock.log)
+      if (!runLogInside(log, folder) || !existsSync(log)) continue
+      const meta = readMeta(log)
+      const from = meta?.failoverFrom
+      if (meta?.lane === lane && from?.lane === primaryLane &&
+          Date.parse(from.startedAt) >= Date.parse(primary.startedAt) && lockMatchesAttempt(lock, meta.startedAt)) {
+        return { lane, log }
+      }
+    }
+    return null
+  }
+
   async function stopRunningItem(item, targetLane, wantedStart, selectedLog = '') {
     if (item) item.stopPending = true
+    const sharedBackup = sharedBackupForStop(targetLane, wantedStart)
     let result = await runStopCommand(targetLane, Boolean(item?.project), wantedStart)
     const lock = result.attempt === null && item && !item.closed ? readLockState(targetLane) : null
     const retry = lock?.log && (matchesLockStart(lock.startedAt, wantedStart) || matchesLockStart(lock.bridgeStartedAt, wantedStart))
@@ -1879,6 +1902,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     if (logPath && (!item || targetLane !== item.entry.lane)) {
       recordStoppedBackup(targetLane, logPath, item?.interrupting)
     }
+    if (sharedBackup) recordStoppedBackup(sharedBackup.lane, sharedBackup.log, item?.interrupting)
     if (item) {
       item.stopPending = false
       if (result.attempt || enteredKill || item.exitCode) recordRefusal(item, item.exitCode || 1)
@@ -2129,7 +2153,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     if (backup && !readStartLanes({ lanesFile: laneFile, runsFolder: recordsDir() })?.[lane]) return false
     const stopStartedAt = startedAt || (backup ? readLockState(lane).startedAt : held.startedAt)
     if (!stopStartedAt) return false
-    const stillSelected = () => !backup || matchesBackupAttempt(lane, stopStartedAt) === true
+    const registry = typeof orchestrators === 'function' ? orchestrators() : null
+    const stillSelected = () => backup
+      ? matchesBackupAttempt(lane, stopStartedAt) === true
+      : !registry?.hasLiveBackup?.(item.ticket, laneTickets.get(item.ticket))
     if (!stillSelected()) return false
     const pending = activeInterrupts.get(item.ticket)
     if (pending && pending.stillSelected()) return false
