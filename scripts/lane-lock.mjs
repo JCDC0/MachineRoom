@@ -88,9 +88,13 @@ export function takeLaneLock(folder, laneKey, { beforeRetry = () => {}, worktree
 
 export function writeLaneChild(path, childPid) {
   if (!Number.isInteger(childPid) || childPid <= 0) return false
+  return writeRunLock(path, { child: childPid })
+}
+
+export function writeRunLock(path, { child, startedAt, bridgeStartedAt, log }) {
   const holder = readLaneLock(path)
   if (holder.pid !== process.pid) return false
-  writeFileSync(path, laneLockText({ pid: holder.pid, child: childPid, folder: holder.folder, projectRun: holder.projectRun }))
+  writeFileSync(path, laneLockText({ ...holder, child, startedAt, bridgeStartedAt, log }))
   return true
 }
 

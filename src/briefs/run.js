@@ -611,7 +611,7 @@ function lockLogName(value) {
   return name.includes('/') || name.includes('\\') ? '' : name
 }
 
-export function laneLockText({ pid, child, folder, projectRun, startedAt, log } = {}) {
+export function laneLockText({ pid, child, folder, projectRun, startedAt, bridgeStartedAt, log } = {}) {
   const own = Number.isInteger(pid) && pid > 0 ? pid : 0
   if (own === 0) return ''
   const entry = { pid: own }
@@ -621,12 +621,14 @@ export function laneLockText({ pid, child, folder, projectRun, startedAt, log } 
   if (projectRun === true) entry.projectRun = true
   const start = isoTime(startedAt)
   if (start !== null) entry.startedAt = start
+  const bridgeStart = isoTime(bridgeStartedAt)
+  if (bridgeStart !== null) entry.bridgeStartedAt = bridgeStart
   const logName = lockLogName(log)
   if (logName !== '') entry.log = logName
   return `${JSON.stringify(entry)}\n`
 }
 
-export function laneLockStartedAt(text) {
+function laneLockTime(text, field) {
   const raw = String(text ?? '').trim()
   if (!raw.startsWith('{')) return ''
   let parsed
@@ -635,8 +637,16 @@ export function laneLockStartedAt(text) {
   } catch {
     return ''
   }
-  const startedAt = typeof parsed?.startedAt === 'string' ? parsed.startedAt.trim() : ''
+  const startedAt = typeof parsed?.[field] === 'string' ? parsed[field].trim() : ''
   return isoTime(startedAt) === null ? '' : startedAt
+}
+
+export function laneLockStartedAt(text) {
+  return laneLockTime(text, 'startedAt')
+}
+
+export function laneLockBridgeStartedAt(text) {
+  return laneLockTime(text, 'bridgeStartedAt')
 }
 
 export function laneLockLog(text) {

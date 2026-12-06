@@ -451,7 +451,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       { timeoutMs: CLI_WAIT_MS, what: 'the continuation to finish' })
   })
 
-  it('interrupts a readiness retry after the first log closes', async () => {
+  it.each(['lock', 'open runs'])('interrupts a readiness retry after the first log closes using %s', async (path) => {
     const tmp = tempDir('mr-interrupt-retry-')
     const callsFile = join(tmp, 'calls.jsonl')
     const releaseFile = join(tmp, 'release')
@@ -462,9 +462,11 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       "const calls = existsSync(callsFile) ? readFileSync(callsFile, 'utf8').trim().split(/\\r?\\n/).length : 0",
       "appendFileSync(callsFile, JSON.stringify({ callNumber: calls + 1, prompt: process.argv.at(-1) }) + '\\n')",
       "if (calls === 0) { console.log('Standalone server exited before reporting readiness'); process.exit(1) }",
+      "if (calls === 1) console.log(JSON.stringify({ type: 'text', part: { text: 'The retry is running.' } }))",
       "const timer = setInterval(() => { if (existsSync(releaseFile)) clearInterval(timer) }, 25)",
     ].join('\n')
     const rig = await makeBridgeRig({ laneReplies: 'interrupt', script })
+    cleanups.push(() => writeFileSync(releaseFile, ''))
     const started = await pagePost(rig.url, '/api/control/runs', {
       lane: 'opencode', task: 'Retry this task.', confirmed: true,
     })
@@ -478,21 +480,41 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     }, { timeoutMs: CLI_WAIT_MS, what: 'the retry lock' })
     const first = await waitFor(() => readRecords(rig.runs).find((record) => record.retried), { timeoutMs: CLI_WAIT_MS })
     const firstName = runNameOf(first)
-    await waitFor(() => !fsHooks.source.openRuns().some((run) => run.name === firstName),
+    const retryName = basename(lock.log, '.log')
+    await waitFor(() => {
+      const open = fsHooks.source.openRuns()
+      return open.some((run) => run.name === retryName) && !open.some((run) => run.name === firstName)
+    },
       { timeoutMs: CLI_WAIT_MS, what: 'the first log to close' })
-    expect(lock.startedAt).toBe(first.startedAt)
+    expect(lock.bridgeStartedAt).toBe(first.startedAt)
+    expect(Date.parse(lock.startedAt)).toBeGreaterThan(Date.parse(first.startedAt))
+    const conversationAt = (startedAt) => getJson(
+      rig.url + `/api/control/runs/conversation?lane=opencode&startedAt=${encodeURIComponent(startedAt)}`
+    )
+    for (const startedAt of [first.startedAt, lock.startedAt]) {
+      await waitFor(async () => {
+        const { body } = await conversationAt(startedAt)
+        return body.entries?.some((entry) => entry.text === 'The retry is running.') ? body : null
+      }, { timeoutMs: CLI_WAIT_MS, what: 'the retry conversation' })
+      expect((await conversationAt(startedAt)).body).toMatchObject({ startedAt: lock.startedAt, running: true })
+    }
+    if (path === 'open runs') fsHooks.onReadLock = () => ''
+    else fsHooks.hideOpenRuns = true
     const sent = await tokenPost(rig.url, '/api/orchestrator/messages',
-      { to: 'lane:opencode', text: 'Continue the retry.' }, rig.token('orchestrator'))
+      { to: 'lane:opencode', text: 'Continue the retry.', startedAt: first.startedAt }, rig.token('orchestrator'))
     expect(sent.status).toBe(202)
     const continuation = await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 3),
       { timeoutMs: CONTINUATION_WAIT_MS, what: 'the retry continuation' })
     expect(continuation.prompt.split('Continue the retry.')).toHaveLength(2)
+    fsHooks.onReadLock = null
+    fsHooks.hideOpenRuns = false
     writeFileSync(releaseFile, '')
     await waitFor(async () => (await getJson(rig.url + '/api/control/runs')).body.running.length === 0,
       { timeoutMs: CLI_WAIT_MS, what: 'the continuation to finish' })
     const records = readRecords(rig.runs)
-    const retry = records.find((record) => runNameOf(record) === lock.log.replace(/\.log$/, ''))
-    expect(retry.startedAt).toBe(first.startedAt)
+    const retry = records.find((record) => runNameOf(record) === retryName)
+    expect(retry.startedAt).toBe(lock.startedAt)
+    expect((await conversationAt(first.startedAt)).body).toMatchObject({ startedAt: first.startedAt, running: false })
     expect(records.filter((record) => record.continues === runNameOf(retry))).toHaveLength(1)
     expect(readLines(callsFile)).toHaveLength(3)
   })
@@ -512,7 +534,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     let reads = 0
     let views = 0
     let viewsAtLock = 0
-    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const controlledNow = vi.spyOn(performance, 'now').mockImplementation(() => clock)
     fsHooks.onReadLock = () => {
       reads += 1
       if (path === 'lock' && views >= 1) {
@@ -536,11 +558,13 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       fsHooks.hideOpenRuns = false
       clock += 1
       await waitFor(() => views > firstViews, { timeoutMs: CLI_WAIT_MS, what: 'the fallback gate to reopen' })
+    } else {
+      await waitFor(() => viewsAtLock === 1, { timeoutMs: CLI_WAIT_MS, what: 'the lock while the fallback gate is closed' })
     }
+    controlledNow.mockRestore()
     const continuation = await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 2),
       { timeoutMs: CONTINUATION_WAIT_MS, what: 'the clock continuation' })
     expect(continuation.prompt).toContain('Clock message.')
-    if (path === 'lock') expect(viewsAtLock).toBe(1)
     fsHooks.onReadLock = null
     fsHooks.hideOpenRuns = false
     fsHooks.onOpenRuns = null

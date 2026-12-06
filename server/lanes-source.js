@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { isHolderAlive } from '../scripts/lane-lock.mjs'
 import { parseQueueArgs } from '../src/briefs/queue.js'
 import { agentsFile, createRunLineReader, failureText } from '../src/briefs/recording.js'
-import { laneLockLog, laneLockPids, laneLockStartedAt, parseRunArgs, worktreeFor } from '../src/briefs/run.js'
+import { laneLockBridgeStartedAt, laneLockLog, laneLockPids, laneLockStartedAt, parseRunArgs, worktreeFor } from '../src/briefs/run.js'
 import { HARNESSES } from '../src/harnesses/index.js'
 import { codexThreadId, findCodexRollout, readCodexQuota } from './codex-rollout.js'
 import { readEndpoints } from './endpoints.js'
@@ -637,7 +637,7 @@ export function createLanesSource(options = {}) {
     return sameRepo.get(key)
   }
 
-  function lockStartedAt(key, log) {
+  function runLockText(key, log) {
     let text = ''
     if (key) {
       try {
@@ -646,8 +646,7 @@ export function createLanesSource(options = {}) {
         text = ''
       }
     }
-    if (laneLockLog(text) !== log) return NaN
-    return Date.parse(laneLockStartedAt(text))
+    return laneLockLog(text) === log ? text : ''
   }
 
   function laneSlot(lane, project) {
@@ -758,15 +757,18 @@ export function createLanesSource(options = {}) {
     })
   }
 
-  function beginRun(name, path, agent, { keepPaths, project, briefs, startedBy, record, harness }) {
+  function beginRun(name, path, agent, { keepPaths, project, briefs, startedBy, record, harness, meta }) {
     const recordedStart = Date.parse(record?.startedAt)
     const recordedEnd = Date.parse(record?.finishedAt)
     const current = now()
+    const lock = Number.isFinite(recordedStart) ? '' : runLockText(agent.key, basename(path))
+    const retryStart = meta?.bridgeStartedAt ? Date.parse(meta.startedAt) : NaN
     let startedAt = recordedStart
     if (!Number.isFinite(startedAt)) {
-      const locked = lockStartedAt(agent.key, basename(path))
+      const locked = Date.parse(laneLockStartedAt(lock))
+      const attemptStart = Number.isFinite(retryStart) ? retryStart : locked
       const latestStart = Number.isFinite(recordedEnd) ? Math.min(recordedEnd, current) : current
-      startedAt = Number.isFinite(locked) && locked <= latestStart ? locked : latestStart
+      startedAt = Number.isFinite(attemptStart) && attemptStart <= latestStart ? attemptStart : latestStart
     }
     const run = {
       name,
@@ -801,6 +803,7 @@ export function createLanesSource(options = {}) {
       contextSignature: '',
       plainLines: [],
       startedAt,
+      bridgeStartedAt: laneLockBridgeStartedAt(lock) || (Number.isFinite(Date.parse(meta?.bridgeStartedAt)) ? meta.bridgeStartedAt : ''),
       lastGrowth: startedAt,
       recordedEnd,
       describeNextLog: false,
@@ -882,6 +885,7 @@ export function createLanesSource(options = {}) {
         startedBy: meta?.startedBy ?? null,
         record: getRecords().get(key),
         harness: meta?.harness,
+        meta,
       })
     }
   }
@@ -1346,7 +1350,8 @@ export function createLanesSource(options = {}) {
       return {
         name: run.name,
         lane: run.agent.key,
-        startedAt: iso(run.startedAt),
+        startedAt: run.bridgeStartedAt || iso(run.startedAt),
+        ...(run.bridgeStartedAt ? { attemptStartedAt: iso(run.startedAt) } : {}),
         project: run.project || null,
         ...(run.agent.discovered ? { discovered: true } : {}),
         ...(run.startedBy ? { startedBy: run.startedBy } : {}),
