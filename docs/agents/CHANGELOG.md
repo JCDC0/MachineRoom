@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Start a kindless ACP call on its first in_progress update, so a long MCP or custom tool shows while it runs (P966).
 - Reject once, not cancel, when Plan or Auto is offered only an always allow beside a one-time reject (P967).
 - Start ACP orchestrators through the ACP client with the selected mode and full prompt (P964).
 - Keep restricted ACP approvals one-time and wait for late call kinds and file locations before starting a touch (P963).
