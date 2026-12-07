@@ -1676,7 +1676,7 @@ export function createRoom({ surface, gl, css, rootName, agents, getState, sound
       hub.setWorking(working)
     }
     space.update(delta)
-    hub.update(now / 1000, delta, camera, height)
+    hub.update(now / 1000, delta)
     internet.update(delta, hasInternetCall(state))
     satellites.update(delta)
     if (gitTree.setTop(cards.bottom(''))) space.setLevels(gitTree.bottom())

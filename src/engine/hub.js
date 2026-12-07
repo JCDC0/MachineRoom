@@ -745,7 +745,7 @@ export function createHub(scene, agentsOrCount, ladder = null) {
     writeOpacity(marker.material, opacity)
   }
 
-  function update(time, delta, camera = null, viewportHeight = 0) {
+  function update(time, delta) {
     const isStill = still()
     const at = performance.now()
     for (const slot of beatRings) {
