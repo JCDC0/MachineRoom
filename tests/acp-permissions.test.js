@@ -116,6 +116,17 @@ describe('ACP permissions', () => {
     expect(stderr).not.toContain('approved automatically')
   })
 
+  it.each(['plan', 'auto'])('%s rejects once when an allowed call offers only an always allow', async (mode) => {
+    const { cwd } = project()
+    const options = [
+      { optionId: 'always', kind: 'allow_always' },
+      { optionId: 'never', kind: 'reject_always' },
+      { optionId: 'deny', kind: 'reject_once' },
+    ]
+    const { answers } = await permissions(cwd, mode, [request('read', ['existing.txt'], options)])
+    expect(answers).toEqual([selected('deny')])
+  })
+
   it('Auto allows reads and edits inside the folder, including new files', async () => {
     const { cwd } = project()
     const calls = [
