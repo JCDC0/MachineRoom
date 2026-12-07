@@ -47,6 +47,7 @@ import { MODEL_ALIASES } from './model-list.js'
 import { isLockHolderStale, killTree, listProcesses } from './processTree.js'
 import { gitEnv, gitPath, programPath } from './programPath.js'
 import { createRecordsCache, runsFolder as sharedRunsFolder } from './lanes-source.js'
+import { acpRunCommand } from '../scripts/acp-run.mjs'
 
 export const ORCHESTRATOR_KEY = 'orchestrator'
 export const ORCHESTRATOR_CHAT_LIMIT = 200
@@ -2082,6 +2083,7 @@ ${current}`
     const instruction = `${joined.replace(SPAWN_DEPTH_LINE, '').replace(/\n{3,}/g, '\n\n').trimEnd()}\n\n${depthLine}\n${seats}`
     let program = binFor(harness)
     let args
+    let input = null
     if (harness === 'opencode') {
       args = ['run', '--standalone', '--format', 'json']
       if (model) args.push('--model', effort ? `${model}#${effort}` : model)
@@ -2176,6 +2178,12 @@ ${current}`
       })
       program = cmd.file
       args = cmd.args
+      if (cmd.transport === 'acp') {
+        const wrapped = acpRunCommand({ command: cmd, minutes: ORCHESTRATOR_TURN_LIMIT_MS / 60000, model, effort, mode: turnMode })
+        program = wrapped.file
+        args = wrapped.args
+        input = freshPrompt
+      }
       if (cmd?.env && typeof cmd.env === 'object') {
         mcpEnv = { ...(mcpEnv || {}), ...cmd.env }
       }
@@ -2208,7 +2216,7 @@ ${current}`
           endpoints: readEndpoints(folder),
           extra: { MACHINEROOM_RUNS: folder, ...(mcpEnv || {}) },
         }),
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
         windowsHide: true,
       })
     } catch (error) {
@@ -2217,6 +2225,10 @@ ${current}`
       return
     }
     turn.child = child
+    if (input !== null && child.stdin) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(input)
+    }
     const markStarted = () => {
       if (turn.started) return
       turn.started = true
