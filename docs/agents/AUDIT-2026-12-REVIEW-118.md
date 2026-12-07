@@ -19,3 +19,7 @@ Reviewed the descriptors, ACP and MCP bridges, and their lane and orchestrator c
 Finding 4 is an edge case for the known limits, not a fix brief.
 
 The focused ACP test was started but did not finish in this sandbox and was stopped. No live ACP or MCP agent, external service, or visual room check was used. This review does not establish that every possible agent's arguments, permission behavior or child cleanup is safe.
+
+## Orchestrator's grading
+
+The three Mediums hold on main. `answerRequest` in `scripts/acp-run.mjs` falls back to any `allow` option, `allow_always` included, outside Bypass. The `acp` descriptor's `command` returns the raw program with `transport: 'acp'`, and the orchestrator spawns it with stdin ignored. P963 fixes Findings 2 and 3, and P964 fixes Finding 1. Finding 4 is recorded in `docs/agents/architecture/LIMITS.md`.
