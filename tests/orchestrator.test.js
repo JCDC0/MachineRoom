@@ -469,6 +469,59 @@ function valueAfter(args, flag) {
   return args[args.indexOf(flag) + 1]
 }
 
+describe('an ACP orchestrator', () => {
+  it('initializes the agent, applies the selected mode and sends the full prompt', async () => {
+    const base = makeTempDir('mr-acp-orchestrator-')
+    const projectRoot = join(base, 'project')
+    const runs = join(base, 'runs')
+    mkdirSync(projectRoot, { recursive: true })
+    mkdirSync(runs, { recursive: true })
+    const script = join(base, 'agent.mjs')
+    const received = join(base, 'received.jsonl')
+    const instruction = `First instruction\n${'complete instruction '.repeat(200)}\nLast instruction`
+    const promptFile = join(base, 'prompt.md')
+    writeFileSync(promptFile, instruction)
+    writeFileSync(script, `
+import { appendFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+const received = process.argv[2]
+const send = (message) => console.log(JSON.stringify(message))
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const message = JSON.parse(line)
+  appendFileSync(received, JSON.stringify(message) + '\\n')
+  if (message.method === 'initialize') send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: 1 } })
+  if (message.method === 'session/new') send({ jsonrpc: '2.0', id: message.id, result: { sessionId: 'fake' } })
+  if (message.method === 'session/prompt') {
+    globalThis.promptId = message.id
+    send({ jsonrpc: '2.0', id: 99, method: 'session/request_permission', params: { toolCall: { kind: 'edit' }, options: [{ kind: 'allow_once', optionId: 'allow' }, { kind: 'reject_once', optionId: 'reject' }] } })
+  }
+  if (message.id === 99 && message.result) {
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'fake', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Permission: ' + message.result.outcome.optionId } } } })
+    send({ jsonrpc: '2.0', id: globalThis.promptId, result: { stopReason: 'end_turn' } })
+    setTimeout(() => process.exit(0), 100)
+  }
+})
+`)
+    const lanes = { orchestrator: { name: 'Orchestrator', harness: 'ACP', cli: { harness: 'acp', bin: process.execPath, args: [script, received] } } }
+    const spawned = []
+    const orchestrator = createOrchestrator({ projectRoot, runsFolder: runs, lanes, harness: 'acp', promptFile,
+      spawn: (file, args, options) => { spawned.push({ file, args, options }); return spawn(file, args, options) },
+    })
+    cleanups.push(async () => { orchestrator.close(); await sleep(20); removeTempDir(base) })
+    expect(orchestrator.setMode({ mode: 'plan', confirmed: true }).status).toBe(200)
+    expect(orchestrator.send({ text: 'Full owner message.', confirmed: true }).status).toBe(202)
+    await waitFor(() => orchestrator.answer().state === 'idle', { timeoutMs: SPAWN_WAIT_MS, what: 'ACP turn to end' })
+    const requests = readJsonLines(received)
+    expect(requests[0].method).toBe('initialize')
+    const prompt = requests.find((request) => request.method === 'session/prompt').params.prompt[0].text
+    expect(prompt).toContain(instruction)
+    expect(prompt).toContain('Full owner message.')
+    expect(requests.find((request) => request.id === 99).result.outcome.optionId).toBe('reject')
+    expect(orchestrator.answer().messages.at(-1).text).toBe('Permission: reject')
+    expect(spawned[0].options.windowsHide).toBe(true)
+  })
+})
+
 describe('the orchestrator lane', () => {
   it('is in lanes.json with the Claude command line and is refused by run-lane', () => {
     const lanes = JSON.parse(readFileSync(new URL('../docs/agents/lanes.json', import.meta.url), 'utf8'))
