@@ -666,7 +666,7 @@ export default function LaneConversation({
     if (planStartingRef.current || !isFinishedPlan) return
     if (planDraft.trim() === '') return
     if (!client || typeof client.startRun !== 'function') {
-      setPlanStartError('Could not start run.')
+      setPlanStartError('Could not start the run.')
       return
     }
     planStartingRef.current = true
@@ -680,7 +680,7 @@ export default function LaneConversation({
       setPlanStartStatus(runStartLine(answer))
     } catch (failure) {
       if (!mountedRef.current) return
-      setPlanStartError(failure?.message || 'Could not start run.')
+      setPlanStartError(failure?.message || 'Could not start the run.')
     } finally {
       planStartingRef.current = false
       if (mountedRef.current) setPlanStarting(false)

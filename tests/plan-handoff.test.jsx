@@ -357,6 +357,13 @@ describe('LaneConversation manual Plan handoff', () => {
       expect(container.querySelector('.brief-confirm-card').querySelector('textarea').value).toBe('Retry step 1.')
       expect(selectedOptionValue(container.querySelector('.brief-confirm-card').querySelector('select'))).toBe('edits')
 
+      const originalStartRun = client.startRun
+      client.startRun = () => Promise.reject(new Error(''))
+      await click(root, buttonWithText(container.querySelector('.brief-confirm-card'), 'Start'))
+      await settle(10)
+      expect(container.querySelector('.brief-confirm-error').textContent).toContain('Could not start the run.')
+      client.startRun = originalStartRun
+
       failNext = false
       await click(root, buttonWithText(container.querySelector('.brief-confirm-card'), 'Start'))
       await act(async () => {

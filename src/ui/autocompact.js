@@ -103,7 +103,7 @@ export function valueProblem(mode, value) {
   if (number === null) return tokens ? 'Enter a token count.' : 'Enter a percent.'
   if (tokens) {
     if (!Number.isInteger(number) || number < TOKENS_MIN || number > TOKENS_MAX) {
-      return 'Tokens must be a whole number from 1000 to 10000000.'
+      return 'Tokens must be a whole number from 1,000 to 10,000,000.'
     }
     return ''
   }

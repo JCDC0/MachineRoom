@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix the UI text bugs for singular file and seat counts, repeated `on` in seat grant confirmation, trailing periods in `RoomBoundary`, unknown context windows in `AgentDock` and `agentContext`, `Could not start the run.` in `LaneConversation`, and formatted token limits in `autocompact` (P949).
 - Reset the pipeline activity clock with the stream so replayed history keeps its time (P943).
 - Remove dead code audit 2's unused imports, unused `slug` helper and `requireApproval` option in `src/control/mock.js`, 15 unused CSS rules in `src/styles.css` and unread `review` and `label` parameters (P942, partial; `resolveContextWindow` left untouched because unlisted callers need edits).
 - Reconcile full tree recovery with the live room, deferring removal only while active work holds a file (P940).

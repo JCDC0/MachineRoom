@@ -50,4 +50,15 @@ describe('render faults', () => {
       })
     } finally { globalThis.location = previous; error.mockRestore() }
   })
+
+  it('does not add a second period when the room error already ends in one', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    function DottedRoom() { throw new Error('broken room.') }
+    try {
+      await withDom(async ({ root, container }) => {
+        await act(async () => root.render(<RoomBoundary><DottedRoom /></RoomBoundary>))
+        expect(container.querySelector('p').textContent).toBe('The room stopped: broken room.')
+      })
+    } finally { error.mockRestore() }
+  })
 })

@@ -249,7 +249,7 @@ export function seatConfirmText(command, seatInfo, { id = 'orchestrator', name =
   const agyNote = info?.harness === 'agy' && info.mode && info.mode !== 'bypass'
     ? ' AGY needs Bypass mode to use a seat grant.'
     : ''
-  return `Grant ${who} up to ${pluralCount(lanes, 'lane')} turned on on ${ownText}${subPart}? This posts a room notice to ${who}.${agyNote}`
+  return `Grant ${who} up to ${pluralCount(lanes, 'lane')} turned on in ${ownText}${subPart}? This posts a room notice to ${who}.${agyNote}`
 }
 
 export function normalizeChat(payload) {

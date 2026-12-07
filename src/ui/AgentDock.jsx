@@ -1,6 +1,7 @@
 import AutocompactInput from './AutocompactInput.jsx'
 import { orchestratorEntry } from './agentStrip.js'
 import { agentContext } from './agentContext.js'
+import { contextTitle } from './contextRing.js'
 
 const NOTHING_TO_SAY = new Set(['not reported', 'none'])
 
@@ -60,7 +61,7 @@ export default function AgentDock({
 
   const rows = dockRows(context)
   if (context.isOrchestrator && context.context) {
-    rows.push(['Context', `${context.context.label} of ${context.context.window} tokens`])
+    rows.push(['Context', contextTitle(context.context.tokens, context.context.window)])
   }
   const settings = context.isOrchestrator ? orchestratorEntry(orchestrator, context.key) : null
 

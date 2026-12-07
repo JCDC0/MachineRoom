@@ -506,12 +506,14 @@ export default function Inspector({
       checkpointLine = `${head} on ${branch}`
       if (reading.dirty === true) {
         if (tracked > 0) {
+          const unit = tracked === 1 ? 'file' : 'files'
           checkpointLine += recovery !== ''
-            ? `, ${tracked} changed files kept as ${recovery}`
-            : `, ${tracked} changed files kept without a recovery ref`
+            ? `, ${tracked} changed ${unit} kept as ${recovery}`
+            : `, ${tracked} changed ${unit} kept without a recovery ref`
         }
         if (untracked > 0) {
-          checkpointLine += `, ${untracked} untracked files not kept`
+          const unit = untracked === 1 ? 'file' : 'files'
+          checkpointLine += `, ${untracked} untracked ${unit} not kept`
         }
       }
     }

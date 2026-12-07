@@ -113,13 +113,13 @@ describe('the limits from O14', () => {
     expect(valueProblem('percent', -1)).toBe('Percent must be above 0 and at most 100.')
   })
 
-  it('takes a whole token count from 1000 to 10000000', () => {
+  it('takes a whole token count from 1,000 to 10,000,000', () => {
     expect(valueProblem('tokens', 1000)).toBe('')
     expect(valueProblem('tokens', 10000000)).toBe('')
     expect(valueProblem('tokens', 160000)).toBe('')
-    expect(valueProblem('tokens', 999)).toBe('Tokens must be a whole number from 1000 to 10000000.')
-    expect(valueProblem('tokens', 10000001)).toBe('Tokens must be a whole number from 1000 to 10000000.')
-    expect(valueProblem('tokens', 1000.5)).toBe('Tokens must be a whole number from 1000 to 10000000.')
+    expect(valueProblem('tokens', 999)).toBe('Tokens must be a whole number from 1,000 to 10,000,000.')
+    expect(valueProblem('tokens', 10000001)).toBe('Tokens must be a whole number from 1,000 to 10,000,000.')
+    expect(valueProblem('tokens', 1000.5)).toBe('Tokens must be a whole number from 1,000 to 10,000,000.')
   })
 
   it('asks for a number when the box is empty', () => {
@@ -224,7 +224,7 @@ describe('AutocompactInput', () => {
       })
     )
 
-    expect(html).toContain('Tokens must be a whole number from 1000 to 10000000.')
+    expect(html).toContain('Tokens must be a whole number from 1,000 to 10,000,000.')
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Save<\/button>/)
   })
 
