@@ -227,12 +227,12 @@ export async function runAcp(options, { log = process.stdout, error = process.st
       const offered = Array.isArray(params.options) ? params.options : []
       const refusal = permissionRefusal(mode, params.toolCall, cwd)
       if (refusal) error.write(`refused ${typeof params.toolCall?.kind === 'string' ? params.toolCall.kind.replace(/[\r\n]/g, ' ') : 'unknown'}: ${refusal}\n`)
+      const rejectOnce = offered.find((option) => option?.kind === 'reject_once')
       const choice = refusal
-        ? offered.find((option) => option?.kind === 'reject_once')
-          ?? offered.find((option) => String(option?.kind ?? '').startsWith('reject'))
+        ? rejectOnce ?? offered.find((option) => String(option?.kind ?? '').startsWith('reject'))
         : offered.find((option) => option?.kind === (mode === 'bypass' ? 'allow_always' : 'allow_once'))
           ?? (mode === 'bypass' ? offered.find((option) => option?.kind === 'allow_once')
-            ?? offered.find((option) => String(option?.kind ?? '').startsWith('allow')) : undefined)
+            ?? offered.find((option) => String(option?.kind ?? '').startsWith('allow')) : rejectOnce)
       respond(message.id, choice ? { outcome: { outcome: 'selected', optionId: choice.optionId } } : { outcome: { outcome: 'cancelled' } })
       return
     }
