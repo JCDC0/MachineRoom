@@ -144,6 +144,18 @@ function makeRepo(folder, script = '') {
   gitIn(folder, ['commit', '-q', '-m', 'Start the repository'])
 }
 
+function runContinuationCli(args, { runs, lanesFile, nodeArgs = [] }) {
+  const result = spawnSync(process.execPath, [...nodeArgs, join(REPO_ROOT, 'scripts', 'run-lane.mjs'), ...args], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    timeout: slowMs(30000),
+    windowsHide: true,
+    env: { ...process.env, ...GIT_IDENTITY, MACHINEROOM_RUNS: runs, MACHINEROOM_LANES_FILE: lanesFile, MACHINEROOM_RECORDINGS: join(runs, 'recordings') },
+  })
+  if (result.error) throw result.error
+  expect(result.status, result.stdout + result.stderr).toBe(0)
+}
+
 function readLines(file) {
   if (!existsSync(file)) return []
   return readFileSync(file, 'utf8')
@@ -1714,18 +1726,19 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(backupRecords[2].exitCode).toBe(0)
   })
 
-  it('continues an interrupted brief backup on the brief branch it switched to', async () => {
+  it('resumes an owned brief through the CLI and commits on the interrupted backup branch', async () => {
+    const brief = { ...BRIEF, id: 'P438x' }
     const base = tempDir('mr-interrupt-brief-backup-')
     const runs = join(base, 'runs')
     const project = join(base, 'project')
-    const primaryWorktree = join(base, '.worktrees', 'opencode')
+    const primaryWorktree = join(base, '.worktrees', 'claude')
     const backupWorktree = join(base, '.worktrees', 'backup')
     const callsFile = join(base, 'calls.jsonl')
     mkdirSync(runs, { recursive: true })
     saveHarnessSettings(runs, { programs: {}, off: [], laneReplies: 'interrupt' })
     makeRepo(project)
     makeRepo(primaryWorktree)
-    const briefBranch = `${branchFor(BRIEF)}-on-backup`
+    const briefBranch = `${branchFor(brief)}-on-backup`
     const backupScript = [
       "const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs')",
       "const { spawnSync } = require('node:child_process')",
@@ -1749,23 +1762,24 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     )
     const lanes = {
       orchestrator: { name: 'Orchestrator', harness: 'Claude Code', cli: { harness: 'claude', bin: 'claude', model: 'opus' } },
-      opencode: {
+      claude: {
         name: 'Primary',
-        harness: 'OpenCode',
+        harness: 'Claude Code',
         worktree: primaryWorktree,
         fallback: 'backup',
-        cli: { harness: 'opencode', bin: process.execPath, model: 'fake/model', commits: 'runner' },
+        cli: { harness: 'claude', bin: process.execPath, model: 'fake/model' },
       },
       backup: {
         name: 'Backup',
         harness: 'OpenCode',
         worktree: backupWorktree,
-        cli: { harness: 'opencode', bin: process.execPath, model: 'fake/backup' },
+        forbidden: ['wip.txt'],
+        cli: { harness: 'opencode', bin: process.execPath, model: 'fake/backup', commits: 'runner' },
       },
     }
     const lanesFile = join(base, 'lanes.json')
     writeFileSync(lanesFile, `${JSON.stringify(lanes, null, 2)}\n`)
-    writeActiveLanes(activeLanesFileFor(project, runs), ['opencode', 'backup'])
+    writeActiveLanes(activeLanesFileFor(project, runs), ['claude', 'backup'])
 
     const launches = []
     fsHooks.spawnRunner = (args, options) => {
@@ -1779,10 +1793,10 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
         }
         launches.push(run)
         if (launches.length === 1) {
-          const primaryName = 'opencode-P438X-20261206-120000'
-          writeFileSync(join(runs, `${primaryName}.meta.json`), JSON.stringify({ lane: 'opencode', briefs: [BRIEF.id], startedAt }))
+          const primaryName = `claude-${brief.id}-20261206-120000`
+          writeFileSync(join(runs, `${primaryName}.meta.json`), JSON.stringify({ lane: 'claude', briefs: [brief.id], startedAt }))
           writeFileSync(join(runs, `${primaryName}.log`), '{"type":"text","part":{"type":"text","text":"Primary started."}}\n')
-          writeFileSync(join(runs, 'opencode.lock'), JSON.stringify({ pid: run.pid, startedAt, log: `${primaryName}.log` }))
+          writeFileSync(join(runs, 'claude.lock'), JSON.stringify({ pid: run.pid, startedAt, log: `${primaryName}.log` }))
         }
         return child
       }
@@ -1798,7 +1812,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
             startedAt: args[args.indexOf('--started-at') + 1],
             list: () => [{ pid: run.pid, ppid: 0 }],
             kill: () => {
-              rmSync(join(runs, 'opencode.lock'), { force: true })
+              rmSync(join(runs, 'claude.lock'), { force: true })
               run.child.emit('close', null)
               return true
             },
@@ -1816,7 +1830,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
 
     const briefsDir = join(base, 'briefs')
     mkdirSync(briefsDir, { recursive: true })
-    writeFileSync(join(briefsDir, 'TASKS.md'), `# Task briefs\n\n**${BRIEF.id}. ${BRIEF.title} (OpenCode).** ${BRIEF.text}\n`)
+    writeFileSync(join(briefsDir, 'TASKS.md'), `# Task briefs\n\n**${brief.id}. ${brief.title} (Claude Code).** ${brief.text}\n`)
 
     const api = createRunsApi({
       projectRoot: project,
@@ -1827,20 +1841,20 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     })
     cleanups.push(() => api.stopAll())
 
-    const primary = api.startRun('opencode', [BRIEF.id])
+    const primary = api.startRun('claude', [brief.id])
     const primaryLaunch = launches[0]
     const primaryStart = primary.startedAt
     appendFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({
-      lane: 'opencode', briefs: [BRIEF.id], startedAt: primaryStart,
+      lane: 'claude', briefs: [brief.id], startedAt: primaryStart,
       finishedAt: new Date(Date.parse(primaryStart) + 1000).toISOString(), exitCode: 1, failover: { kind: 'quota', to: 'backup' },
     })}\n`)
 
-    const backupName = 'backup-P438X-20261206-120100'
+    const backupName = `backup-${brief.id}-20261206-120100`
     const backupLog = join(runs, `${backupName}.log`)
     const backupStartedAt = new Date(Date.parse(primaryStart) + 30000).toISOString()
     writeFileSync(join(runs, `${backupName}.meta.json`), JSON.stringify({
-      lane: 'backup', briefs: [BRIEF.id], startedAt: backupStartedAt, branch: '',
-      model: 'fake/backup', failoverFrom: { lane: 'opencode', startedAt: primaryStart },
+      lane: 'backup', briefs: [brief.id], startedAt: backupStartedAt, branch: '',
+      model: 'fake/backup', failoverFrom: { lane: 'claude', startedAt: primaryStart },
     }))
     writeFileSync(backupLog, '{"type":"text","part":{"type":"text","text":"Backup brief started."}}\n')
     writeFileSync(join(runs, 'backup.lock'), JSON.stringify({ pid: primaryLaunch.pid, startedAt: backupStartedAt, log: `${backupName}.log` }))
@@ -1851,7 +1865,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     const unseen = [{ from: 'orchestrator', text: 'Keep the brief backup branch.' }]
     const interrupted = await api.interruptLane({
       lane: 'backup',
-      held: { lane: 'opencode', bridgeStartedAt: primaryStart, startedAt: backupStartedAt },
+      held: { lane: 'claude', bridgeStartedAt: primaryStart, startedAt: backupStartedAt },
       startedAt: backupStartedAt,
       takeUnseen: () => unseen.splice(0),
       markSeen: () => {},
@@ -1866,52 +1880,40 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(stoppedRecords).toHaveLength(1)
     expect(stoppedRecords[0]).toMatchObject({
       lane: 'backup',
-      briefs: [BRIEF.id],
+      briefs: [brief.id],
       branch: briefBranch,
       killed: true,
       note: 'interrupted',
-      failoverFrom: { lane: 'opencode', startedAt: primaryStart },
+      failoverFrom: { lane: 'claude', startedAt: primaryStart },
     })
 
-    const continuationName = 'backup-P438X-20261206-120200'
-    const indexPath = join(RECORDINGS, 'index.json')
-    const recordingsExisted = existsSync(RECORDINGS)
-    const indexBefore = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null
-    const saved = process.env.MACHINEROOM_RUNS
-    process.env.MACHINEROOM_RUNS = runs
-    const spy = vi.spyOn(console, 'log').mockImplementation(() => {})
-    try {
-      const check = { mainCheckout: base, lanes, home: join(base, 'home'), temp: join(base, 'temp'), runs }
-      const result = await startLane({
-        options: { lane: 'backup', minutes: 1, continueFrom, folderCheck: check },
-        lane: lanes.backup,
-        lanes,
-        wanted: [BRIEF],
-        prompt: 'Original brief backup prompt.',
-        logPath: join(runs, `${continuationName}.log`),
-        usageFile: join(runs, `${continuationName}.usage.json`),
-        name: continuationName,
-      })
-      expect(result.code).toBe(0)
-    } finally {
-      spy.mockRestore()
-      if (saved === undefined) delete process.env.MACHINEROOM_RUNS
-      else process.env.MACHINEROOM_RUNS = saved
-      for (const name of [backupName, continuationName]) {
-        for (const suffix of ['run.jsonl', 'agents.json', 'tree.json']) {
-          rmSync(join(RECORDINGS, `${name}-${suffix}`), { force: true })
-        }
-      }
-      if (!recordingsExisted) rmSync(RECORDINGS, { recursive: true, force: true })
-      else if (indexBefore !== null) writeFileSync(indexPath, indexBefore)
-      else rmSync(indexPath, { force: true })
-    }
+    const preload = `
+      import fs from 'node:fs'
+      import childProcess from 'node:child_process'
+      import { syncBuiltinESMExports } from 'node:module'
+      const { readFileSync } = fs
+      const { spawnSync } = childProcess
+      fs.readFileSync = (file, ...args) => readFileSync(
+        file === ${JSON.stringify(join(REPO_ROOT, 'docs', 'agents', 'TASKS.md'))}
+          ? ${JSON.stringify(join(briefsDir, 'TASKS.md'))} : file, ...args)
+      childProcess.spawnSync = (file, args, options) =>
+        args?.[0] === 'rev-parse' && args[1] === '--git-common-dir' && options?.cwd === ${JSON.stringify(REPO_ROOT)}
+          ? spawnSync(file, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { ...options, cwd: ${JSON.stringify(base)} })
+          : spawnSync(file, args, options)
+      syncBuiltinESMExports()
+    `
+    gitIn(base, ['init', '-q', '-b', 'main'])
+    runContinuationCli(continuation.args, {
+      runs, lanesFile, nodeArgs: ['--import', `data:text/javascript,${encodeURIComponent(preload)}`],
+    })
 
     const calls = readLines(callsFile)
     expect(calls).toHaveLength(1)
     expect(calls[0].branch).toBe(briefBranch)
     expect(calls[0].wipText).toBe('uncommitted brief backup work\n')
-    expect(calls[0].prompt).toContain('Original brief backup prompt.')
+    expect(calls[0].prompt).toContain(`Task ${brief.id}: ${brief.title}`)
+    expect(calls[0].prompt).toContain(`Stay on branch ${briefBranch}.`)
+    expect(calls[0].prompt).toContain('Do not touch these paths: wip.txt.')
     expect(calls[0].prompt).toContain(INTERRUPT_PARAGRAPH)
     expect(calls[0].prompt).toContain('Keep the brief backup branch.')
 
@@ -1920,6 +1922,47 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(records[1].continues).toBe(backupName)
     expect(records[1].branch).toBe(briefBranch)
     expect(records[1].exitCode).toBe(0)
+    expect(records[1].commits).toHaveLength(1)
+    expect(gitIn(backupWorktree, ['branch', '--show-current'])).toBe(briefBranch)
+    expect(gitIn(backupWorktree, ['show', `${briefBranch}:note.txt`])).toBe('done')
+    expect(gitIn(backupWorktree, ['status', '--short'])).toBe('?? wip.txt')
+  })
+
+  it('gives only the resumed queue task the interrupt reply and continuation record', () => {
+    const base = tempDir('mr-interrupt-queue-reply-')
+    const runs = join(base, 'runs')
+    const project = join(base, 'project')
+    const lanesFile = join(base, 'lanes.json')
+    const queue = join(base, 'queue.txt')
+    const callsFile = join(base, 'calls.jsonl')
+    const stopped = 'backup-queue-20261206-120000-001-1'
+    const branch = 'machineroom/queue-opencode-test-on-backup'
+    const reply = 'Keep the first task on track.'
+    mkdirSync(runs, { recursive: true })
+    makeRepo(project, fakeCliScript({ callsFile, stopAtCall: 1 }))
+    gitIn(project, ['switch', '-c', branch])
+    writeFileSync(lanesFile, JSON.stringify({ backup: { cli: { harness: 'opencode', bin: process.execPath } } }))
+    writeFileSync(queue, 'First queue task.\n---\nSecond queue task.\n')
+    writeFileSync(join(runs, `${stopped}.interrupt.txt`), `${INTERRUPT_PARAGRAPH}\n\norchestrator: ${reply}\n`)
+    writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({
+      lane: 'backup', project, branch, queue: branch, queueIndex: 1, briefs: [],
+      killed: true, log: join(runs, `${stopped}.log`), failoverFrom: { lane: 'opencode' },
+    })}\n`)
+
+    runContinuationCli(['backup', '--project', project, '--queue', queue, '--continue-from', stopped], { runs, lanesFile })
+
+    const calls = readLines(callsFile)
+    expect(calls).toHaveLength(2)
+    expect(calls[0].prompt).toContain('First queue task.')
+    expect(calls[0].prompt.split(reply)).toHaveLength(2)
+    expect(calls[1].prompt).toContain('Second queue task.')
+    expect(calls[1].prompt).not.toContain(reply)
+    expect(calls[1].prompt).not.toContain(INTERRUPT_PARAGRAPH)
+    const records = readRecords(runs)
+    expect(records).toHaveLength(3)
+    expect(records[1]).toMatchObject({ queueIndex: 1, exitCode: 0, continues: stopped })
+    expect(records[2]).toMatchObject({ queueIndex: 2, exitCode: 0 })
+    expect(records[2]).not.toHaveProperty('continues')
   })
 
   it('leaves every earlier line of runs.jsonl byte for byte as it was and keeps a record appended during the interrupt', async () => {

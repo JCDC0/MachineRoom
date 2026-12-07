@@ -12,6 +12,8 @@ A failover claim follows the backup attempt's lane lock. While it holds the tick
 
 Sector Stop can also find an unclaimed live backup through the failover link in its log metadata. It stops the selected attempt by start time. An owner stop can kill a live backup through either lane's lock when both share a runner. After a stop or interrupt, the bridge tries to save the missing backup record before the stop note or continuation. The log metadata must name the backup, name its primary and have a valid start. The bridge keeps an existing row, so racing stops do not write two rows or send two completion wakes. It keeps `queue` and the queue index and saves the current worktree branch, or the metadata branch if Git cannot read it. It ignores an append error, so a completion wake is not guaranteed.
 
+A brief continuation checks ownership against the primary lane if the stopped run was on a failover backup. The backup keeps its own file rules. A fresh brief prompt tells the lane to stay on the saved branch, and runner commits use that branch. A queue continuation adds the interrupt reply and the `continues` field only to the resumed task.
+
 The bridge reads the stop report on command exit, error or timeout. It uses a reported stop or ended attempt even if later cleanup fails or times out. The cleanup problem stays in the output.
 
 After the runner saves a lost run, the drawer and outcomes table read it from `runs.jsonl` like any other stopped run. It has no recorded end time.
