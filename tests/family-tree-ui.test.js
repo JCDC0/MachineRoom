@@ -369,13 +369,21 @@ describe('FamilyTree rows', () => {
 
   it('shows the default mode, not a saved Bypass, after a harness switch', async () => {
     const { client } = makeClient()
+    const listeners = new Set()
+    client.subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
     client.family = async () => ({ ...FAMILY, nodes: FAMILY.nodes.map((node) => node.id === 'frontend' ? { ...node, harness: 'claude', model: 'sonnet' } : node) })
     client.orchestrators = async () => [{ id: 'frontend', harness: 'claude', model: 'sonnet', mode: 'bypass' }]
     client.harnesses = async () => ({ harnesses: [...HARNESSES.harnesses, { key: 'codex', name: 'Codex', available: true, models: [], efforts: [] }] })
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
+      expect(container.querySelector('[aria-label="Mode for Frontend"]').value).toBe('bypass')
       await type(root, container.querySelector('[aria-label="Harness for Frontend"]'), 'codex')
+      expect(container.querySelector('[aria-label="Mode for Frontend"]').value).toBe('auto')
+      await act(async () => {
+        listeners.forEach((fn) => fn({ topic: 'orchestrator' }))
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      })
       expect(container.querySelector('[aria-label="Mode for Frontend"]').value).toBe('auto')
     })
   })

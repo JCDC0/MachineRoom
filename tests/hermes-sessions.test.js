@@ -1,3 +1,4 @@
+import childProcess from 'node:child_process'
 import fs, { mkdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
@@ -351,6 +352,26 @@ describe('the Hermes session reader', () => {
     addMessage(dbPath, { sessionId: 'ses-owner', role: 'assistant', calls: [call('read_file', { path: 'src/b.js' }, 'b')] })
     restarted.reader.tick()
     expect(logFrames(restarted.frames).map((frame) => frame.payload.session)).toContain('ses-owner')
+  })
+
+  it('does not list processes for a live tentative holder on repeated ticks', () => {
+    const { projectRoot, runsFolder, dbPath } = setup()
+    writeFileSync(join(runsFolder, 'lane-1.meta.json'), JSON.stringify({ lane: 'lane', tentativeSessionId: 'ses-owner' }))
+    writeFileSync(join(runsFolder, 'lane.lock'), JSON.stringify({ pid: process.pid, log: 'lane-1.log' }))
+    addSession(dbPath, { id: 'ses-owner', cwd: projectRoot })
+    const list = vi.spyOn(childProcess, 'spawnSync')
+    syncBuiltinESMExports()
+    try {
+      const { reader } = startReader({ dbPath, projectRoot, runsFolder })
+      reader.tick()
+      reader.tick()
+      reader.tick()
+      expect(reader.sessions().has('ses-owner')).toBe(false)
+      expect(list).not.toHaveBeenCalled()
+    } finally {
+      list.mockRestore()
+      syncBuiltinESMExports()
+    }
   })
 
   it('reuses the lock verdict for 100 stale tentative sidecars until the lock changes', () => {
