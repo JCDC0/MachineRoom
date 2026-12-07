@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- Keep new native lane inbox replies whole when trimming context, or leave them pending if they do not fit (P954).
 - Reset the room state clock with the stream so replayed history keeps its recent files and child lifetimes (review 114).
 - Fix the UI text bugs for singular file and seat counts, repeated `on` in seat grant confirmation, trailing periods in `RoomBoundary`, unknown context windows in `AgentDock` and `agentContext`, `Could not start the run.` in `LaneConversation`, and formatted token limits in `autocompact` (P949).
 - Reset the pipeline activity clock with the stream so replayed history keeps its time (P943).
