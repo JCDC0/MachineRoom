@@ -155,7 +155,6 @@ const QUEUE_DIRTY_PROBLEM = 'A queue needs a clean project.'
 const CHECK_COMMAND_PROBLEM = 'Write the check command as up to 4 commands, one per line, in 500 characters or fewer.'
 const CHECK_COMMAND_COUNT_PROBLEM = 'A check holds at most 4 commands, one per line.'
 const clone = (value) => JSON.parse(JSON.stringify(value))
-const slug = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
 function tasksProblem(tasks) {
   if (!Array.isArray(tasks) || tasks.length < 1 || tasks.length > 20) return TASKS_PROBLEM
@@ -665,7 +664,7 @@ function seed(at) {
   }
 }
 
-export function createMockClient({ latencyMs = 120, runMs = latencyMs * 50, now = Date.now, requireApproval = true } = {}) {
+export function createMockClient({ latencyMs = 120, runMs = latencyMs * 50, now = Date.now } = {}) {
   const state = seed(now())
   state.agents = state.agents.map((agent) => ({ ...AGENT_DEFAULTS, ...agent }))
   let briefsText = SAMPLE_BRIEFS

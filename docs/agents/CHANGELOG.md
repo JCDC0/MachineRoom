@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Remove dead code audit 2's unused imports, unused `slug` helper and `requireApproval` option in `src/control/mock.js`, 15 unused CSS rules in `src/styles.css` and unread `review` and `label` parameters (P942, partial; `resolveContextWindow` left untouched because unlisted callers need edits).
 - Reconcile full tree recovery with the live room, deferring removal only while active work holds a file (P940).
 - Deliver a reply addressed to the primary during a live failover to the backup and send its interrupt to the backup attempt, as before P931, instead of refusing it.
 - Route replies and interrupts to the live failover backup and save its stopped record whichever lane stops the shared runner (P931).

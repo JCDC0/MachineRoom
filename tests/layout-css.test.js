@@ -351,11 +351,8 @@ describe('small control targets', () => {
       '.lens-rail-track': 'Vertical slider track.',
       '.lens-rail-fill': 'Decorative line inside the slider.',
       '.lens-rail-handle': 'Decorative marker inside the slider.',
-      '.mr-side-switch-knob': 'Decorative knob inside the switch.',
       '.mr-side-input': 'Sidebar text field.',
       '.mr-side-select': 'Sidebar select field.',
-      '.mr-family-vline': 'Decorative family tree connector.',
-      '.mr-family-hline': 'Decorative family tree connector.',
       '.mr-family-dot': 'Status indicator inside a family tree row.',
       '.mr-orch-dot': 'Status indicator inside a chip or the status line.',
       '.mr-agent-dot': 'Decorative sender dot inside a name.',
@@ -436,7 +433,6 @@ describe('small control targets', () => {
       '.hud-action-slot > button.hud-action-badge::after',
       '.transport-spend::after',
       '.mr-side .mr-side-menu-button::after',
-      '.mr-side .mr-side-switch::after',
       '.mr-side .mr-side-open-folder::after',
       '.mr-side .mr-repo-tree::after',
       '.mr-side .mr-repo-switch::after',
@@ -449,10 +445,9 @@ describe('small control targets', () => {
     const targets = sharedBlock(selectors, (body) => body.includes("content: ''"))
     expect(targets).toBeTruthy()
     expect(declarations(targets[2])).toMatchObject({ position: 'absolute', left: '50%', top: '50%', width: '100%', height: '100%', transform: 'translate(-50%, -50%)' })
-    const anchors = selectors.filter((selector) => selector.endsWith('::after') && !selector.includes('hud-action-badge') && !selector.includes('mr-side-switch')).map((selector) => selector.slice(0, -7))
+    const anchors = selectors.filter((selector) => selector.endsWith('::after') && !selector.includes('hud-action-badge')).map((selector) => selector.slice(0, -7))
     expect(sharedBlock(anchors, (body) => declarations(body).position === 'relative')).toBeTruthy()
     expect(rule('.hud-action-slot > .hud-action-badge').position).toBe('absolute')
-    expect(rule('.mr-side .mr-side-switch').position).toBe('relative')
   })
 
   it('gives the six small controls a 24 pixel hit area without a neighbour overlap', () => {
