@@ -1454,6 +1454,62 @@ export function boundMessages(messages, limit) {
   }
 }
 
+function boundNewInbox(messages, limit, lines) {
+  const original = messages.map((message) => ({ ...message }))
+  boundMessages(messages, limit)
+  const content = messages.at(-1)?.content
+  if (content === inboxText(lines) && messageChars(messages) <= limit) return true
+  if (lines.length === 1 && isInboxMessage(messages.at(-1))) {
+    const match = lines[0].match(/^([^\n]{1,80}?): ([\s\S]*)$/)
+    const prefix = `Messages for you while you work:\n${match ? `${match[1]}: ` : ''}[start cut]`
+    const tail = typeof content === 'string' && content.startsWith(prefix) ? content.slice(prefix.length).trimStart() : null
+    if (tail !== null && (match ? match[2] : lines[0]).endsWith(tail) && messageChars(messages) <= limit) return true
+  }
+  const fullMessage = original.pop()
+  const fullHistory = original.map((message) => ({ ...message }))
+  boundMessages(fullHistory, limit - JSON.stringify(fullMessage).length - 1)
+  fullHistory.push(fullMessage)
+  if (messageChars(fullHistory) <= limit) {
+    messages.splice(0, messages.length, ...fullHistory)
+    return true
+  }
+  const parts = lines.map((line) => {
+    const match = line.match(/^([^\n]{1,80}?): ([\s\S]*)$/)
+    return { line, prefix: `${match ? `${match[1]}: ` : ''}[start cut]`, body: match ? match[2] : line }
+  })
+  const rendered = parts.map((part) => JSON.stringify(part.line).length <= JSON.stringify(part.prefix).length ? part.line : part.prefix)
+  const newMessage = fullMessage
+  newMessage.content = inboxText(rendered)
+  boundMessages(original, limit - JSON.stringify(newMessage).length - 1)
+  original.push(newMessage)
+  if (messageChars(original) > limit) return false
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]
+    rendered[index] = part.line
+    original[original.length - 1].content = inboxText(rendered)
+    if (messageChars(original) <= limit) continue
+    let low = 0
+    let high = part.body.length - 1
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2)
+      const cut = part.body.slice(-mid)
+      const boundary = part.body.length === mid || /\s/.test(part.body[part.body.length - mid - 1])
+      const tail = boundary ? cut.trimStart() : /\s/.test(cut) ? cut.replace(/^\S+\s*/, '') : cut
+      rendered[index] = tail ? `${part.prefix} ${tail}` : part.prefix
+      original[original.length - 1].content = inboxText(rendered)
+      if (messageChars(original) <= limit) low = mid
+      else high = mid - 1
+    }
+    const cut = low > 0 ? part.body.slice(-low) : ''
+    const boundary = part.body.length === low || /\s/.test(part.body[part.body.length - low - 1])
+    const tail = boundary ? cut.trimStart() : /\s/.test(cut) ? cut.replace(/^\S+\s*/, '') : cut
+    rendered[index] = tail ? `${part.prefix} ${tail}` : part.prefix
+    original[original.length - 1].content = inboxText(rendered)
+  }
+  messages.splice(0, messages.length, ...original)
+  return true
+}
+
 const INBOX_TIMEOUT_MS = 3000
 const INBOX_POLL_MS = 1000
 
@@ -1652,8 +1708,10 @@ async function main() {
       const requestMessages = sendingCount > 0
         ? [...messages, { role: 'user', content: inboxText(heldLines) }]
         : [...messages]
-      boundMessages(requestMessages, limit)
-      if (sendingCount > 0 && (requestMessages.length === 2 || !isInboxMessage(requestMessages.at(-1)))) {
+      const inboxFits = sendingCount > 0
+        ? boundNewInbox(requestMessages, limit, heldLines.slice(0, sendingCount))
+        : (boundMessages(requestMessages, limit), true)
+      if (!inboxFits || (sendingCount > 0 && (requestMessages.length === 2 || !isInboxMessage(requestMessages.at(-1))))) {
         finish(true, `The new lane inbox replies do not fit in the ${limit} character context cap.`)
         return
       }
