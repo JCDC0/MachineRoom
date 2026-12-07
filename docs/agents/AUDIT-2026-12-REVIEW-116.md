@@ -46,3 +46,7 @@ Files: `server/runs.js`, `tests/runs-cache.test.js`, `tests/project-dispatch.tes
 Low Finding 4 (or record in `docs/agents/architecture/LIMITS.md`). Accept `runsFolder` in `createControlApi` (`server/control.js:175-194`) and pass it to `readLaneCosts({ agents, file })`; in `server/index.js:780` and `811-815`, pass `bridgeRunsFolder` (or include `lanesSourceObject.folder`). Test `createBridge({ lanesSource: { folder } })` without `MACHINEROOM_RUNS` on `/api/control/costs` and `/api/control/agents`.
 
 Files: `server/control.js`, `server/index.js`, `tests/lane-costs.test.js`.
+
+## Orchestrator's grading
+
+Both Mediums hold on main: `snapshot()` copies the live task as is, `maskRunText` skips `maskProfilePaths`, and the conversation route reads `readAllRunRecords` with no `roomRecords` filter. P961 fixes both. Low Findings 3 to 6 are recorded in `docs/agents/architecture/LIMITS.md` and get no brief.
