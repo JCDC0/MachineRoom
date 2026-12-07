@@ -456,6 +456,7 @@ export function snapshotSink(player, setSnapshot, initial) {
 
 export function resetRunState(state) {
   if (!state || typeof state !== 'object') return
+  state.latest = 0
   for (const agent of state.agents?.values() ?? []) {
     agent.status = 'idle'
     agent.runId = null

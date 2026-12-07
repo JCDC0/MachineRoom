@@ -52,6 +52,16 @@ describe('two runs of one agent', () => {
     expect(agent).toMatchObject({ runs: 2, outsideCount: 2 })
   })
 
+  it('resets the state clock so replayed history keeps its own times', () => {
+    const state = createState(tree, agents)
+    apply(state, start('r1', 1_000_000))
+    expect(state.latest).toBe(1_000_000)
+    resetRunState(state)
+    expect(state.latest).toBe(0)
+    apply(state, { ...start('r1', 1_000), replayed: true })
+    expect(state.latest).toBe(1_000)
+  })
+
   it('rebuilds run state from replay without counting file touches twice', () => {
     const state = createState(tree, agents)
     const read = tool('r1', 2, 'src/a.js')

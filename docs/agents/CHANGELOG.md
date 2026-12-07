@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reset the room state clock with the stream so replayed history keeps its recent files and child lifetimes (review 114).
 - Reset the pipeline activity clock with the stream so replayed history keeps its time (P943).
 - Remove dead code audit 2's unused imports, unused `slug` helper and `requireApproval` option in `src/control/mock.js`, 15 unused CSS rules in `src/styles.css` and unread `review` and `label` parameters (P942, partial; `resolveContextWindow` left untouched because unlisted callers need edits).
 - Reconcile full tree recovery with the live room, deferring removal only while active work holds a file (P940).
