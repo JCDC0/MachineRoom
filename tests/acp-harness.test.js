@@ -133,6 +133,18 @@ describe('acp harness', () => {
     expect(activities.filter((activity) => activity.type === 'tool.end')).toHaveLength(4)
   })
 
+  it('keeps a file touch when the kind arrives after the call starts', () => {
+    const parser = createAcpParser(ctx)
+    const start = parser.push(line({ sessionUpdate: 'tool_call', toolCallId: 'late', title: 'Read file' }), 1000)
+    const update = parser.push(line({ sessionUpdate: 'tool_call_update', toolCallId: 'late', kind: 'read', locations: [{ path: 'src/math.js' }] }), 1100)
+    const end = parser.push(line({ sessionUpdate: 'tool_call_update', toolCallId: 'late', status: 'completed' }), 1200)
+    const activities = [...start, ...update, ...end]
+    expect(activities.filter((activity) => activity.type === 'tool.start')).toEqual([
+      expect.objectContaining({ id: 'late', tool: 'read', touches: [{ path: 'src/math.js', mode: 'read', kind: 'file' }] }),
+    ])
+    expect(activities.filter((activity) => activity.type === 'tool.end')).toHaveLength(1)
+  })
+
   it('maps every ACP tool kind and its locations', () => {
     const calls = [
       { toolCallId: 'k1', name: 'read', kind: 'read', locations: [{ path: 'C:/work/repo/src/a.js' }] },

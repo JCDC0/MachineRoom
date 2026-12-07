@@ -231,8 +231,8 @@ export async function runAcp(options, { log = process.stdout, error = process.st
         ? offered.find((option) => option?.kind === 'reject_once')
           ?? offered.find((option) => String(option?.kind ?? '').startsWith('reject'))
         : offered.find((option) => option?.kind === (mode === 'bypass' ? 'allow_always' : 'allow_once'))
-          ?? offered.find((option) => option?.kind === 'allow_once')
-          ?? offered.find((option) => String(option?.kind ?? '').startsWith('allow'))
+          ?? (mode === 'bypass' ? offered.find((option) => option?.kind === 'allow_once')
+            ?? offered.find((option) => String(option?.kind ?? '').startsWith('allow')) : undefined)
       respond(message.id, choice ? { outcome: { outcome: 'selected', optionId: choice.optionId } } : { outcome: { outcome: 'cancelled' } })
       return
     }
