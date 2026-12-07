@@ -369,7 +369,7 @@ export function createClaudeSessionsReader(options = {}) {
 
   function registerChild(session, json) {
     const agentId = typeof json.toolUseResult?.agentId === 'string' ? json.toolUseResult.agentId.trim() : ''
-    if (!agentId) return
+    if (!/^[\w-]{1,128}$/.test(agentId)) return
     const callId = childCallId(json)
     if (!callId) return
     if (session.children.has(agentId)) return

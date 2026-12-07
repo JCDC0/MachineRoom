@@ -19,3 +19,7 @@ Reviewed at `475fdeb7`. High: 0. Medium: 0. Low: 4. These are code findings, not
 ## Coverage
 
 The December audits were searched for related session reader findings; the entire audit collection was not read in full. The focused Claude test file passed. The other readers were inspected without running their tests. Rotation behavior and the security scenario were inferred from code, not reproduced. The reader and bridge code was reviewed without inspecting real session data.
+
+## Orchestrator's grading
+
+All four stay Low. The id half of Finding 4 was fixed at the merge: `registerChild` in `server/claude-sessions.js` reads a child only when the agent id is 1 to 128 letters, digits, `_` or `-`, and `tests/claude-sessions.test.js` checks that an id with path parts reads nothing (it fails without the check). Findings 1 to 3 and the symlink half of Finding 4 are recorded in `docs/agents/architecture/LIMITS.md` and get no brief.

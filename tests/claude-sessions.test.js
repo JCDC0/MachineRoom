@@ -313,6 +313,30 @@ describe('claude sessions reader', () => {
     expect(statusFrames(frames).at(-1).payload.status).toBe('succeeded')
   })
 
+  it('reads no child file outside the session folder for an agent id with path parts', () => {
+    const { projectRoot, home, runs, sessionsFolder } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    const read = join(projectRoot, 'src', 'math.js')
+    const childItems = [
+      sessionLine('assistant', { role: 'assistant', content: [readUse('c1', read)] }, { sessionId: 'sess-esc' }, projectRoot),
+    ]
+    writeFileSync(join(sessionsFolder, '..', 'outside.jsonl'), jsonLines(childItems))
+
+    const agentUse = { type: 'tool_use', id: 'task-1', name: 'Agent', input: { description: 'Read the notes', subagent_type: 'Explore' } }
+    const items = [
+      sessionLine('user', { role: 'user', content: 'Go.' }, {}, projectRoot),
+      sessionLine('assistant', { role: 'assistant', content: [agentUse] }, {}, projectRoot),
+      sessionLine('user', { role: 'user', content: [result('task-1', 'child done')] }, { toolUseResult: { agentId: ['..', '..', '..', '..', '..', 'outside'].join('/') } }, projectRoot),
+    ]
+    writeFileSync(join(sessionsFolder, 'sess-esc.jsonl'), jsonLines(items))
+    reader.tick()
+
+    expect(chunks(frames).filter((chunk) => chunk.parent_tool_use_id === 'task-1')).toEqual([])
+  })
+
   it('skips a session that run-lane wrote, named in the runs folder meta', () => {
     const { projectRoot, home, runs, sessionsFolder } = setup()
     writeFileSync(join(runs, 'claude-S7a-20261024-120000.meta.json'), `${JSON.stringify({ lane: 'claude', project: projectRoot, sessionId: 'sess-skip' })}\n`)
