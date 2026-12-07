@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Reconcile full tree recovery with the live room, deferring removal only while active work holds a file (P940).
-
 - Deliver a reply addressed to the primary during a live failover to the backup and send its interrupt to the backup attempt, as before P931, instead of refusing it.
 - Route replies and interrupts to the live failover backup and save its stopped record whichever lane stops the shared runner (P931).
 - Record the live worktree branch when saving a stopped failover backup so queue and brief continuations stay on their branch (P930).
