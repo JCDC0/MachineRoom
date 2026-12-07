@@ -1345,7 +1345,7 @@ function isInboxMessage(message) {
     message.content.startsWith('Messages for you while you work:')
 }
 
-export function boundMessages(messages, limit) {
+export function boundMessages(messages, limit, protectedMessage = null) {
   if (messageChars(messages) <= limit) return
   const firstUser = messages.findIndex((message) => message?.role === 'user')
   const start = firstUser >= 0 ? firstUser + 1 : 2
@@ -1366,10 +1366,10 @@ export function boundMessages(messages, limit) {
   if (messageChars(messages) <= limit) return
   const inbox = []
   for (let index = start; index < messages.length; index += 1) {
-    if (isInboxMessage(messages[index])) inbox.push(index)
+    if (isInboxMessage(messages[index]) && messages[index] !== protectedMessage) inbox.push(index)
   }
   let removed = 0
-  for (let i = 0; i < inbox.length - 1; i += 1) {
+  for (let i = 0; i < inbox.length - (protectedMessage ? 0 : 1); i += 1) {
     if (messageChars(messages) <= limit) break
     messages.splice(inbox[i] - removed, 1)
     removed += 1
@@ -1396,6 +1396,7 @@ export function boundMessages(messages, limit) {
   for (const index of rest) {
     if (messageChars(messages) <= limit) return
     const message = messages[index]
+    if (message === protectedMessage) continue
     if (message?.role === 'assistant') {
       messages[index] = trimAssistant(message)
       continue
@@ -1445,7 +1446,7 @@ export function boundMessages(messages, limit) {
   for (let index = start; index < messages.length && messageChars(messages) > limit;) {
     let end = index + 1
     while (messages[end]?.role === 'tool') end += 1
-    if (index === newestTurn) {
+    if (index === newestTurn || messages[index] === protectedMessage) {
       index = end
       continue
     }
@@ -1649,11 +1650,10 @@ async function main() {
       }
       if (step > 0) heldLines.push(...(await readLaneInbox(seenInbox)).lines)
       const sendingCount = heldLines.length
-      const requestMessages = sendingCount > 0
-        ? [...messages, { role: 'user', content: inboxText(heldLines) }]
-        : [...messages]
-      boundMessages(requestMessages, limit)
-      if (sendingCount > 0 && (requestMessages.length === 2 || !isInboxMessage(requestMessages.at(-1)))) {
+      const newInbox = sendingCount > 0 ? { role: 'user', content: inboxText(heldLines) } : null
+      const requestMessages = newInbox ? [...messages, newInbox] : [...messages]
+      boundMessages(requestMessages, limit, newInbox)
+      if (newInbox && messageChars(requestMessages) > limit) {
         finish(true, `The new lane inbox replies do not fit in the ${limit} character context cap.`)
         return
       }
