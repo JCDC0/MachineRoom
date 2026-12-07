@@ -656,7 +656,7 @@ export function runnerCommitVersion(file = join(root, 'package.json')) {
   return nextVersion(JSON.parse(readFileSync(file, 'utf8')).version)
 }
 
-function runnerCommit({ laneKey, worktree, briefs, version = runnerCommitVersion(), branchSuffix = '', continueFrom = '' } = {}) {
+function runnerCommit({ laneKey, worktree, briefs, version = runnerCommitVersion(), branchSuffix = '', continuedBranch = '', continueFrom = '' } = {}) {
   const list = Array.isArray(briefs) ? briefs : []
   const title = String(list[0]?.title ?? '').trim()
   const result = { ok: true, committed: false, leftOut: [], error: '' }
@@ -682,7 +682,7 @@ function runnerCommit({ laneKey, worktree, briefs, version = runnerCommitVersion
     console.log(`The runner could not commit the ${laneKey} lane's work: ${error}`)
     return { ok: false, committed: false, leftOut, error }
   }
-  const targetBranch = `${branchFor(list[0])}${branchSuffix}`
+  const targetBranch = continuedBranch || `${branchFor(list[0])}${branchSuffix}`
   const currentBranch = String(run(['branch', '--show-current']).stdout ?? '').trim()
   if (currentBranch !== targetBranch) {
     const exists = continueFrom !== '' && run(['rev-parse', '--verify', '--quiet', `refs/heads/${targetBranch}`]).status === 0
@@ -1634,13 +1634,34 @@ function lostRunRecord(file, name, required = false) {
   return record
 }
 
-function continuationRecord(name, file = runsFile()) {
+function continuationRecord(name, file = runsFile(), { saveLost = true } = {}) {
   const existing = findRunRecordByName(readRecords(file), name)
   if (existing) return existing
   const lost = lostRunRecord(file, name, true)
   if (!lost) throw new Error(`There is no run named ${name}.`)
+  if (!saveLost) return lost
   if (!appendRunRecord(lost, { file })) throw new Error(`The lost run ${name} could not be saved.`)
   return findRunRecordByName(readRecords(file), name)
+}
+
+function checkContinuation(record, lane, project, briefIds) {
+  if (record.lane !== lane) throw new Error('The interrupted run has a different lane.')
+  if (Boolean(record.project) !== Boolean(project)) throw new Error('The interrupted run has a different project kind.')
+  if (JSON.stringify(record.briefs ?? []) !== JSON.stringify(briefIds)) throw new Error('The interrupted run has different brief ids.')
+}
+
+function continuedBriefOwner(record, briefIds) {
+  if (record.failoverFrom?.lane || !record.continues) return record.failoverFrom?.lane || record.lane
+  const records = readRecords()
+  const seen = new Set([record.continues])
+  let previous = findRunRecordByName(records, record.continues)
+  while (previous && previous.lane === record.lane && !previous.project && JSON.stringify(previous.briefs ?? []) === JSON.stringify(briefIds)) {
+    if (previous.failoverFrom?.lane) return previous.failoverFrom.lane
+    if (!previous.continues || seen.has(previous.continues)) break
+    seen.add(previous.continues)
+    previous = findRunRecordByName(records, previous.continues)
+  }
+  return record.lane
 }
 
 function recoverLostRuns(file = runsFile()) {
@@ -1898,7 +1919,8 @@ async function runQueueProject({ options, lane, lanes }) {
           const logPath = join(folder, `${name}.log`)
           const usageFile = join(folder, `${name}.usage.json`)
           const run = await startLane({
-            options, lane, lanes, wanted: [], prompt, logPath, usageFile, name,
+            options: number === startIndex ? options : { ...options, continueFrom: '' },
+            lane, lanes, wanted: [], prompt, logPath, usageFile, name,
             project: target.path, task, queue: { branch: activeBranch, index: number, size: tasks.length }, lockPath: lock,
             projectBranch: startBranch, deferRecord: true, base,
             worktreeSetup: target.worktreeSetup ?? '',
@@ -2134,10 +2156,20 @@ async function main() {
   options.folderCheck = folderCheck
 
   const briefs = parseBriefs(read('TASKS.md'))
+  const wanted = options.briefs.map((id) => briefs.find((item) => item.id.toUpperCase() === id.toUpperCase()))
+  const previous = options.continueFrom && wanted.every(Boolean)
+    ? continuationRecord(options.continueFrom, runsFile(), { saveLost: false })
+    : null
+  let ownerLane = options.lane
+  if (previous) {
+    const briefIds = wanted.map((brief) => brief.id)
+    checkContinuation(previous, options.lane, '', briefIds)
+    ownerLane = continuedBriefOwner(previous, briefIds)
+  }
   const problems = briefProblems({
     briefs,
     ids: options.briefs,
-    laneKey: options.lane,
+    laneKey: ownerLane,
     forbidden: lane.forbidden,
     branchExists: options.continueFrom ? () => false : branchExists,
     force: options.force === true,
@@ -2146,12 +2178,11 @@ async function main() {
     problems.forEach((sentence) => console.log(sentence))
     return 1
   }
-  const wanted = options.briefs.map((id) => briefs.find((item) => item.id.toUpperCase() === id.toUpperCase()))
   const rules = parseRules(read('HOUSE-RULES.md'))
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
   const agentDepth = readAgentDepth(runsFolder()).limit
-  const promptFor = (laneKey, branchSuffix = '') => unattendedPrompt(buildPrompt({ briefs: wanted, laneKey, lanes, rules, version, agentDepth, branchSuffix }), process.env)
-  const prompt = promptFor(options.lane)
+  const promptFor = (laneKey, branchSuffix = '', continuedBranch = '') => unattendedPrompt(buildPrompt({ briefs: wanted, laneKey, lanes, rules, version, agentDepth, branchSuffix, continuedBranch }), process.env)
+  const prompt = promptFor(options.lane, '', typeof previous?.branch === 'string' ? previous.branch.trim() : '')
   const folder = runsFolder()
   const name = uniqueRunName(folder, `${options.lane}-${wanted.map((brief) => brief.id).join('-')}-${stamp()}`)
   const logPath = join(folder, `${name}.log`)
@@ -2358,9 +2389,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
   let resumedSessionId = ''
   if (continueFrom !== '') {
     const record = continuationRecord(continueFrom, join(runsDir, 'runs.jsonl'))
-    if (record.lane !== options.lane) throw new Error('The interrupted run has a different lane.')
-    if (Boolean(record.project) !== Boolean(project)) throw new Error('The interrupted run has a different project kind.')
-    if (JSON.stringify(record.briefs ?? []) !== JSON.stringify(project ? [] : wanted.map((brief) => brief.id))) throw new Error('The interrupted run has different brief ids.')
+    checkContinuation(record, options.lane, project, project ? [] : wanted.map((brief) => brief.id))
     continuedBase = typeof record.base === 'string' ? record.base.trim() : ''
     continuedBranch = typeof record.branch === 'string' ? record.branch.trim() : ''
     const lost = record.stopReason === 'lost'
@@ -2375,11 +2404,14 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       if (currentBranch !== continuedBranch && !onBriefBranch) throw new Error('The interrupted run worktree is on a different branch.')
       continuedBranch = currentBranch
     }
+    if (!project && continuedBranch && typeof promptFor === 'function' && options?.retried !== true) {
+      fullPrompt = promptFor(options.lane, branchSuffix, continuedBranch)
+    }
     const interrupt = interruptFileText(runsDir, continueFrom)
     interruptText = interrupt.text
     interruptedBy = interrupt.sender
     if (options?.retried !== true && interruptText !== '') {
-      fullPrompt = `${prompt}\n\n${interruptText}`
+      fullPrompt = `${fullPrompt}\n\n${interruptText}`
     }
     if (lane.cli.harness === 'claude' && (!queue || queue.index === (record.queueIndex ?? 1))) {
       resumedSessionId = claudeResumeId(runsDir, continueFrom, project || lane.worktree, briefHash)
@@ -2784,7 +2816,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
     let commit = { ok: true, committed: false, leftOut: [], error: '' }
     if (!project && !killed && result.code === 0 && lane.cli?.commits === 'runner' && wanted.length > 0) {
       try {
-        commit = runnerCommit({ laneKey: options.lane, worktree: lane.worktree, briefs: wanted, branchSuffix, continueFrom })
+        commit = runnerCommit({ laneKey: options.lane, worktree: lane.worktree, briefs: wanted, branchSuffix, continuedBranch, continueFrom })
       } catch (error) {
         commit = { ok: false, committed: false, leftOut: [], error: String(error?.message ?? error) }
       }

@@ -4,6 +4,7 @@
 
 - Reset the pipeline activity clock with the stream so replayed history keeps its time (P943).
 - Reconcile full tree recovery with the live room, deferring removal only while active work holds a file (P940).
+- Keep the primary lane's brief ownership and the saved branch when a backup resumes. Give the interrupt reply and `continues` field only to the resumed queue task (P934).
 - Deliver a reply addressed to the primary during a live failover to the backup and send its interrupt to the backup attempt, as before P931, instead of refusing it.
 - Route replies and interrupts to the live failover backup and save its stopped record whichever lane stops the shared runner (P931).
 - Record the live worktree branch when saving a stopped failover backup so queue and brief continuations stay on their branch (P930).
