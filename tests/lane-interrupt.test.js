@@ -156,6 +156,28 @@ function runContinuationCli(args, { runs, lanesFile, nodeArgs = [] }) {
   expect(result.status, result.stdout + result.stderr).toBe(0)
 }
 
+function runBriefContinuationCli(args, { base, briefsFile, runs, lanesFile }) {
+  const preload = `
+    import fs from 'node:fs'
+    import childProcess from 'node:child_process'
+    import { syncBuiltinESMExports } from 'node:module'
+    const { readFileSync } = fs
+    const { spawnSync } = childProcess
+    fs.readFileSync = (file, ...args) => readFileSync(
+      file === ${JSON.stringify(join(REPO_ROOT, 'docs', 'agents', 'TASKS.md'))}
+        ? ${JSON.stringify(briefsFile)} : file, ...args)
+    childProcess.spawnSync = (file, args, options) =>
+      args?.[0] === 'rev-parse' && args[1] === '--git-common-dir' && options?.cwd === ${JSON.stringify(REPO_ROOT)}
+        ? spawnSync(file, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { ...options, cwd: ${JSON.stringify(base)} })
+        : spawnSync(file, args, options)
+    syncBuiltinESMExports()
+  `
+  gitIn(base, ['init', '-q', '-b', 'main'])
+  runContinuationCli(args, {
+    runs, lanesFile, nodeArgs: ['--import', `data:text/javascript,${encodeURIComponent(preload)}`],
+  })
+}
+
 function readLines(file) {
   if (!existsSync(file)) return []
   return readFileSync(file, 'utf8')
@@ -1726,7 +1748,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(backupRecords[2].exitCode).toBe(0)
   })
 
-  it('resumes an owned brief through the CLI and commits on the interrupted backup branch', async () => {
+  it.each(['attached', 'detached'])('resumes an owned brief through the CLI and commits on the %s backup branch', async (checkout) => {
     const brief = { ...BRIEF, id: 'P438x' }
     const base = tempDir('mr-interrupt-brief-backup-')
     const runs = join(base, 'runs')
@@ -1859,7 +1881,8 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     writeFileSync(backupLog, '{"type":"text","part":{"type":"text","text":"Backup brief started."}}\n')
     writeFileSync(join(runs, 'backup.lock'), JSON.stringify({ pid: primaryLaunch.pid, startedAt: backupStartedAt, log: `${backupName}.log` }))
 
-    gitIn(backupWorktree, ['switch', '-c', briefBranch])
+    const stoppedBranch = checkout === 'attached' ? briefBranch : ''
+    gitIn(backupWorktree, stoppedBranch ? ['switch', '-c', stoppedBranch] : ['switch', '--detach', 'HEAD'])
     writeFileSync(join(backupWorktree, 'wip.txt'), 'uncommitted brief backup work\n')
 
     const unseen = [{ from: 'orchestrator', text: 'Keep the brief backup branch.' }]
@@ -1881,38 +1904,23 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(stoppedRecords[0]).toMatchObject({
       lane: 'backup',
       briefs: [brief.id],
-      branch: briefBranch,
+      branch: stoppedBranch,
       killed: true,
       note: 'interrupted',
       failoverFrom: { lane: 'claude', startedAt: primaryStart },
     })
 
-    const preload = `
-      import fs from 'node:fs'
-      import childProcess from 'node:child_process'
-      import { syncBuiltinESMExports } from 'node:module'
-      const { readFileSync } = fs
-      const { spawnSync } = childProcess
-      fs.readFileSync = (file, ...args) => readFileSync(
-        file === ${JSON.stringify(join(REPO_ROOT, 'docs', 'agents', 'TASKS.md'))}
-          ? ${JSON.stringify(join(briefsDir, 'TASKS.md'))} : file, ...args)
-      childProcess.spawnSync = (file, args, options) =>
-        args?.[0] === 'rev-parse' && args[1] === '--git-common-dir' && options?.cwd === ${JSON.stringify(REPO_ROOT)}
-          ? spawnSync(file, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { ...options, cwd: ${JSON.stringify(base)} })
-          : spawnSync(file, args, options)
-      syncBuiltinESMExports()
-    `
-    gitIn(base, ['init', '-q', '-b', 'main'])
-    runContinuationCli(continuation.args, {
-      runs, lanesFile, nodeArgs: ['--import', `data:text/javascript,${encodeURIComponent(preload)}`],
-    })
+    runBriefContinuationCli(continuation.args, { base, briefsFile: join(briefsDir, 'TASKS.md'), runs, lanesFile })
 
     const calls = readLines(callsFile)
     expect(calls).toHaveLength(1)
-    expect(calls[0].branch).toBe(briefBranch)
+    expect(calls[0].branch).toBe(stoppedBranch)
     expect(calls[0].wipText).toBe('uncommitted brief backup work\n')
     expect(calls[0].prompt).toContain(`Task ${brief.id}: ${brief.title}`)
-    expect(calls[0].prompt).toContain(`Stay on branch ${briefBranch}.`)
+    const branchInstruction = stoppedBranch
+      ? `Stay on branch ${briefBranch}.`
+      : `Run: git switch -c ${briefBranch} refs/heads/main`
+    expect.soft(calls[0].prompt.includes(branchInstruction)).toBe(true)
     expect(calls[0].prompt).toContain('Do not touch these paths: wip.txt.')
     expect(calls[0].prompt).toContain(INTERRUPT_PARAGRAPH)
     expect(calls[0].prompt).toContain('Keep the brief backup branch.')
@@ -1926,6 +1934,48 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(gitIn(backupWorktree, ['branch', '--show-current'])).toBe(briefBranch)
     expect(gitIn(backupWorktree, ['show', `${briefBranch}:note.txt`])).toBe('done')
     expect(gitIn(backupWorktree, ['status', '--short'])).toBe('?? wip.txt')
+  })
+
+  it('recovers a lost brief backup on its suffixed branch through an earlier continuation', () => {
+    const brief = { ...BRIEF, id: 'P438x' }
+    const base = tempDir('mr-interrupt-brief-backup-lost-')
+    const runs = join(base, 'runs')
+    const worktree = join(base, '.worktrees', 'backup')
+    const lanesFile = join(base, 'lanes.json')
+    const briefsFile = join(base, 'TASKS.md')
+    const callsFile = join(base, 'calls.jsonl')
+    const stopped = `backup-${brief.id}-20261206-120000`
+    const lost = `backup-${brief.id}-20261206-120100`
+    const branch = `${branchFor(brief)}-on-backup`
+    mkdirSync(runs, { recursive: true })
+    makeRepo(worktree, fakeCliScript({ callsFile, stopAtCall: 1 }))
+    const startHead = gitIn(worktree, ['rev-parse', 'HEAD'])
+    gitIn(worktree, ['switch', '-c', branch])
+    gitIn(worktree, ['commit', '--allow-empty', '-m', 'Keep the backup work'])
+    writeFileSync(lanesFile, JSON.stringify({
+      backup: {
+        name: 'Backup', harness: 'OpenCode', worktree, forbidden: [],
+        cli: { harness: 'opencode', bin: process.execPath, model: 'fake/backup' },
+      },
+    }))
+    writeFileSync(briefsFile, `# Task briefs\n\n**${brief.id}. ${brief.title} (Claude Code).** ${brief.text}\n`)
+    const run = { lane: 'backup', briefs: [brief.id], branch: '', base: startHead }
+    writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({
+      ...run, killed: true, log: join(runs, `${stopped}.log`), failoverFrom: { lane: 'claude' },
+    })}\n`)
+    writeFileSync(join(runs, `${lost}.meta.json`), JSON.stringify({ ...run, continues: stopped }))
+    writeFileSync(join(runs, `${lost}.log`), '')
+
+    runBriefContinuationCli(['backup', brief.id, '--continue-from', lost], { base, briefsFile, runs, lanesFile })
+
+    const calls = readLines(callsFile)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].branch).toBe(branch)
+    expect(calls[0].prompt).toContain(`Stay on branch ${branch}.`)
+    const records = readRecords(runs)
+    expect(records).toHaveLength(3)
+    expect(records[1]).toMatchObject({ stopReason: 'lost', branch: '', continues: stopped })
+    expect(records[2]).toMatchObject({ branch, continues: lost, exitCode: 0 })
   })
 
   it('gives only the resumed queue task the interrupt reply and continuation record', () => {

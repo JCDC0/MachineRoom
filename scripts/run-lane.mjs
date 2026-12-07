@@ -1650,8 +1650,9 @@ function checkContinuation(record, lane, project, briefIds) {
   if (JSON.stringify(record.briefs ?? []) !== JSON.stringify(briefIds)) throw new Error('The interrupted run has different brief ids.')
 }
 
-function continuedBriefOwner(record, briefIds) {
-  if (record.failoverFrom?.lane || !record.continues) return record.failoverFrom?.lane || record.lane
+function continuedBriefPrimaryLane(record, briefIds) {
+  if (record.failoverFrom?.lane) return record.failoverFrom.lane
+  if (!record.continues) return ''
   const records = readRecords()
   const seen = new Set([record.continues])
   let previous = findRunRecordByName(records, record.continues)
@@ -1661,7 +1662,7 @@ function continuedBriefOwner(record, briefIds) {
     seen.add(previous.continues)
     previous = findRunRecordByName(records, previous.continues)
   }
-  return record.lane
+  return ''
 }
 
 function recoverLostRuns(file = runsFile()) {
@@ -2160,16 +2161,17 @@ async function main() {
   const previous = options.continueFrom && wanted.every(Boolean)
     ? continuationRecord(options.continueFrom, runsFile(), { saveLost: false })
     : null
-  let ownerLane = options.lane
+  let primaryLane = ''
   if (previous) {
     const briefIds = wanted.map((brief) => brief.id)
     checkContinuation(previous, options.lane, '', briefIds)
-    ownerLane = continuedBriefOwner(previous, briefIds)
+    primaryLane = continuedBriefPrimaryLane(previous, briefIds)
   }
+  const branchSuffix = primaryLane ? `-on-${options.lane}` : ''
   const problems = briefProblems({
     briefs,
     ids: options.briefs,
-    laneKey: ownerLane,
+    laneKey: primaryLane || options.lane,
     forbidden: lane.forbidden,
     branchExists: options.continueFrom ? () => false : branchExists,
     force: options.force === true,
@@ -2182,7 +2184,7 @@ async function main() {
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
   const agentDepth = readAgentDepth(runsFolder()).limit
   const promptFor = (laneKey, branchSuffix = '', continuedBranch = '') => unattendedPrompt(buildPrompt({ briefs: wanted, laneKey, lanes, rules, version, agentDepth, branchSuffix, continuedBranch }), process.env)
-  const prompt = promptFor(options.lane, '', typeof previous?.branch === 'string' ? previous.branch.trim() : '')
+  const prompt = promptFor(options.lane, branchSuffix, typeof previous?.branch === 'string' ? previous.branch.trim() : '')
   const folder = runsFolder()
   const name = uniqueRunName(folder, `${options.lane}-${wanted.map((brief) => brief.id).join('-')}-${stamp()}`)
   const logPath = join(folder, `${name}.log`)
@@ -2210,7 +2212,7 @@ async function main() {
   const startedAt = laneStartTime(options)
   const lock = takeRunLock(folder, options.lane, { worktree: lane.worktree }, startedAt, basename(logPath))
   try {
-    const run = await startLane({ options, lane, lanes, wanted, prompt, promptFor, logPath, usageFile, name, lockPath: lock, startedAt })
+    const run = await startLane({ options, lane, lanes, wanted, prompt, promptFor, branchSuffix, logPath, usageFile, name, lockPath: lock, startedAt })
     return run.code
   } finally {
     releaseLaneLock(lock)
