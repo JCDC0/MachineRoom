@@ -1703,12 +1703,22 @@ describe('FamilyTree seats', () => {
   })
 
   it('says no limit for a ring with no seats and leaves its field empty', async () => {
-    const { client } = seatsClient([{ ring: 0, taken: 2, limit: null }])
+    const { client } = seatsClient([
+      { ring: 0, taken: 2, limit: null },
+      { ring: 1, taken: 1, limit: null },
+      { ring: 2, taken: 1, limit: 1 },
+    ])
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       const group = container.querySelector('.mr-family-seats')
-      expect(group.querySelector('.mr-family-seat-line').textContent).toBe('Ring 0 · 2 seats, no limit')
-      expect(classesOf(group.querySelector('.mr-family-seat-line'))).not.toContain('is-full')
+      const lines = Array.from(group.querySelectorAll('.mr-family-seat-line'))
+      expect(lines.map((line) => line.textContent)).toEqual([
+        'Ring 0 · 2 seats, no limit',
+        'Ring 1 · 1 seat, no limit',
+        'Ring 2 · 1 of 1 seat',
+      ])
+      expect(classesOf(lines[0])).not.toContain('is-full')
+      expect(classesOf(lines[2])).toContain('is-full')
       expect(group.querySelector('.mr-family-seat-input').value).toBe('')
     })
   })

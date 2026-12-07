@@ -13,7 +13,8 @@ export default class RoomBoundary extends Component {
   render() {
     if (this.state.error) {
       const raw = this.state.error?.message
-      const message = typeof raw === 'string' && raw ? raw.slice(0, 120) : 'no message'
+      const sliced = typeof raw === 'string' && raw ? raw.slice(0, 120).replace(/\.+$/, '') : ''
+      const message = sliced || 'no message'
       return (
         <div className="room-boundary" role="alert">
           <p>The room stopped: {message}.</p>

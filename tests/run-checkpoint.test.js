@@ -298,6 +298,47 @@ describe('a lane run checkpoint', { timeout: 60000 }, () => {
       })
       await settle(20)
       expect(rowValue(container, 'Checkpoint')).toBeNull()
+
+      const single = {
+        lane: 'opencode',
+        startedAt: '2026-11-16T12:30:00.000Z',
+        checkpoint: { head: 'abcdef1234567890', branch: 'feat/x', dirty: true, dirtyFiles: ['readme.txt'], dirtyCount: 1 },
+      }
+      answer = { running: [], last: [single] }
+      await act(async () => {
+        root.render(
+          createElement(Inspector, {
+            target: { kind: 'agent', id: 'opencode' },
+            live: true,
+            bridge: true,
+            client: { runs: async () => answer },
+            lanes: [lane],
+            liveRuns: [],
+            tasks: [],
+            log: [],
+          })
+        )
+      })
+      await settle(20)
+      expect(rowValue(container, 'Checkpoint')).toBe('abcdef1 on feat/x, 1 changed file kept without a recovery ref')
+
+      answer = { running: [], last: [{ ...single, checkpoint: { ...single.checkpoint, recovery: '1234567890abcdef' } }] }
+      await act(async () => {
+        root.render(
+          createElement(Inspector, {
+            target: { kind: 'agent', id: 'opencode' },
+            live: true,
+            bridge: true,
+            client: { runs: async () => answer },
+            lanes: [lane],
+            liveRuns: [],
+            tasks: [],
+            log: [],
+          })
+        )
+      })
+      await settle(20)
+      expect(rowValue(container, 'Checkpoint')).toBe('abcdef1 on feat/x, 1 changed file kept as 1234567')
     })
   })
 
@@ -385,7 +426,7 @@ describe('a lane run checkpoint', { timeout: 60000 }, () => {
       })
       await settle(20)
       expect(rowValue(container, 'Checkpoint')).toBe(
-        `${head.slice(0, 7)} on main, 2 changed files kept as ${record.checkpoint.recovery.slice(0, 7)}, 1 untracked files not kept`
+        `${head.slice(0, 7)} on main, 2 changed files kept as ${record.checkpoint.recovery.slice(0, 7)}, 1 untracked file not kept`
       )
     })
 

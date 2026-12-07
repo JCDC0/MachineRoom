@@ -240,7 +240,7 @@ describe('the room commands', () => {
       await mount(root, client, { initialChat: seatChat, initialDraft: '/grant 3 1' })
       await submit(container)
       expect(calls.send).toHaveLength(0)
-      expect(container.textContent).toContain('3 lanes turned on on ring 0 (2 of 3 seats free)')
+      expect(container.textContent).toContain('3 lanes turned on in ring 0 (2 of 3 seats free)')
       expect(container.textContent).toContain('1 sub on ring 1 (3 of 4 seats free)')
 
       const cancel = Array.from(container.querySelectorAll('.mr-orch-confirm-btn')).find(

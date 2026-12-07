@@ -557,7 +557,33 @@ describe('AgentDock', () => {
     expect(html).toContain('Focus')
     expect(html).toContain('Log')
     expect(html).toContain('Open chat')
-    expect(html).toContain('60% of 200000 tokens')
+    expect(html).toContain('120k of 200k tokens')
+  })
+
+  it('shows formatted context tokens without null when the window is unknown', () => {
+    const withUnknownWindow = { ...orchestrator, contextTokens: 12500, contextWindow: null }
+    const ctx = agentContext({
+      agent: null,
+      lanes: [lane, withUnknownWindow],
+      costs: board([]),
+      liveRuns: [],
+      tasks: [],
+      log: [],
+    })
+    expect(ctx.context.label).toBe('12.5k tokens')
+
+    const html = renderToString(
+      createElement(AgentDock, {
+        agent: null,
+        lanes: [lane, withUnknownWindow],
+        costs: board([]),
+        liveRuns: [],
+        tasks: [],
+        log: [],
+      })
+    )
+    expect(html).toContain('12.5k tokens')
+    expect(html).not.toContain('null')
   })
 
   it('draws the Autocompact switch for the orchestrator', () => {
@@ -574,7 +600,7 @@ describe('AgentDock', () => {
     )
 
     expect(html).toContain('Autocompact')
-    expect(html).toContain('85% of 200000 tokens')
+    expect(html).toContain('170k of 200k tokens')
     expect(html).toContain('role="switch"')
     expect(html).toContain('checked')
   })

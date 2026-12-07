@@ -258,7 +258,7 @@ describe('orchestratorChat helpers', () => {
     const chat = normalizeChat({ state: 'idle', seats })
     expect(chat.seats).toMatchObject({ ring: 1, nextRing: null, depth: 2, grant: { lanes: 2, subs: 0 } })
     const grantLine = seatConfirmText({ kind: 'grant', lanes: 3, subs: 1 }, chat.seats, { id: 'neon', name: 'Neon' })
-    expect(grantLine).toContain('3 lanes turned on on ring 1 (2 of 4 seats free)')
+    expect(grantLine).toContain('3 lanes turned on in ring 1 (2 of 4 seats free)')
     expect(grantLine).toContain('0 subs (ring 1 is the last allowed ring at depth 2)')
     expect(grantLine).toContain('AGY needs Bypass mode')
     const revokeLine = seatConfirmText({ kind: 'revoke' }, chat.seats, { id: 'neon', name: 'Neon' })

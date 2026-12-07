@@ -50,7 +50,9 @@ const SEATS_SHAPE_PROBLEM = 'Seats must be whole numbers from 0, or empty for no
 
 export function seatLine(row) {
   const head = `Ring ${row.ring} · ${row.taken}`
-  return row.limit === null ? `${head} seats, no limit` : `${head} of ${row.limit} seats`
+  return row.limit === null
+    ? `${head} ${row.taken === 1 ? 'seat' : 'seats'}, no limit`
+    : `${head} of ${row.limit} ${row.limit === 1 ? 'seat' : 'seats'}`
 }
 
 export function seatDraftValue(row) {
