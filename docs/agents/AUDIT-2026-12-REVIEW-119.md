@@ -20,3 +20,7 @@ P956 and P964 each have a test that exercises the missing behavior (a detached b
 - **Answer a refused-by-policy always-only ACP request with a reject when one is offered.** Test an always-only offer beside a one-time reject in Plan and Auto. Files: `scripts/acp-run.mjs`, `tests/acp-permissions.test.js`.
 
 Finding 3 is a known limit to record in `LIMITS.md`, not a fix brief.
+
+## Orchestrator's grading
+
+No High or Medium, so tonight's fixes hold. Findings 1 and 2 stay Low and get briefs, P966 and P967, for the next session. Finding 3 is recorded in `docs/agents/architecture/LIMITS.md`.
