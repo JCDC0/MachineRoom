@@ -2,7 +2,7 @@
 
 MachineRoom is a React and three.js viewer that shows coding agents working on one project as a 3D room in your browser.
 
-The canonical guide is [docs/agents/ARCHITECTURE.md](docs/agents/ARCHITECTURE.md). The rules for every agent are in [docs/agents/HOUSE-RULES.md](docs/agents/HOUSE-RULES.md). The order of work is in [docs/agents/PLAN.md](docs/agents/PLAN.md) and the briefs are in [docs/agents/TASKS.md](docs/agents/TASKS.md). The code is the first authority, then ARCHITECTURE.md, then every other doc.
+The canonical guide is [docs/agents/ARCHITECTURE.md](docs/agents/ARCHITECTURE.md). The rules for every agent are in [docs/agents/HOUSE-RULES.md](docs/agents/HOUSE-RULES.md). The order of work is in [docs/agents/PLAN.md](docs/agents/PLAN.md) and the task list is in [docs/agents/TASKS.md](docs/agents/TASKS.md). The code is the first authority, then ARCHITECTURE.md, then every other doc.
 
 ## Setup
 
@@ -54,7 +54,7 @@ npm run pack-check
 
 - `npm test` runs vitest in Node with no browser needed.
 - `npm run build` builds the client bundle and catches broken imports.
-- `npm run serve -- doctor --root <folder>` checks the project folder, git, the runs folder and the lane programs, starts nothing, and exits 1 when a check fails.
+- `npm run serve -- doctor --root <folder>` checks the project folder, its file list, git, an agent guide (`AGENTS.md`, `CLAUDE.md` or `GEMINI.md`), the built viewer, Node 24 or newer, the runs folder, every lane program, and every harness, starts nothing, and exits 1 when a check fails.
 - `npm run history-audit` scans main, the tags and the tracked files for keys, e-mail addresses, Windows user paths, the profile name and private folder paths. A key is never printed. It exits 1 on any finding.
 - `npm run pack-check` checks what an npm pack would hold. It fails on a file the one-port command needs but the pack leaves out, and on `.env`, tests, recordings, dev tools, `node_modules`, `.git` or logs in the pack.
 - Continuous integration runs `npm test`, `npm run build`, `npm run pack-check` and `npm run history-audit` on Ubuntu and Windows.
@@ -62,23 +62,26 @@ npm run pack-check
 
 ## Working with lanes
 
-A lane is one agent on one harness. On this repository, each lane has its own worktree and branch, listed in `docs/agents/lanes.json`.
+A lane is one agent on one harness. By default `config/lanes.json` holds only the orchestrator. Add lanes in the room's Agents tab (`<runs>/agents.json`) or point `MACHINEROOM_LANES_DIR` at another folder holding `lanes.json`.
 
-The live lanes are `opencode` to `opencode5`, `agy`, `agy2`, `agy3` and `claude`. `opencode6` and `opencode7` are experiment lanes trying `opencode/crouton-alpha-free` at high reasoning. `opencode8` to `opencode10` and `hermes` are retired, so `npm run run-lane` refuses them.
+### Running a lane from a terminal
 
-### Running a lane on a brief
-
-Run a lane on an open brief from the terminal:
+Run a lane on a project task or queue from the terminal:
 
 ```
-npm run run-lane -- opencode <brief>
+npm run run-lane -- <lane> --project <folder> --task "Fix the failing test."
+npm run run-lane -- <lane> --project <folder> --queue queue.txt --test "npm test"
 ```
 
-- Add `--dry-run` to print the command without starting it.
+- `--worktree` runs inside `<project>/.worktrees/<lane>` on a queue branch and commits when tests pass.
+- `--allow-dirty` lets a single `--project` task run without `--worktree` when the folder has uncommitted changes.
+- `--dry-run` prints the command without starting it.
 - `--list` prints the last 10 run records.
 - `--stats` (with `--since YYYY-MM-DD`) prints runs, minutes and cost per lane and model.
-- `--model` and `--reasoning` change the model for that run only.
+- `--outcomes` (with `--since YYYY-MM-DD`) prints the merge table.
+- `--model`, `--mode` and `--reasoning` change settings for that run only.
 - `--minutes N` sets the time limit, 100 by default.
+- `--test <command>` runs a check after each task (repeat up to four times; defaults to `npm test` when present).
 
 ### Stopping a lane run
 
@@ -119,30 +122,27 @@ npm run worktrees -- --project <folder>
 npm run worktrees -- --project <folder> --clean
 ```
 
-This lists each `<project folder>/.worktrees/<lane>` with its branch, commits ahead of the project branch, uncommitted changes and merge status. `--clean` removes only clean, merged worktrees with `git worktree remove`. It never deletes a branch and leaves a lane whose lock file names a live process.
+This lists each `<project folder>/.worktrees/<lane>` with its branch, commits ahead of the project branch, uncommitted changes and merge status. `--clean` removes only clean, merged worktrees that hold no ignored files besides `node_modules`, using `git worktree remove`. It never deletes a branch and leaves a lane whose lock file names a live process.
 
 ### Reviews and merges
 
-Press `C` or click CONTROL in the room to open Reviews. Each lane shows its branch, commits ahead, files and last run. Click a row to see the diff.
+Press `C` or click Work in the room, then open Merge. Each lane shows its branch, commits ahead, changed files and last run. Click a row to see the diff.
 
-The orchestrator reviews lane branches against `refs/heads/main` using `npm run review-lane -- <lane>`. It checks commits ahead, uncommitted changes, forbidden paths, brief file lists, em dashes, keys, user paths, email addresses, emoji, bold text, new dependencies, heuristics such as bare git and fetch without a signal, commit prefixes, and then `npm test` and `npm run build` on the merge.
+`npm run review-lane -- <lane>` checks a lane branch in its worktree against `refs/heads/main`. It checks commits ahead, uncommitted changes, forbidden paths, declared file lists, em dashes, keys, user paths, email addresses, emoji, bold text, new dependencies, heuristics such as bare git and fetch without a signal, the changelog line, commit prefixes, and then `npm test` and `npm run build` on the merge.
 
 The bridge merges one lane at a time. On this repository it needs the main checkout on main with no uncommitted changes, a clean lane and the lane's exact head, makes one merge commit, and stops on a conflict with main left as it was. On another project it compares the lane with that project's current branch and merges only by fast forward. It never pushes.
 
 ### Harness notes
 
-- Bringing a retired lane back: remove `"retired": true` from its entry in `docs/agents/lanes.json`. Then check its `cli` block, executable path and model.
 - Adding a Direct API lane: a Direct API lane names a saved endpoint in its `cli.endpoint` and runs on the `machineroom` harness through `scripts/mr-agent.mjs`. Add its key and endpoint in Settings under Direct API, then pick its model in the family tree.
-- Adding an ACP lane: any Agent Client Protocol agent can be added as a lane with its own `cli.bin` and args in `docs/agents/lanes.json`. It runs through `scripts/acp-run.mjs`.
+- Adding an ACP lane: any Agent Client Protocol agent can be added as a lane with its own `cli.bin` and args in `lanes.json`. It runs through `scripts/acp-run.mjs`.
 - See [docs/agents/HARNESSES.md](docs/agents/HARNESSES.md) for the harness registry and descriptors.
 
 ## Recordings
 
-Every run started with `npm run run-lane` on a brief writes a recording under `public/recordings/` when it ends and prints `room: /?recording=<name>`.
-
 A project run and a queue run write no recording. They show live in the room with `--lanes`.
 
-The name is the run's log name. `public/recordings/index.json` lists the last 50 recordings, newest first, with lane, briefs, model, start time, minutes, exit code, frame count and tool call count.
+When a recorded run exists, its name is the run's log name. `public/recordings/index.json` lists the last 50 recordings, newest first, with lane, model, start time, minutes, exit code, frame count and tool call count.
 
 To turn run 1 of the lane run list into a recording again:
 
