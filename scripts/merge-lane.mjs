@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { newestRunFor, parseDiff, unreleasedRange } from '../src/briefs/review.js'
 import { readAllRunRecords, runsFile } from '../server/runs.js'
 import { runCheck } from '../server/processTree.js'

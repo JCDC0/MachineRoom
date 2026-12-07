@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Reset the pipeline activity clock with the stream so replayed history keeps its time (P943).
+- Remove dead code audit 2's unused imports, unused `slug` helper and `requireApproval` option in `src/control/mock.js`, 15 unused CSS rules in `src/styles.css` and unread `review` and `label` parameters (P942, partial; `resolveContextWindow` left untouched because unlisted callers need edits).
 - Reconcile full tree recovery with the live room, deferring removal only while active work holds a file (P940).
 - Keep the primary lane's brief ownership and the saved branch when a backup resumes. Give the interrupt reply and `continues` field only to the resumed queue task (P934).
 - Deliver a reply addressed to the primary during a live failover to the backup and send its interrupt to the backup attempt, as before P931, instead of refusing it.

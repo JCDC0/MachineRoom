@@ -486,7 +486,7 @@ export default function ReviewsPanel({
     setMergeConflictFiles([])
   }
 
-  function handleOpenPrepare(event, review, row) {
+  function handleOpenPrepare(event, row) {
     event.stopPropagation()
     if (merging || preparing) return
     if (!canAskMain(client)) return
@@ -775,7 +775,7 @@ export default function ReviewsPanel({
                           <button
                             type="button"
                             className="review-prepare-btn"
-                            onClick={(e) => handleOpenPrepare(e, review, row)}
+                            onClick={(e) => handleOpenPrepare(e, row)}
                           >
                             Ask to prepare
                           </button>

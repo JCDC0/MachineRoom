@@ -154,7 +154,7 @@ async function waitFor(page, expression, label, timeout = 20000) {
   throw new Error(`Timed out waiting for ${label}.`)
 }
 
-async function waitStable(page, expression, label, stableMs = 800, timeout = 20000) {
+async function waitStable(page, expression, stableMs = 800, timeout = 20000) {
   const start = Date.now()
   let last = null
   let since = 0
@@ -218,7 +218,7 @@ async function load(page, url, kind) {
   await waitFor(page, `document.querySelector('.surface-layers canvas') !== null`, 'the WebGL canvas')
   await waitFor(page, `document.fonts.status === 'loaded'`, 'the fonts', 15000)
   await waitFor(page, `document.querySelectorAll('.mr-card').length > 0`, 'the folder cards', 30000)
-  await waitStable(page, `document.querySelectorAll('.mr-card').length`, 'the folder cards', 700, 20000)
+  await waitStable(page, `document.querySelectorAll('.mr-card').length`, 700, 20000)
   await sleep(1200)
 }
 
@@ -336,7 +336,7 @@ async function main() {
     await sleep(1800)
     await key(page, 'c', 'KeyC')
     await waitFor(page, `document.querySelector('.control-drawer') !== null`, 'the control drawer')
-    await waitStable(page, `document.querySelector('.control-panel-content')?.innerText.length ?? 0`, 'the dispatch content', 700, 15000)
+    await waitStable(page, `document.querySelector('.control-panel-content')?.innerText.length ?? 0`, 700, 15000)
     await sleep(1200)
     rows.push(await capture(page, outFolder, 'drawer.png'))
 
@@ -344,7 +344,7 @@ async function main() {
     rows.push(await capture(page, outFolder, 'connect.png'))
 
     await load(page, `${base}/?replay&scale=40000`, 'room')
-    await waitStable(page, `document.querySelectorAll('.mr-card').length`, 'the scale room', 1500, 40000)
+    await waitStable(page, `document.querySelectorAll('.mr-card').length`, 1500, 40000)
     await sleep(3000)
     rows.push(await capture(page, outFolder, 'scale.png'))
 

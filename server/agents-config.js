@@ -1,6 +1,6 @@
 import { clearHarnessChecks, harnessStatus, HARNESS_OFF_PROBLEM, readHarnessSettings, updateHarnessSettings } from './harness-settings.js'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { projectLanesFileFor, readHiddenLanes, writeHiddenLanes } from './active-lanes.js'
 import { readEndpoints } from './endpoints.js'
 import { MODELS, modelsFor } from './models.js'
