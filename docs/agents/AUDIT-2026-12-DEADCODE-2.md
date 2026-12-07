@@ -1,0 +1,1388 @@
+# December 2026 dead code and stale exports audit (P937)
+
+Static AST and text audit of `src/`, `server/`, `scripts/`, `bin/` and `vite.config.js` on `main` (`272` non-test code files, `454` test files, and `src/styles.css`).
+Excludes `server/family.js` `readTop` and `scripts/worktrees.mjs` `folderName` from `docs/agents/AUDIT-2026-12-FLAKES-DEADCODE.md`, both already removed from `main`.
+No test suite was run.
+
+Orchestrator's note: P942 removes the unused imports, the unused private helper, the unused CSS rules and the unread parameters. The three standalone scripts stay (`acp-probe.mjs` is a manual probe, `agy-prompt.mjs` is named in `ARCHITECTURE.md`, `untar.mjs` backs the pack tests). Exports used only in their own file or only by tests stay exported: un-exporting them is churn with no gain.
+
+## Summary
+
+- Unreachable files from `src/main.jsx`, `bin/`, `server/index.js` and `package.json` scripts: 3 (`scripts/acp-probe.mjs`, `scripts/agy-prompt.mjs`, `scripts/untar.mjs`).
+- Exported symbols imported nowhere (0 code importers, 0 test importers, used only inside own file): 31 (plus 4 unused imports and 1 unused private helper).
+- Exported symbols imported only by tests and unused inside their own file: 59 (15 test seams/resets and 44 dead or test-only helpers/constants).
+- Exported symbols imported only by tests and used inside their own file: 1035 (internal helpers and constants exported for unit tests).
+- Unused CSS selector rules in `src/styles.css`: 15 rules across 10 class groups.
+- Unused parameters and unpassed options/props/trailing defaults: 8 unread parameters, 107 unpassed options, option reads and JSX props (0 code callers, 0 test callers), and 47 unpassed trailing positional defaults (0 code callers, 0 test callers).
+
+## Unreachable files (3)
+
+- `scripts/acp-probe.mjs:1` | standalone dev probe script | nothing reaches it from `src/main.jsx`, `bin/`, `server/index.js`, a `package.json` script or `tests/` (kept as manual dev probe per `OPENCODE-RETIREMENT.md`) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/agy-prompt.mjs:1` | standalone CLI prompt script | nothing reaches it from `src/main.jsx`, `bin/`, `server/index.js` or a `package.json` script (only `tests/agy-prompt.test.js` executes it) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/untar.mjs:1` | tar extraction helper | nothing reaches it from `src/main.jsx`, `bin/`, `server/index.js` or a `package.json` script (only `tests/pack-start.test.js` and `tests/untar.test.js` import it) | no `src/Stage.jsx` or `src/App.jsx`
+
+## Exports with no importers (31), unused imports (4), and unused private helpers (1)
+
+- `server/mcp.js:49` | `MCP_REPLY_LIMIT` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/Stage.jsx:96` | `LENS_MOVE` (const) | imported by no file or test, used only inside its own file | touches `src/Stage.jsx`
+- `src/Stage.jsx:158` | `LENS_DEFAULT_WIDTH` (const) | imported by no file or test, used only inside its own file | touches `src/Stage.jsx`
+- `src/Stage.jsx:159` | `LENS_PIXELS_PER_DEGREE` (const) | imported by no file or test, used only inside its own file | touches `src/Stage.jsx`
+- `src/Stage.jsx:160` | `LENS_TICK_DEGREES` (const) | imported by no file or test, used only inside its own file | touches `src/Stage.jsx`
+- `src/Stage.jsx:161` | `LENS_LABEL_DEGREES` (const) | imported by no file or test, used only inside its own file | touches `src/Stage.jsx`
+- `src/Stage.jsx:162` | `LENS_CARDINALS` (const) | imported by no file or test, used only inside its own file | touches `src/Stage.jsx`
+- `src/engine/labelFade.js:1` | `LABEL_GAP` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/labelFade.js:2` | `LABEL_KEEP` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:5` | `BROWSER_OFFSET` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:7` | `BROWSER_WIDTH` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:8` | `BROWSER_HEIGHT` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:10` | `BROWSER_BOB_AMP` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:11` | `BROWSER_BOB_RATE` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:12` | `BROWSER_YAW` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:14` | `BROWSER_BASE_OPACITY` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:15` | `BROWSER_ACTIVE_OPACITY` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:20` | `MCP_ORBIT_MIN` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:21` | `MCP_ORBIT_MAX` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:22` | `MCP_BASE_OPACITY` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:23` | `MCP_ACTIVE_OPACITY` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:95` | `browserWindowSegments` (function) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:115` | `browserOutlineAt` (function) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:141` | `mcpNodeOutlineAt` (function) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:8` | `TRACE_CORE_WIDTH` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:9` | `TRACE_SHEATH_WIDTH` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:10` | `TRACE_SHEATH_SHARE` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:11` | `TRACE_HEAD_SIZE` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:12` | `TRACE_TAIL_FLOOR` (const) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/laneStarter.js:21` | `sessionSawStart` (function) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/parsers/common.js:58` | `dirSetFor` (function) | imported by no file or test, used only inside its own file | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/mock.js:158` | private `slug` helper (const) | never called or referenced inside `src/control/mock.js` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:3` | unused import `resolve` from `node:path` | imported but never referenced in `server/agents-config.js` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:5` | unused import `resolve` from `node:path` | imported but never referenced in `server/harness-models.js` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:3` | unused import `statSync` from `node:fs` | imported but never referenced in `scripts/merge-lane.mjs` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:5` | unused import `fileURLToPath` from `node:url` | imported but never referenced in `scripts/merge-lane.mjs` | no `src/Stage.jsx` or `src/App.jsx`
+
+## Test-only exports unused inside their own file (59)
+
+- `scripts/lane-lock.mjs:89` | `writeLaneChild` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/lane-lock.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/pack-check.mjs:188` | `packTo` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/pack-start.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/policy-propose.mjs:53` | `buildTable` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/policy-propose.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:18` | `quotaForRun` (re-export) | no non-test importer and unused in own file, only imported by 1 test (tests/quota-read.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:18` | `readCodexQuota` (re-export) | no non-test importer and unused in own file, only imported by 1 test (tests/quota-read.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/untar.mjs:26` | `untar` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/pack-start.test.js, tests/untar.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:126` | `lockHolder` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/worktrees.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:121` | `resetGitCache` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/git.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:31` | `runsFolderDefault` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/runs-folder.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harnesses/index.js:16` | `harnessByKey` (const) | no non-test importer and unused in own file, only imported by 2 tests (tests/claude-sessions.test.js, tests/hermes-sessions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harnesses/index.js:17` | `harnessByAdapter` (const) | no non-test importer and unused in own file, only imported by 2 tests (tests/claude-sessions.test.js, tests/hermes-sessions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:89` | `MAIN_MESSAGE_PROBLEM` (const) | no non-test importer and unused in own file, only imported by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:32` | `resetPruneCache` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/projects.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `server/reviews.js:42` | `resetCodeCheckout` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/project-reviews.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:361` | `clearRunsCache` (function) | no non-test importer and unused in own file, only imported by 8 tests (tests/control-routes-speed.test.js, tests/hand-run.test.js, tests/interrupt-backup.test.js, ...); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:366` | `runRecordCacheStats` (function) | no non-test importer and unused in own file, only imported by 3 tests (tests/control-routes-speed.test.js, tests/hand-run.test.js, tests/lane-send.test.jsx); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:532` | `readRunRecords` (function) | no non-test importer and unused in own file, only imported by 3 tests (tests/hand-run.test.js, tests/lane-send.test.jsx, tests/run-records.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/plan.js:284` | `parsePlan` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/plan.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/mock.js:21` | `CLIENT_METHODS` (const) | no non-test importer and unused in own file, only imported by 4 tests (tests/control-contract.test.js, tests/control-mock.test.js, tests/family-tree.test.js, ...); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/questions.js:38` | `ASSISTANT_QUESTIONS` (const) | no non-test importer and unused in own file, only imported by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/questions.js:39` | `ROUTING_QUESTIONS` (const) | no non-test importer and unused in own file, only imported by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/stats.js:102` | `majorityAccuracy` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/decider-stats.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:314` | `occluderBox` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:59` | `slotPoint` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/e2e-room.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:217` | `topRingPoint` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/internet.js:21` | `morphOffsets` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/internet.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:10` | `RING_FRONT` (const) | no non-test importer and unused in own file, only imported by 2 tests (tests/e2e-room.test.js, tests/ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:11` | `ROOT_AHEAD` (const) | no non-test importer and unused in own file, only imported by 2 tests (tests/e2e-room.test.js, tests/ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:28` | `SMALL_RADIUS` (const) | no non-test importer and unused in own file, only imported by 1 test (tests/folder-view.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/strings.js:29` | `strandPoints` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/strands.test.js, tests/strings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:70` | `traceDrawnLength` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/trace.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:74` | `traceHeadPoint` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/trace.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:46` | `dustPulse` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/motes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/live/source.js:94` | `loadTree` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/tree-format.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/hierarchy.js:228` | `sectorArcs` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/hierarchy.test.js, tests/live-ladder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/online.js:205` | `isOnlineCall` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/online.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/replay.js:142` | `describeRecording` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/replay.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/replay.js:153` | `filterRecordings` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/replay.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/replay.js:180` | `loadRecordingIndex` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/replay.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelRefresh.jsx:107` | `ModelSelect` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/model-refresh.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Transport.jsx:17` | `liveBadgeText` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/context-ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/assistantHistory.js:75` | `isDocked` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/assistant-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/assistantHistory.js:80` | `getBlockedHistoryEntry` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/assistant-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/assistantHistory.js:84` | `getBlockedCommandLine` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/assistant-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/family.js:207` | `splitMoreLanes` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/family-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ladderForm.js:122` | `freeLanes` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/ladder-form.test.js, tests/sub-scope-form.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ladderForm.js:166` | `addSub` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/ladder-form.test.js, tests/sub-scope-form.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ladderForm.js:193` | `removeSub` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/ladder-form.test.js, tests/sub-scope-form.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/modelRefresh.js:42` | `filterModelChoices` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/model-refresh.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/musicQueue.js:330` | `resetMusicQueue` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/music-player-ui.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/orchestratorChat.js:280` | `statusDetail` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/agent-colors.test.js, tests/orchestrator-chat.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/orchestratorChat.js:418` | `formatAgentLine` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/agent-colors.test.js, tests/orchestrator-chat.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/orchestratorChat.js:733` | `chatBlocks` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/agent-colors.test.js, tests/orchestrator-chat.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/briefs.js:43` | `validLanes` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/panels-briefs.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/runs.js:567` | `projectWorktreeName` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/panels-runs.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/setup.js:125` | `resetSetupPostponed` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/guide.test.js, tests/setup.test.js); intentional test seam or reset helper | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sidebar.js:300` | `sessionMenuActionForKey` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/sidebar.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:265` | `findBeatGap` (function) | no non-test importer and unused in own file, only imported by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `vite.config.js:12` | `chunkGroupFor` (function) | no non-test importer and unused in own file, only imported by 2 tests (tests/build-chunks.test.js, tests/temp-root.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+
+## Unused CSS classes (15)
+
+- `src/styles.css:1168` | `.hud-strip` | no component or engine file renders `hud-strip` (distinct from `.hud-strip-model`, `.hud-strip-effort`, `.hud-strip-mode` and `.hud-strip-compact*`; `tests/hud-style.test.js` asserts its absence) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:1330` | `.stage:has(.hud-strip.is-closed)` | no component renders `.hud-strip` or `.hud-strip.is-closed` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:1336` | `.hud-strip` (`@media max-width: 899px`) | no component renders `hud-strip` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:1216` | `.strip-pop.is-models` | `.strip-pop` is only rendered with `is-modes`, `is-confirm`, `is-effort` and `is-compact` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:1281` | `.strip-model-choice.is-read-only` | `.strip-model-choice` is never rendered with `is-read-only` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:1286` | `.strip-model-choice.is-read-only:hover` | `.strip-model-choice` is never rendered with `is-read-only` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:3840` | `.panel-banner.is-success` | `.panel-banner` is only rendered with `is-error` in `src/ui/panels/TasksPanel.jsx:248` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:4543` | `.meter-fill.is-warn` | `meterTone` in `src/ui/panels/format.js:29` only returns `full` or `normal`, never `warn` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:8368` | `.mr-orch.is-inline .mr-orch-confirm.is-attach` | `.mr-orch-confirm` is never rendered with `is-attach` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:8589` | `.mr-side .mr-side-switch` (also lines `8601`, `8617`, `10726`, `10742`) | replaced by `.ui-switch` in `src/ui/controls.jsx`; only `tests/layout-css.test.js` inspects it | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:8606` | `.mr-side-switch-knob` (also line `8622`) | child of unused `.mr-side-switch`; only `tests/layout-css.test.js` lists it | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:8710` | `.mr-side .mr-side-harness.is-missing` | `src/ui/FamilyTree.jsx:2529` only renders `mr-side-harness` with `is-on` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:8718` | `.mr-side .mr-side-harness.is-missing .mono` | child of unused `.mr-side-harness.is-missing` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:9787` | `.mr-family-vline` (also line `9793`) | no component renders `mr-family-vline`; only `tests/layout-css.test.js` lists it | no `src/Stage.jsx` or `src/App.jsx`
+- `src/styles.css:9788` | `.mr-family-hline` (also line `9799`) | no component renders `mr-family-hline`; only `tests/layout-css.test.js` lists it | no `src/Stage.jsx` or `src/App.jsx`
+
+## Unused parameters and options
+
+### Parameters never read in function body (8)
+
+- `src/control/mock.js:668` | `createMockClient` option `requireApproval` | destructured with default `true`, never read in `createMockClient` and never passed by any caller | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:2508` | `snap` parameter `world` | second parameter accepted by `agents.snap(state, world)` and never read in body (kept only for `update` symmetry) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:748` | `update` parameter `camera` | third parameter passed by `src/engine/room.js:1679` and never read in `hub.update` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:748` | `update` parameter `viewportHeight` | fourth parameter passed by `src/engine/room.js:1679` and never read in `hub.update` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/ReviewsPanel.jsx:489` | `handleOpenPrepare` parameter `review` | second parameter passed on line `778` and never read in `handleOpenPrepare` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/model-list.js:120` | `resolveContextWindow` parameter `harnessKey` | second positional parameter never read in `resolveContextWindow` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/acp-probe.mjs:89` | `prepareSandbox` parameter `fixture` | second positional parameter never read in `prepareSandbox` and never passed | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/screenshots.mjs:157` | `waitStable` parameter `label` | third positional parameter never read in `waitStable` | no `src/Stage.jsx` or `src/App.jsx`
+
+### Destructured options, option reads, and JSX props never passed (107)
+
+- `scripts/acp-run.mjs:67` | `acpRunCommand` option `script` | no caller in code (1 calls) or tests (3 calls) passes `script` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/acp-run.mjs:138` | `runAcp` option `input` | no caller in code (1 calls) or tests (1 calls) passes `input` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/bump.mjs:89` | `bump` option `remove` | no caller in code (1 calls) or tests (13 calls) passes `remove` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mcp-bridge.mjs:278` | `listAllMcpTools` option `timeoutMs` | no caller in code (1 calls) or tests (4 calls) passes `timeoutMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mcp-bridge.mjs:278` | `listAllMcpTools` option `spawnImpl` | no caller in code (1 calls) or tests (4 calls) passes `spawnImpl` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mcp-bridge.mjs:278` | `listAllMcpTools` option `fetchImpl` | no caller in code (1 calls) or tests (4 calls) passes `fetchImpl` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/recording-files.mjs:146` | `writeRecording` option `exportSession` | no caller in code (2 calls) or tests (16 calls) passes `exportSession` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/recording-files.mjs:147` | `writeRecording` option `write` | no caller in code (2 calls) or tests (16 calls) passes `write` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/recording-files.mjs:149` | `writeRecording` option `rm` | no caller in code (2 calls) or tests (16 calls) passes `rm` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/review-lane.mjs:237` | `reviewLane` option `execPath` | no caller in code (1 calls) or tests (10 calls) passes `execPath` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/review-lane.mjs:333` | `main` option `env` | no caller in code (1 calls) or tests (2 calls) passes `env` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:206` | `stopLeftovers` option `label` | no caller in code (2 calls) or tests (4 calls) passes `label` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:274` | `runWorktrees` option `platform` | no caller in code (1 calls) or tests (8 calls) passes `platform` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:74` | `writeHiddenLanes` option `rename` | no caller in code (7 calls) or tests (9 calls) passes `rename` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:83` | `saveAgentDepth` option `rename` | no caller in code (1 calls) or tests (8 calls) passes `rename` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:95` | `codexAppProgram` option `listDir` | no caller in code (2 calls) or tests (10 calls) passes `listDir` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:96` | `codexAppProgram` option `statFile` | no caller in code (2 calls) or tests (10 calls) passes `statFile` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:97` | `codexAppProgram` option `lstatFile` | no caller in code (2 calls) or tests (10 calls) passes `lstatFile` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:324` | `saveAgentsConfig` option `rename` | no caller in code (6 calls) or tests (17 calls) passes `rename` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:457` | `moveRemovedLanesToProject` option `print` | no caller in code (1 calls) or tests (0 calls) passes `print` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/decide.js:39` | `createDecideApi` option `log` | no caller in code (1 calls) or tests (0 calls) passes `log` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:190` | `saveModelPins` option `rename` | no caller in code (1 calls) or tests (1 calls) passes `rename` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:246` | `readEndpoints` option `strict` | no caller in code (18 calls) or tests (37 calls) passes `strict` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:261` | `saveLabels` option `rename` | no caller in code (4 calls) or tests (2 calls) passes `rename` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:339` | `saveKeys` option `rename` | no caller in code (6 calls) or tests (12 calls) passes `rename` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:395` | `saveProposals` option `rename` | no caller in code (3 calls) or tests (1 calls) passes `rename` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:200` | `runCommand` option `maxBytes` | no caller in code (3 calls) or tests (0 calls) passes `maxBytes` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:201` | `runCommand` option `cwd` | no caller in code (3 calls) or tests (0 calls) passes `cwd` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-probe.js:73` | `probeHarness` option `platform` | no caller in code (1 calls) or tests (13 calls) passes `platform` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-settings.js:56` | `saveHarnessSettings` option `rename` | no caller in code (4 calls) or tests (23 calls) passes `rename` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/network.js:131` | `createNetworkApi` option `setIntervalImpl` | no caller in code (1 calls) or tests (0 calls) passes `setIntervalImpl` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/network.js:132` | `createNetworkApi` option `clearIntervalImpl` | no caller in code (1 calls) or tests (0 calls) passes `clearIntervalImpl` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/processTree.js:91` | `listProcesses` option `timeout` | no caller in code (4 calls) or tests (7 calls) passes `timeout` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/reviews.js:291` | `createReviewsApi` option `concurrency` | no caller in code (1 calls) or tests (16 calls) passes `concurrency` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:672` | `createRunsApi` option `isLaneActive` | no caller in code (1 calls) or tests (30 calls) passes `isLaneActive` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:672` | `createRunsApi` option `listAsync` | no caller in code (1 calls) or tests (30 calls) passes `listAsync` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:338` | `fetchPage` option `fetchImpl` | no caller in code (1 calls) or tests (11 calls) passes `fetchImpl` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:341` | `fetchPage` option `maxBytes` | no caller in code (1 calls) or tests (11 calls) passes `maxBytes` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:342` | `fetchPage` option `maxChars` | no caller in code (1 calls) or tests (11 calls) passes `maxChars` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:46` | `saveTeams` option `rename` | no caller in code (2 calls) or tests (6 calls) passes `rename` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/run.js:884` | `createLaneLog` option `holdMs` | no caller in code (1 calls) or tests (5 calls) passes `holdMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/eval.js:184` | `runEval` option `concurrency` | no caller in code (1 calls) or tests (5 calls) passes `concurrency` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/eval.js:185` | `runEval` option `timeoutMs` | no caller in code (1 calls) or tests (5 calls) passes `timeoutMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/camera.js:108` | `distanceForRatio` option `yaw` | no caller in code (1 calls) or tests (4 calls) passes `yaw` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/camera.js:108` | `distanceForRatio` option `pitch` | no caller in code (1 calls) or tests (4 calls) passes `pitch` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:194` | `rowWindow` option `overscan` | no caller in code (1 calls) or tests (11 calls) passes `overscan` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:194` | `rowWindow` option `threshold` | no caller in code (1 calls) or tests (11 calls) passes `threshold` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:42` | `mergeGitLabels` option `yaw` | no caller in code (1 calls) or tests (4 calls) passes `yaw` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:42` | `mergeGitLabels` option `pitch` | no caller in code (1 calls) or tests (4 calls) passes `pitch` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:42` | `mergeGitLabels` option `width` | no caller in code (1 calls) or tests (4 calls) passes `width` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:42` | `mergeGitLabels` option `height` | no caller in code (1 calls) or tests (4 calls) passes `height` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:42` | `mergeGitLabels` option `max` | no caller in code (1 calls) or tests (4 calls) passes `max` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/sprites.js:188` | `textSprite` option `background` | no caller in code (8 calls) or tests (2 calls) passes `background` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/sprites.js:190` | `textSprite` option `font` | no caller in code (8 calls) or tests (2 calls) passes `font` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/sprites.js:191` | `textSprite` option `spacing` | no caller in code (8 calls) or tests (2 calls) passes `spacing` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/sprites.js:192` | `textSprite` option `pad` | no caller in code (8 calls) or tests (2 calls) passes `pad` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/live/bridge.js:333` | `probeLive` option `timeoutMs` | no caller in code (2 calls) or tests (3 calls) passes `timeoutMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/laneStarter.js:56` | `delegatingSessionTop` option `windowMs` | no caller in code (3 calls) or tests (11 calls) passes `windowMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/laneStarter.js:103` | `laneStarterTop` option `orchestratorKey` | no caller in code (2 calls) or tests (19 calls) passes `orchestratorKey` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/laneStarter.js:103` | `laneStarterTop` option `windowMs` | no caller in code (2 calls) or tests (19 calls) passes `windowMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/scaleTree.js:66` | `scaleActivities` option `start` | no caller in code (2 calls) or tests (4 calls) passes `start` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/policy/proposals.js:113` | `proposePolicy` option `margin` | no caller in code (1 calls) or tests (15 calls) passes `margin` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Connect.jsx:35` | component `Connect` prop `busy` | no caller in code (1 sites) or tests (5 sites) passes `busy` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Connect.jsx:37` | component `Connect` prop `onTour` | no caller in code (1 sites) or tests (5 sites) passes `onTour` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Guide.jsx:54` | component `Guide` prop `onConnect` | no caller in code (1 sites) or tests (11 sites) passes `onConnect` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Guide.jsx:56` | component `Guide` prop `viewport` | no caller in code (1 sites) or tests (11 sites) passes `viewport` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Notice.jsx:15` | component `Notice` prop `title` | no caller in code (1 sites) or tests (5 sites) passes `title` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Notice.jsx:17` | component `Notice` prop `retryLabel` | no caller in code (1 sites) or tests (5 sites) passes `retryLabel` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Notice.jsx:19` | component `Notice` prop `liveLabel` | no caller in code (1 sites) or tests (5 sites) passes `liveLabel` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Notice.jsx:21` | component `Notice` prop `connectLabel` | no caller in code (1 sites) or tests (5 sites) passes `connectLabel` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Notice.jsx:22` | component `Notice` prop `children` | no caller in code (1 sites) or tests (5 sites) passes `children` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Waiting.jsx:66` | component `Waiting` prop `orchestrator` | no caller in code (1 sites) or tests (10 sites) passes `orchestrator` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Waiting.jsx:66` | component `Waiting` prop `children` | no caller in code (1 sites) or tests (10 sites) passes `children` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/launcher.js:134` | `pollProject` option `intervalMs` | no caller in code (1 calls) or tests (4 calls) passes `intervalMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/launcher.js:135` | `pollProject` option `timeoutMs` | no caller in code (1 calls) or tests (4 calls) passes `timeoutMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/launcher.js:137` | `pollProject` option `setTimer` | no caller in code (1 calls) or tests (4 calls) passes `setTimer` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/launcher.js:138` | `pollProject` option `clearTimer` | no caller in code (1 calls) or tests (4 calls) passes `clearTimer` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/launcher.js:139` | `pollProject` option `now` | no caller in code (1 calls) or tests (4 calls) passes `now` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sidebar.js:87` | `copyGitInit` option `clipboard` | no caller in code (2 calls) or tests (2 calls) passes `clipboard` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sidebar.js:195` | `sessionRows` option `limit` | no caller in code (1 calls) or tests (9 calls) passes `limit` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sidebar.js:420` | `conversationMarkdown` option `limit` | no caller in code (1 calls) or tests (1 calls) passes `limit` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sidebar.js:455` | `waitForBridge` option `setTimer` | no caller in code (1 calls) or tests (2 calls) passes `setTimer` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:122` | `sharpOnset` option `look` | no caller in code (1 calls) or tests (4 calls) passes `look` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:122` | `sharpOnset` option `floor` | no caller in code (1 calls) or tests (4 calls) passes `floor` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:290` | `beatLock` option `tolerance` | no caller in code (1 calls) or tests (1 calls) passes `tolerance` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:290` | `beatLock` option `minOnsets` | no caller in code (1 calls) or tests (1 calls) passes `minOnsets` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:290` | `beatLock` option `staleGaps` | no caller in code (1 calls) or tests (1 calls) passes `staleGaps` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:326` | `swayTarget` option `gain` | no caller in code (1 calls) or tests (2 calls) passes `gain` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:349` | `createDanceTracker` option `window` | no caller in code (1 calls) or tests (5 calls) passes `window` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:349` | `createDanceTracker` option `swaySpan` | no caller in code (1 calls) or tests (5 calls) passes `swaySpan` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:349` | `createDanceTracker` option `detector` | no caller in code (1 calls) or tests (5 calls) passes `detector` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:421` | `createRateLimit` option `windowMs` | no caller in code (1 calls) or tests (2 calls) passes `windowMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:421` | `createRateLimit` option `now` | no caller in code (1 calls) or tests (2 calls) passes `now` | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/useBridgeHealth.js:20` | `useBridgeHealth` option `everyMs` | no caller in code (1 calls) or tests (2 calls) passes `everyMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:743` | `createBridge` option `options.heartbeatMs` | no caller in code or tests passes `heartbeatMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:851` | `createBridge` option `options.musicProgramCheck` | no caller in code or tests passes `musicProgramCheck` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:853` | `createBridge` option `options.musicOpenFolder` | no caller in code or tests passes `musicOpenFolder` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:1126` | `createBridge` option `options.networkIntervalMs` | no caller in code or tests passes `networkIntervalMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:1127` | `createBridge` option `options.networkActiveMs` | no caller in code or tests passes `networkActiveMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:1128` | `createBridge` option `options.networkTimeoutMs` | no caller in code or tests passes `networkTimeoutMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/lanes-source.js:507` | `createLanesSource` option `options.fullListMs` | no caller in code or tests passes `fullListMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/lanes-source.js:508` | `createLanesSource` option `options.laggingDropMs` | no caller in code or tests passes `laggingDropMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agy-sessions.js:85` | `createAgySessionsReader` option `options.brainRoot` | no caller in code or tests passes `brainRoot` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:851` | `moveFileSafe` option `options.unlinkFn` | no caller in code or tests passes `unlinkFn` | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:853` | `moveFileSafe` option `options.utimesFn` | no caller in code or tests passes `utimesFn` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-live.mjs:573` | `runScaleLive` option `options.eventWaitMs` | no caller in code or tests passes `eventWaitMs` | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-live.mjs:574` | `runScaleLive` option `options.minFreeBytes` | no caller in code or tests passes `minFreeBytes` | no `src/Stage.jsx` or `src/App.jsx`
+
+### Trailing positional parameters never passed (47)
+
+- `scripts/candidate.mjs:235` | `readLanes` trailing parameter(s) `folder = lanesFolder()` | max 0 args passed across 1 code and 1 test calls (takes 1 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mcp-bridge.mjs:44` | `mcpServersForAcp` trailing parameter(s) `servers = null` | max 1 args passed across 1 code and 1 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mcp-bridge.mjs:299` | `callMcpTool` trailing parameter(s) `options = {}` | max 2 args passed across 1 code and 3 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-probe.mjs:370` | `replaySources` trailing parameter(s) `publicDir = PUBLIC_DIR` | max 0 args passed across 1 code and 3 test calls (takes 1 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:74` | `writeHiddenLanes` trailing parameter(s) `{ rename = renameSync } = {}` | max 2 args passed across 7 code and 9 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:83` | `saveAgentDepth` trailing parameter(s) `{ rename = renameSync } = {}` | max 2 args passed across 1 code and 8 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:324` | `saveAgentsConfig` trailing parameter(s) `{ rename = renameSync } = {}` | max 2 args passed across 6 code and 17 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/codex-rollout.js:85` | `readCodexQuota` trailing parameter(s) `limit = CODEX_ROLLOUT_TAIL_BYTES` | max 1 args passed across 3 code and 0 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/doctor.js:32` | `doctorSettings` trailing parameter(s) `cwd = process.cwd()` | max 2 args passed across 2 code and 1 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:190` | `saveModelPins` trailing parameter(s) `{ rename = renameSync } = {}` | max 2 args passed across 1 code and 1 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:246` | `readEndpoints` trailing parameter(s) `{ strict = false } = {}` | max 1 args passed across 18 code and 37 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:261` | `saveLabels` trailing parameter(s) `{ rename = renameSync } = {}` | max 2 args passed across 4 code and 2 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:395` | `saveProposals` trailing parameter(s) `{ rename = renameSync } = {}` | max 2 args passed across 3 code and 1 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-settings.js:56` | `saveHarnessSettings` trailing parameter(s) `{ rename = renameSync } = {}` | max 2 args passed across 4 code and 23 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:436` | `treeEvent` trailing parameter(s) `version = null, start = null` | max 3 args passed across 2 code and 4 test calls (takes 5 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:390` | `readTail` trailing parameter(s) `maxBytes = LOG_TAIL_BYTES` | max 1 args passed across 3 code and 1 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:858` | `quotedTranscript` trailing parameter(s) `limit = BRANCH_TRANSCRIPT_LIMIT` | max 1 args passed across 1 code and 2 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:140` | `shouldSkipProject` trailing parameter(s) `env = process.env` | max 1 args passed across 2 code and 0 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/seats.js:156` | `setGrant` trailing parameter(s) `io = {}` | max 3 args passed across 2 code and 4 test calls (takes 4 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/seats.js:164` | `setRings` trailing parameter(s) `io = {}` | max 2 args passed across 1 code and 3 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:46` | `saveTeams` trailing parameter(s) `{ rename = renameSync } = {}` | max 2 args passed across 2 code and 6 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/Stage.jsx:191` | `lensClipPath` trailing parameter(s) `bow = LENS_BOW` | max 2 args passed across 1 code and 3 test calls (takes 3 params) | touches `src/Stage.jsx`
+- `src/Stage.jsx:331` | `lensPoseStep` trailing parameter(s) `move = LENS_MOVE` | max 3 args passed across 1 code and 7 test calls (takes 4 params) | touches `src/Stage.jsx`
+- `src/decider/stats.js:59` | `calibrationError` trailing parameter(s) `bins = 10` | max 1 args passed across 1 code and 4 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:70` | `fadeProgress` trailing parameter(s) `duration = FADE_MS` | max 3 args passed across 3 code and 3 test calls (takes 4 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:42` | `mergeGitLabels` trailing parameter(s) `{ yaw = OVERVIEW.yaw, pitch = OVERVIEW.pitch, width = 0, height = GIT_LABEL_HEIGHT, max = GIT_MAX_LABELS } = {}` | max 1 args passed across 1 code and 4 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:109` | `arcDrawSpan` trailing parameter(s) `gap = SECTOR_ARC_GAP` | max 2 args passed across 1 code and 5 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:285` | `ringLayout` trailing parameter(s) `floor = RING_FLOOR_Y` | max 3 args passed across 3 code and 21 test calls (takes 4 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:364` | `danceEnvelope` trailing parameter(s) `rise = DANCE_RISE_MS, settle = DANCE_SETTLE_MS` | max 3 args passed across 4 code and 11 test calls (takes 5 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:249` | `createLater` trailing parameter(s) `delay = 250` | max 0 args passed across 1 code and 1 test calls (takes 1 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:95` | `browserWindowSegments` trailing parameter(s) `width = BROWSER_WIDTH, height = BROWSER_HEIGHT` | max 0 args passed across 1 code and 0 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:54` | `motePoints` trailing parameter(s) `inner = MOTE_INNER, outer = MOTE_OUTER` | max 2 args passed across 1 code and 6 test calls (takes 4 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:67` | `dustPoints` trailing parameter(s) `inner = DUST_INNER, outer = DUST_OUTER` | max 2 args passed across 1 code and 1 test calls (takes 4 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:79` | `speckBands` trailing parameter(s) `bands = SPECK_BANDS.length` | max 1 args passed across 2 code and 1 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:187` | `latticeLines` trailing parameter(s) `step = LATTICE_STEP, cells = LATTICE_CELLS` | max 1 args passed across 2 code and 3 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:204` | `latticeTicks` trailing parameter(s) `step = LATTICE_STEP, cells = LATTICE_CELLS` | max 1 args passed across 2 code and 1 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/log.js:8` | `appendLiveLog` trailing parameter(s) `limit = LIVE_LOG_LIMIT` | max 2 args passed across 1 code and 1 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/agentContext.js:218` | `waitingForOwner` trailing parameter(s) `id = 'orchestrator'` | max 1 args passed across 1 code and 8 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/assistantHistory.js:6` | `addToHistory` trailing parameter(s) `limit = MAX_HISTORY` | max 2 args passed across 1 code and 7 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/guide.js:389` | `placeGuideCard` trailing parameter(s) `gap = 12` | max 3 args passed across 1 code and 4 test calls (takes 4 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/laneConversation.js:54` | `readDue` trailing parameter(s) `gap = LANE_READ_GAP_MS` | max 2 args passed across 1 code and 3 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/laneConversation.js:77` | `foldPrompt` trailing parameter(s) `maxLines = PROMPT_LINES, maxChars = PROMPT_CHARS` | max 1 args passed across 1 code and 4 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/orchestratorChat.js:553` | `nearChatBottom` trailing parameter(s) `slack = 24` | max 1 args passed across 1 code and 2 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sidebar.js:87` | `copyGitInit` trailing parameter(s) `{ clipboard = globalThis.navigator?.clipboard } = {}` | max 0 args passed across 2 code and 2 test calls (takes 1 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:316` | `onBeatGrid` trailing parameter(s) `tolerance = LOCK_GRID_MS` | max 2 args passed across 2 code and 1 test calls (takes 3 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:326` | `swayTarget` trailing parameter(s) `{ gain = SWAY_GAIN } = {}` | max 1 args passed across 1 code and 2 test calls (takes 2 params) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:349` | `createDanceTracker` trailing parameter(s) `{ window = LOCK_WINDOW_MS, swaySpan = SWAY_MS, detector = createBandBeatDetector() } = {}` | max 0 args passed across 1 code and 5 test calls (takes 1 params) | no `src/Stage.jsx` or `src/App.jsx`
+
+## Test-only exports used inside their own file (1035)
+
+Internal functions and constants used inside their own file and exported only so `tests/` can import them directly. Listed one per line with test counts.
+
+- `scripts/acp-run.mjs:18` | `parseAcpArgs` (function) | used inside own file, imported only by 1 test (tests/acp-permissions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/acp-run.mjs:138` | `runAcp` (function) | used inside own file, imported only by 1 test (tests/acp-permissions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/build-fixtures.mjs:302` | `scrubFrames` (function) | used inside own file, imported only by 1 test (tests/build-fixtures.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/build-fixtures.mjs:334` | `fixtureLeak` (function) | used inside own file, imported only by 1 test (tests/build-fixtures.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/build-fixtures.mjs:377` | `fixtureNames` (function) | used inside own file, imported only by 1 test (tests/build-fixtures.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/build-fixtures.mjs:386` | `sandboxFiles` (function) | used inside own file, imported only by 1 test (tests/build-fixtures.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/bump.mjs:16` | `isHigher` (function) | used inside own file, imported only by 1 test (tests/bump.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/bump.mjs:42` | `bumpTexts` (function) | used inside own file, imported only by 1 test (tests/bump.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/bump.mjs:89` | `bump` (function) | used inside own file, imported only by 1 test (tests/bump.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/candidate.mjs:12` | `DEFAULT_PORT` (const) | used inside own file, imported only by 1 test (tests/candidate.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/candidate.mjs:46` | `parseCandidateArgs` (function) | used inside own file, imported only by 1 test (tests/candidate.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/candidate.mjs:90` | `candidatePlan` (function) | used inside own file, imported only by 1 test (tests/candidate.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/candidate.mjs:114` | `buildCommand` (function) | used inside own file, imported only by 1 test (tests/candidate.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/candidate.mjs:225` | `portIsFree` (function) | used inside own file, imported only by 1 test (tests/candidate.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/candidate.mjs:235` | `readLanes` (function) | used inside own file, imported only by 1 test (tests/candidate.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/candidate.mjs:287` | `runCandidate` (function) | used inside own file, imported only by 1 test (tests/candidate.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/decide-eval.mjs:33` | `parseArgs` (function) | used inside own file, imported only by 1 test (tests/decide-eval.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/decide-eval.mjs:50` | `safeUrl` (function) | used inside own file, imported only by 1 test (tests/decide-eval.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/decide-eval.mjs:67` | `selectProbes` (function) | used inside own file, imported only by 1 test (tests/decide-eval.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/decide-eval.mjs:74` | `main` (function) | used inside own file, imported only by 1 test (tests/decide-eval.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/hand-run.mjs:99` | `handRun` (function) | used inside own file, imported only by 1 test (tests/hand-run.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/history-audit.mjs:16` | `parseAuditArgs` (function) | used inside own file, imported only by 1 test (tests/history-audit.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/history-audit.mjs:46` | `historyArgsFrom` (function) | used inside own file, imported only by 1 test (tests/history-audit.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/history-audit.mjs:81` | `readHistory` (function) | used inside own file, imported only by 1 test (tests/history-audit.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:15` | `USAGE` (const) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:29` | `parseMergeArgs` (function) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:101` | `defaultGitRunner` (function) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:124` | `tailLines` (function) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:131` | `insertUnreleasedLine` (function) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:146` | `branchBroughtUnreleasedLine` (function) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:180` | `checkPrerequisites` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:277` | `prepareMerge` (function) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:311` | `runChecks` (function) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:382` | `checkMerge` (function) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:436` | `finishMerge` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:616` | `abortMerge` (function) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/merge-lane.mjs:628` | `main` (function) | used inside own file, imported only by 1 test (tests/merge-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mr-agent.mjs:392` | `runsFolderFrom` (function) | used inside own file, imported only by 1 test (tests/runs-folder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mr-agent.mjs:947` | `shellFor` (function) | used inside own file, imported only by 1 test (tests/mr-agent.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mr-agent.mjs:1041` | `webSearchTool` (function) | used inside own file, imported only by 1 test (tests/mr-agent-web.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mr-agent.mjs:1158` | `requestTimeoutMs` (function) | used inside own file, imported only by 1 test (tests/mr-agent.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mr-agent.mjs:1180` | `post` (function) | used inside own file, imported only by 1 test (tests/mr-agent.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mr-agent.mjs:1266` | `minuteLimitOf` (function) | used inside own file, imported only by 1 test (tests/mr-agent.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mr-agent.mjs:1285` | `toolResultWithMinutes` (function) | used inside own file, imported only by 1 test (tests/mr-agent.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/mr-agent.mjs:1348` | `boundMessages` (function) | used inside own file, imported only by 1 test (tests/review-39-fixes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/pack-check.mjs:11` | `PACK_CHECK_USAGE` (const) | used inside own file, imported only by 1 test (tests/pack-check.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/pack-check.mjs:40` | `RUNTIME_READS` (const) | used inside own file, imported only by 1 test (tests/pack-check.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/pack-check.mjs:51` | `SPAWNED_SCRIPTS` (const) | used inside own file, imported only by 1 test (tests/pack-check.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/pack-check.mjs:69` | `walkImports` (function) | used inside own file, imported only by 1 test (tests/pack-check.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/pack-check.mjs:102` | `isForbidden` (function) | used inside own file, imported only by 1 test (tests/pack-check.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/pack-check.mjs:118` | `findPackProblems` (function) | used inside own file, imported only by 1 test (tests/pack-check.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/pack-check.mjs:149` | `readPackReport` (function) | used inside own file, imported only by 1 test (tests/pack-check.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/pack-check.mjs:174` | `runPack` (function) | used inside own file, imported only by 1 test (tests/pack-check.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/pack-check.mjs:220` | `packCheck` (function) | used inside own file, imported only by 1 test (tests/pack-check.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/review-lane.mjs:39` | `parseReviewArgs` (function) | used inside own file, imported only by 1 test (tests/review-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/review-lane.mjs:140` | `removeReviewTree` (function) | used inside own file, imported only by 1 test (tests/review-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/review-lane.mjs:149` | `reviewTempBase` (function) | used inside own file, imported only by 1 test (tests/review-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/review-lane.mjs:218` | `branchProblem` (function) | used inside own file, imported only by 1 test (tests/review-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/review-lane.mjs:226` | `branchMovedProblem` (function) | used inside own file, imported only by 1 test (tests/review-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/review-lane.mjs:237` | `reviewLane` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/review-lane.mjs:333` | `main` (function) | used inside own file, imported only by 1 test (tests/review-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:41` | `printedRunsFolder` (export) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:68` | `appendRunRecord` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:206` | `stopLeftovers` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:342` | `refuseRunningLane` (function) | used inside own file, imported only by 1 test (tests/leftover-recheck.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:427` | `stopLane` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:655` | `runnerCommitVersion` (function) | used inside own file, imported only by 1 test (tests/run-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:701` | `worktreePlan` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:884` | `sessionStartedBy` (function) | used inside own file, imported only by 1 test (tests/run-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1162` | `projectLockName` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1166` | `takeProjectLock` (function) | used inside own file, imported only by 4 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1211` | `isResultLine` (function) | used inside own file, imported only by 1 test (tests/run-lane-stop.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1222` | `resolveBatchShim` (function) | used inside own file, imported only by 1 test (tests/run-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1231` | `laneSpawn` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1236` | `printCommand` (function) | used inside own file, imported only by 1 test (tests/run-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1299` | `portOffsetFor` (function) | used inside own file, imported only by 1 test (tests/worktree-copies.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1395` | `laneStartProblem` (function) | used inside own file, imported only by 1 test (tests/run-project.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1405` | `laneWorktreeStart` (function) | used inside own file, imported only by 1 test (tests/run-project.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1431` | `laneRunRecord` (function) | used inside own file, imported only by 1 test (tests/run-project.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:1520` | `captureToolLines` (function) | used inside own file, imported only by 1 test (tests/lane-env.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:2315` | `laneConfigPlan` (function) | used inside own file, imported only by 1 test (tests/outside-writes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:2336` | `laneConfigBody` (function) | used inside own file, imported only by 1 test (tests/outside-writes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-lane.mjs:2344` | `startLane` (function) | used inside own file, imported only by 18 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/run-recording.mjs:16` | `runsFile` (function) | used inside own file, imported only by 1 test (tests/runs-folder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-live.mjs:73` | `parseLiveArgs` (function) | used inside own file, imported only by 1 test (tests/scale-live.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-live.mjs:199` | `renameWithRetry` (function) | used inside own file, imported only by 1 test (tests/scale-live-rename.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-live.mjs:284` | `pathsInTreeEvent` (function) | used inside own file, imported only by 1 test (tests/scale-live.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-live.mjs:560` | `runScaleLive` (function) | used inside own file, imported only by 1 test (tests/scale-live.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-probe.mjs:28` | `DEFAULTS` (export) | used inside own file, imported only by 1 test (tests/scale.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-probe.mjs:29` | `makeScaleTree` (export) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-probe.mjs:30` | `random` (export) | used inside own file, imported only by 1 test (tests/file-index.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-probe.mjs:33` | `BUDGET` (const) | used inside own file, imported only by 1 test (tests/scale.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-probe.mjs:41` | `fakeListDir` (function) | used inside own file, imported only by 1 test (tests/scale.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-probe.mjs:203` | `runProbe` (function) | used inside own file, imported only by 1 test (tests/scale.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-probe.mjs:370` | `replaySources` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-probe.mjs:393` | `replayDigest` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/scale-probe.mjs:436` | `parseProbeArgs` (function) | used inside own file, imported only by 1 test (tests/scale.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/screenshots.mjs:36` | `chromePath` (function) | used inside own file, imported only by 1 test (tests/screenshots.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:15` | `runsFolder` (export) | used inside own file, imported only by 1 test (tests/worktrees.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:17` | `parseWorktreesArgs` (function) | used inside own file, imported only by 1 test (tests/worktrees.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:48` | `parseWorktreeList` (function) | used inside own file, imported only by 1 test (tests/worktrees.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:93` | `worktreeLane` (function) | used inside own file, imported only by 1 test (tests/worktrees.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:109` | `statusChanges` (function) | used inside own file, imported only by 1 test (tests/worktrees.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:131` | `lockHolders` (function) | used inside own file, imported only by 1 test (tests/worktrees.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:166` | `removeNodeModulesLink` (function) | used inside own file, imported only by 1 test (tests/worktrees.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:184` | `worktreeLine` (function) | used inside own file, imported only by 1 test (tests/worktrees.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `scripts/worktrees.mjs:274` | `runWorktrees` (function) | used inside own file, imported only by 1 test (tests/worktrees.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:8` | `OWNER_ACTIVE_LANES_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/active-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:9` | `CONFIRM_ACTIVE_LANES_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/active-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:10` | `EMPTY_ACTIVE_LANES_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/active-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:11` | `REPEATED_ACTIVE_LANE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/active-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:14` | `ORIGIN_HIDE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/active-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:15` | `ORIGIN_SHOW_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/active-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:16` | `CONFIRM_HIDE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/active-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:17` | `CONFIRM_SHOW_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/active-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/active-lanes.js:18` | `HIDE_ORCHESTRATOR_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/active-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:10` | `ORIGIN_DEPTH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/agent-depth.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:11` | `TOKEN_DEPTH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/agent-depth.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:12` | `CONFIRM_DEPTH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/agent-depth.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:13` | `LIMIT_DEPTH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/agent-depth.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:14` | `UNLOCK_DEPTH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/agent-depth.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:16` | `occupiedDepthProblem` (function) | used inside own file, imported only by 1 test (tests/agent-depth.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:43` | `deepestRing` (function) | used inside own file, imported only by 1 test (tests/agent-depth.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:59` | `agentDepthFileFor` (function) | used inside own file, imported only by 1 test (tests/agent-depth.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agent-depth.js:83` | `saveAgentDepth` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:43` | `ORIGIN_CREATE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/agents-config.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:46` | `CONFIRM_CREATE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/agents-config.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:49` | `NAME_LENGTH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/agents-config.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:51` | `LANES_JSON_DELETE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/agents-config.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:52` | `LANES_JSON_UPDATE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/agents-config.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:60` | `laneRunningProblem` (function) | used inside own file, imported only by 1 test (tests/agents-config.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:92` | `codexAppProgram` (function) | used inside own file, imported only by 1 test (tests/agents-config.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:341` | `nextFreeKey` (function) | used inside own file, imported only by 1 test (tests/agents-config.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agents-config.js:382` | `buildMadeLane` (function) | used inside own file, imported only by 1 test (tests/agents-config.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/agy-sessions.js:26` | `ANTIGRAVITY_SESSION_AGENT` (const) | used inside own file, imported only by 1 test (tests/agy-sessions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/assistant.js:7` | `DEFAULT_ASSISTANT_MODEL` (const) | used inside own file, imported only by 1 test (tests/bridge.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/assistant.js:36` | `extractReplyText` (function) | used inside own file, imported only by 1 test (tests/bridge-routes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/assistant.js:72` | `resolveOpencodeBinary` (function) | used inside own file, imported only by 1 test (tests/assistant-route.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/assistant.js:85` | `OUTPUT_LIMIT` (const) | used inside own file, imported only by 1 test (tests/assistant-route.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/assistant.js:87` | `runOpencode` (function) | used inside own file, imported only by 1 test (tests/assistant-route.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/control.js:27` | `AGENT_REFUSAL` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/control.js:137` | `mapCosts` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/doctor.js:18` | `READY_MEANS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/doctor.js:27` | `PROJECT_READ_LIMIT_MS` (const) | used inside own file, imported only by 1 test (tests/machine-doctor.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/doctor.js:32` | `doctorSettings` (function) | used inside own file, imported only by 1 test (tests/machine-doctor.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/doctor.js:209` | `runDoctor` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/doctor.js:334` | `openCommand` (function) | used inside own file, imported only by 1 test (tests/machine-doctor.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:7` | `MAX_ENDPOINTS` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:8` | `MAX_ENDPOINT_MODELS` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:10` | `MAX_MODEL_PINS` (const) | used inside own file, imported only by 1 test (tests/model-pins.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:11` | `MODELS_TIMEOUT_MS` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:14` | `PROVIDERS` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:32` | `SAVE_ORIGIN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:33` | `DELETE_ORIGIN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:34` | `SAVE_CONFIRM_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:35` | `DELETE_CONFIRM_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:36` | `NAME_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:37` | `PROVIDER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:38` | `BASE_URL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:41` | `KEY_REQUIRED_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:43` | `TOO_MANY_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:44` | `ENDPOINT_NOT_FOUND_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:45` | `NO_KEY_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:46` | `MODELS_FAILED_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:59` | `PIN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/model-pins.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:60` | `PIN_ORIGIN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/model-pins.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:91` | `endpointProblem` (function) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:154` | `modelPinsProblem` (function) | used inside own file, imported only by 1 test (tests/model-pins.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:178` | `readModelPins` (function) | used inside own file, imported only by 1 test (tests/model-pins.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:190` | `saveModelPins` (function) | used inside own file, imported only by 1 test (tests/model-pins.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:197` | `cleanEndpoint` (function) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:254` | `saveEndpoints` (function) | used inside own file, imported only by 9 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:386` | `modelDetailsFromAnswer` (function) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/endpoints.js:397` | `modelIdsFromAnswer` (function) | used inside own file, imported only by 1 test (tests/endpoints.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:36` | `ORIGIN_LABEL_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:37` | `ORIGIN_TOP_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:38` | `ORIGIN_SEATS_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:39` | `SEATS_SHAPE_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:40` | `CONFIRM_TOP_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:41` | `CONFIRM_SEATS_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:42` | `ORIGIN_KEY_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:43` | `ORIGIN_DELETE_KEY_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:44` | `ORIGIN_APPROVE_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:45` | `ORIGIN_DECLINE_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:47` | `CONFIRM_LABEL_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:48` | `CONFIRM_KEY_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:53` | `LABEL_LENGTH_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:54` | `KEY_NAME_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:55` | `KEY_VALUE_PROBLEM` (const) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:120` | `CREDENTIAL_LOCK_WAIT_MS` (const) | used inside own file, imported only by 4 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:121` | `CREDENTIAL_LOCK_STALE_MS` (const) | used inside own file, imported only by 4 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:122` | `CREDENTIAL_LOCK_ORPHAN_MS` (const) | used inside own file, imported only by 4 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:123` | `CREDENTIAL_BUSY_PROBLEM` (const) | used inside own file, imported only by 4 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:275` | `topFileFor` (function) | used inside own file, imported only by 6 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:357` | `readKey` (function) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:369` | `writeKey` (function) | used inside own file, imported only by 4 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:381` | `readProposals` (function) | used inside own file, imported only by 6 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:395` | `saveProposals` (function) | used inside own file, imported only by 5 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/family.js:402` | `buildFamilyNodes` (function) | used inside own file, imported only by 6 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/files.js:5` | `FILE_MAX_BYTES` (const) | used inside own file, imported only by 1 test (tests/files-network.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/files.js:8` | `FILE_ORIGIN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/files-network.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/files.js:10` | `FILE_OUTSIDE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/files-network.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/files.js:11` | `FILE_REFUSED_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/files-network.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/files.js:12` | `FILE_NOT_FOUND_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/files-network.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/files.js:13` | `FILE_NOT_A_FILE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/files-network.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:13` | `ORIGIN_SWITCH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:14` | `ORIGIN_BRANCH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:15` | `CONFIRM_SWITCH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:16` | `CONFIRM_BRANCH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:17` | `BRANCH_NOT_FOUND_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:18` | `CHECKOUT_DIRTY_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:19` | `TURN_RUNNING_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:20` | `LANE_RUN_OPEN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:21` | `WORKTREE_HOLDS_BRANCH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:22` | `BAD_BRANCH_NAME_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:23` | `BRANCH_TAKEN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:24` | `BAD_FROM_BRANCH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:26` | `STATUS_FAILED_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:27` | `REFS_FAILED_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:28` | `LOG_FAILED_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:30` | `SWITCH_TIMEOUT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:31` | `BRANCH_TIMEOUT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:69` | `parseStatus` (function) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/git.js:340` | `readGitState` (function) | used inside own file, imported only by 1 test (tests/git.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:20` | `OWNER_MODELS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/harness-models.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:21` | `DIRECT_API_KEY_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/harness-models.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:68` | `saveCachedHarnessModels` (function) | used inside own file, imported only by 1 test (tests/harness-models.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:272` | `parseAgyModels` (function) | used inside own file, imported only by 1 test (tests/harness-models.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:299` | `parseOpencodeModels` (function) | used inside own file, imported only by 1 test (tests/harness-models.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:311` | `parseHelpForListCommand` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-models.js:336` | `getHarnessModels` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-probe.js:17` | `PROBE_RUNNING_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/harness-probe.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-settings.js:15` | `WORKTREE_SETUP_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/worktree-setup.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/harness-settings.js:56` | `saveHarnessSettings` (function) | used inside own file, imported only by 10 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/hermes-sessions.js:16` | `HERMES_SESSION_AGENT` (const) | used inside own file, imported only by 1 test (tests/hermes-sessions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:82` | `isAllowedHost` (function) | used inside own file, imported only by 1 test (tests/bridge.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:101` | `GIT_RECHECK_MS` (const) | used inside own file, imported only by 1 test (tests/tree-read.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:226` | `unmergedBranches` (function) | used inside own file, imported only by 1 test (tests/task-state.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:265` | `deletedDiffArgs` (function) | used inside own file, imported only by 1 test (tests/tree-partial.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:323` | `mergeNamedFiles` (function) | used inside own file, imported only by 1 test (tests/tree-partial.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:546` | `treeReadDue` (function) | used inside own file, imported only by 1 test (tests/tree-read.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:562` | `eventResetNeeded` (function) | used inside own file, imported only by 1 test (tests/bridge-stream.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:575` | `SSE_PENDING_LIMIT` (const) | used inside own file, imported only by 1 test (tests/bridge-stream.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:577` | `createSseWriter` (function) | used inside own file, imported only by 1 test (tests/bridge-stream.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/index.js:674` | `trimHistory` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/lane-costs.js:3` | `cachedRunRecords` (export) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/lane-costs.js:111` | `laneCosts` (function) | used inside own file, imported only by 4 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/lane-tasks.js:51` | `runNameOf` (function) | used inside own file, imported only by 1 test (tests/lane-tasks.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/lane-tasks.js:243` | `laneTaskIssues` (function) | used inside own file, imported only by 1 test (tests/lane-tasks.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/lane-tasks.js:374` | `readArchivedBriefs` (function) | used inside own file, imported only by 1 test (tests/lane-tasks.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/lanes-source.js:72` | `migrateRunsFolder` (function) | used inside own file, imported only by 1 test (tests/runs-folder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/lanes-source.js:153` | `subOrchestratorAgent` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:10` | `MCP_PROTOCOL_VERSION` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:12` | `MCP_LIST_TIMEOUT_MS` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:13` | `MCP_CALL_TIMEOUT_MS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:14` | `MCP_CALL_CEILING_MS` (const) | used inside own file, imported only by 1 test (tests/mcp-progress.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:18` | `MCP_NAME_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:19` | `MCP_TRANSPORT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:20` | `MCP_COMMAND_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:21` | `MCP_URL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:22` | `MCP_ARGS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:23` | `MCP_ENV_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:24` | `MCP_ENABLED_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:25` | `MCP_SAVE_CONFIRM_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:26` | `MCP_DELETE_CONFIRM_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:27` | `MCP_CALL_CONFIRM_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:28` | `OWNER_MCP_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:29` | `MCP_NOT_FOUND_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:30` | `MCP_SERVER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:31` | `MCP_OFF_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:32` | `MCP_TOOL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:33` | `MCP_TOOL_ARGS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:34` | `MCP_START_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:35` | `MCP_STOPPED_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:36` | `MCP_TIMEOUT_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:37` | `MCP_CEILING_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-progress.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:38` | `MCP_HTTP_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:39` | `MCP_HTTP_STATUS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:40` | `MCP_JSON_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:42` | `MCP_RPC_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:43` | `MCP_TOOLS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:50` | `MCP_TOO_LARGE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:51` | `MCP_RPC_DETAIL` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:53` | `mcpChildEnv` (function) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:89` | `mcpExistsProblem` (function) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:93` | `mcpFile` (function) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:97` | `mcpServerProblem` (function) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:116` | `cleanMcpServer` (function) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:162` | `publicMcpServer` (function) | used inside own file, imported only by 1 test (tests/public-masking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:175` | `readMcpServers` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:196` | `writeMcpServers` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:206` | `upsertMcpServer` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:244` | `removeMcpServer` (function) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:654` | `listMcpServerTools` (function) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:662` | `callMcpServerTool` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:676` | `listAllMcpTools` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/mcp.js:736` | `callMcpTool` (function) | used inside own file, imported only by 1 test (tests/mcp-server.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:12` | `MUSIC_LIMIT` (const) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:13` | `MUSIC_ORIGIN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:14` | `MUSIC_CONFIRM_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:15` | `MUSIC_OPEN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:27` | `musicFolderFor` (function) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:34` | `musicTrackNames` (function) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:43` | `listMusic` (function) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:52` | `musicLibrary` (function) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:66` | `listMusicLibrary` (function) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:93` | `isSafeMusicName` (function) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:101` | `musicType` (function) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:105` | `parseRange` (function) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/music.js:128` | `musicOpenCommand` (function) | used inside own file, imported only by 1 test (tests/music.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/network.js:33` | `createNetworkMonitor` (function) | used inside own file, imported only by 1 test (tests/files-network.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/node-version.js:8` | `neededNodeMajor` (function) | used inside own file, imported only by 1 test (tests/node-version.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/node-version.js:22` | `NODE_MAJOR` (const) | used inside own file, imported only by 1 test (tests/node-version.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/opencode-sessions.js:15` | `OPENCODE_SESSION_AGENT` (const) | used inside own file, imported only by 1 test (tests/opencode-sessions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:52` | `ORCHESTRATOR_CHAT_LIMIT` (const) | used inside own file, imported only by 1 test (tests/compaction-links.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:55` | `ORCHESTRATOR_ROOM_WINDOW_MS` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:63` | `CONFIRM_HARNESS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:66` | `COMPACT_PROMPT` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:68` | `COMPACTED_MESSAGE` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:69` | `COMPACT_FAILED_MESSAGE` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:70` | `COMPACTION_LOG_LIMIT` (const) | used inside own file, imported only by 1 test (tests/compaction-links.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:94` | `compactedMessage` (function) | used inside own file, imported only by 1 test (tests/compaction-links.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:106` | `compactedSummary` (function) | used inside own file, imported only by 1 test (tests/compaction-links.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:116` | `CONFIRM_AUTOCOMPACT_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:119` | `CONFIRM_MODE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:120` | `MODE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:121` | `AUTOCOMPACT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:122` | `AUTOCOMPACT_MODE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:123` | `AUTOCOMPACT_PERCENT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:124` | `AUTOCOMPACT_TOKENS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:125` | `AUTOCOMPACT_RULES_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:129` | `APPROVAL_NO_ANSWER` (const) | used inside own file, imported only by 1 test (tests/approvals.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:130` | `APPROVAL_DENIED` (const) | used inside own file, imported only by 1 test (tests/approvals.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:132` | `APPROVAL_PROMPT_TOOL` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:133` | `NO_SESSION_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:135` | `COMPACT_KEEP_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:136` | `MODEL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:137` | `CONFIRM_EFFORT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:138` | `CONFIRM_SESSION_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:144` | `SESSION_UNREAD_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:145` | `SESSION_ARCHIVED_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:147` | `CURRENT_SESSION_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:148` | `CURRENT_SESSION_KEY` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:149` | `SESSION_PENDING_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:150` | `BRANCH_INDEX_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:152` | `SESSION_MESSAGES_LIMIT` (const) | used inside own file, imported only by 1 test (tests/compaction-links.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:153` | `SESSIONS_FULL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:158` | `CHAT_SAVE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:159` | `EMPTY_REPLY` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:161` | `PROMPT_TOO_LONG_REPLY` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:164` | `RESTART_MESSAGE` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:168` | `BRANCH_TRANSCRIPT_LIMIT` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:169` | `PROMPT_ARG_LIMIT` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:171` | `BRANCH_TRANSCRIPT_INTRO` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:180` | `SLASH_COMMAND_LIMIT` (const) | used inside own file, imported only by 1 test (tests/slash-commands.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:187` | `ROOM_COMMANDS` (const) | used inside own file, imported only by 1 test (tests/slash-commands.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:199` | `commandDescription` (function) | used inside own file, imported only by 1 test (tests/slash-commands.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:308` | `scanSlashCommands` (function) | used inside own file, imported only by 1 test (tests/slash-commands.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:337` | `expandSlashCommand` (function) | used inside own file, imported only by 1 test (tests/slash-commands.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:357` | `runsFolderDefault` (function) | used inside own file, imported only by 1 test (tests/runs-folder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:388` | `LOG_TAIL_BYTES` (const) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:390` | `readTail` (function) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:587` | `chatLockFileFor` (function) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:625` | `takeRoomLock` (function) | used inside own file, imported only by 1 test (tests/lane-lock.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:838` | `compactPrompt` (function) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrator.js:858` | `quotedTranscript` (function) | used inside own file, imported only by 1 test (tests/orchestrator.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:61` | `CONFIRM_LADDER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:62` | `NO_ORCHESTRATOR_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:64` | `OWNER_LADDER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:65` | `PAGE_LADDER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:66` | `OWNER_MESSAGE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:67` | `PAGE_MESSAGE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:73` | `LANE_ENDED_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:74` | `LANE_LIMIT_PROBLEM` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:81` | `LANE_BACKUP_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/failover-inbox-identity.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:82` | `LANE_TAKEOVER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/failover-inbox-identity.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:90` | `OWNER_COMPACT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:91` | `OWNER_AUTOCOMPACT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:92` | `OWNER_MODEL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:93` | `OWNER_EFFORT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:94` | `OWNER_SESSION_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:95` | `OWNER_HARNESS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:96` | `OWNER_MODE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:97` | `PAGE_APPROVAL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/approvals.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:98` | `OWNER_ANSWER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/approvals.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:99` | `APPROVAL_TOOL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/approvals.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:100` | `CONFIRM_APPROVAL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/approvals.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:101` | `APPROVAL_ALLOW_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/approvals.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:102` | `NO_APPROVAL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/approvals.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:103` | `APPROVAL_LIMIT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/approvals.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:104` | `APPROVAL_INPUT_LIMIT` (const) | used inside own file, imported only by 1 test (tests/approvals.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:110` | `runsFolderDefault` (function) | used inside own file, imported only by 1 test (tests/runs-folder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:114` | `SCOPE_UNREAD_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:163` | `branchChanges` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/orchestrators.js:204` | `availableHarnesses` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/plans.js:1` | `PLAN_REFUSAL` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/processTree.js:5` | `KILL_TIMEOUT_MS` (const) | used inside own file, imported only by 1 test (tests/process-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/processTree.js:9` | `WINDOWS_LIST_COMMAND` (const) | used inside own file, imported only by 1 test (tests/process-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/processTree.js:15` | `processListCommand` (function) | used inside own file, imported only by 1 test (tests/process-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/processTree.js:75` | `parseProcessList` (function) | used inside own file, imported only by 1 test (tests/process-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/processTree.js:402` | `isCreatedAfterLock` (function) | used inside own file, imported only by 1 test (tests/process-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/processTree.js:418` | `TIMEOUT_MESSAGE` (const) | used inside own file, imported only by 1 test (tests/check-timeout.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/project-settings.js:7` | `CHECK_COMMAND_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/project-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/project-settings.js:8` | `PLAN_BY_DEFAULT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/project-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/project-settings.js:13` | `projectSettingsFileFor` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/project-settings.js:29` | `readProjectSettings` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/project-settings.js:44` | `writeProjectSettings` (function) | used inside own file, imported only by 1 test (tests/project-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/project-settings.js:67` | `hasNpmTestScript` (function) | used inside own file, imported only by 1 test (tests/project-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:12` | `MAX_RECENT` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:14` | `MAX_SESSIONS` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:15` | `PRUNE_INTERVAL_MS` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:17` | `ORIGIN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:18` | `ORIGIN_FORGET_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:19` | `CONFIRM_OPEN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:20` | `CONFIRM_FORGET_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:21` | `NOT_ABSOLUTE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:22` | `NOT_FOUND_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:23` | `NOT_FOLDER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:24` | `NOT_IN_LIST_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:25` | `TURN_RUNNING_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:26` | `LANES_RUNNING_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:27` | `NOT_SUPPORTED_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:140` | `shouldSkipProject` (function) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:173` | `recordProject` (function) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:219` | `currentProject` (function) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:229` | `siblingFolders` (function) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/projects.js:269` | `recentProjects` (function) | used inside own file, imported only by 1 test (tests/projects.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/quiet-agy.js:4` | `AGY_QUIET_ENV` (const) | used inside own file, imported only by 1 test (tests/quiet-agy.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/reviews.js:36` | `NOT_OWNER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/bridge-reviews.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/reviews.js:46` | `codeCheckout` (function) | used inside own file, imported only by 1 test (tests/project-reviews.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/reviews.js:103` | `emptyHooksDir` (function) | used inside own file, imported only by 1 test (tests/bridge-reviews.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/reviews.js:107` | `defaultGitRunner` (function) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/reviews.js:229` | `LARGE_DIFF_LINES` (const) | used inside own file, imported only by 1 test (tests/reviews-scope-brief.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/reviews.js:241` | `groupFiles` (function) | used inside own file, imported only by 1 test (tests/reviews-scope-brief.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/reviews.js:253` | `outsideBriefFor` (function) | used inside own file, imported only by 1 test (tests/reviews-scope-brief.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/reviews.js:272` | `mapConcurrent` (function) | used inside own file, imported only by 1 test (tests/bridge-reviews.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:36` | `TASKS_PROBLEM` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:37` | `TASK_SEPARATOR_PROBLEM` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:38` | `RUN_KIND_PROBLEM` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:39` | `NO_TOKEN_PROBLEM` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:41` | `QUEUE_DIRTY_PROBLEM` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:42` | `BRIEF_PROJECT_PROBLEM` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:57` | `notGitProblem` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:95` | `runLogInside` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:148` | `readMainSubjects` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:204` | `findRunLog` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:248` | `writeQueue` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/runs.js:356` | `RUN_READ_CHUNK_BYTES` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:10` | `SEARCH_ORIGIN_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:11` | `SEARCH_CONFIRM_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:12` | `SEARCH_PROVIDER_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:13` | `SEARCH_URL_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:19` | `FETCH_BYTES` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:20` | `FETCH_CHARS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:21` | `MAX_REDIRECTS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:22` | `MAX_RESULTS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:71` | `writeSearchChoice` (function) | used inside own file, imported only by 4 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:186` | `htmlToText` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:272` | `addressProblem` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:280` | `publicHostProblem` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/search.js:432` | `parseDuckDuckGo` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/seats.js:10` | `GRANT_USAGE` (const) | used inside own file, imported only by 1 test (tests/seats.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/seats.js:11` | `REVOKE_USAGE` (const) | used inside own file, imported only by 1 test (tests/seats.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/seats.js:54` | `writeSeats` (function) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:15` | `STAT_CONCURRENCY` (const) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:18` | `DAYS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:19` | `CONFIRM_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:20` | `FILES_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:21` | `ORIGIN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:25` | `ARCHIVE_PATH_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:26` | `NOT_ELIGIBLE_REASON` (const) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:27` | `DESTINATION_EXISTS_REASON` (const) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:28` | `ARCHIVE_CHANGED_REASON` (const) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:91` | `worktreesCleanCommand` (function) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:341` | `measureDirectoryBytes` (function) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:585` | `measureStorage` (function) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:716` | `previewStorageArchive` (function) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:849` | `moveFileSafe` (function) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:971` | `ARCHIVE_CLAIM_ORPHAN_MS` (const) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/storage.js:1222` | `applyStorageArchive` (function) | used inside own file, imported only by 1 test (tests/storage.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:18` | `TEAM_NAME_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/teams.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:19` | `CONFIRM_TEAM_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/teams.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:20` | `ORIGIN_TEAMS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/teams.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:21` | `TURN_RUNNING_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/teams.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:22` | `LANE_RUN_OPEN_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/teams.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:23` | `UNKNOWN_PROJECT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/teams.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:29` | `teamsFileFor` (function) | used inside own file, imported only by 1 test (tests/teams.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:33` | `readTeams` (function) | used inside own file, imported only by 1 test (tests/teams.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `server/teams.js:46` | `saveTeams` (function) | used inside own file, imported only by 1 test (tests/teams.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/App.jsx:61` | `modeQuery` (function) | used inside own file, imported only by 1 test (tests/startup.test.js) | touches `src/App.jsx`
+- `src/Stage.jsx:52` | `familyTopOptions` (function) | used inside own file, imported only by 2 tests | touches `src/Stage.jsx`
+- `src/Stage.jsx:63` | `refreshFamily` (function) | used inside own file, imported only by 1 test (tests/stage-family-top.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:98` | `handleRoomKey` (function) | used inside own file, imported only by 1 test (tests/room-keys.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:143` | `labelsFromFamily` (function) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:156` | `LENS_EDGE_HEIGHT` (const) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:157` | `LENS_BOW` (const) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:169` | `lensBowAt` (function) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:176` | `seamPose` (function) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:191` | `lensClipPath` (function) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:206` | `createSeamSync` (function) | used inside own file, imported only by 1 test (tests/stage-seam.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:331` | `lensPoseStep` (function) | used inside own file, imported only by 1 test (tests/stage-seam.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:347` | `compassHeading` (function) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:353` | `compassBearingLabel` (function) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:358` | `lensEdgeTicks` (function) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:374` | `lensEdgeLabels` (function) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:385` | `isBridgeDown` (function) | used inside own file, imported only by 1 test (tests/stage-lens.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:413` | `sameSnapshot` (function) | used inside own file, imported only by 1 test (tests/stage-snapshot.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:439` | `passSound` (function) | used inside own file, imported only by 1 test (tests/sound-engine.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:447` | `snapshotSink` (function) | used inside own file, imported only by 1 test (tests/stage-snapshot.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:457` | `resetRunState` (function) | used inside own file, imported only by 4 tests | touches `src/Stage.jsx`
+- `src/Stage.jsx:476` | `replayedFrames` (function) | used inside own file, imported only by 1 test (tests/stage-live-files.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:490` | `resetLive` (function) | used inside own file, imported only by 3 tests | touches `src/Stage.jsx`
+- `src/Stage.jsx:497` | `pathsKey` (function) | used inside own file, imported only by 1 test (tests/stage-live-files.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:501` | `touchedFiles` (function) | used inside own file, imported only by 1 test (tests/stage-live-files.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:515` | `afterIdle` (function) | used inside own file, imported only by 1 test (tests/stage-live-files.test.js) | touches `src/Stage.jsx`
+- `src/Stage.jsx:587` | `LensCompass` (const) | used inside own file, imported only by 1 test (tests/stage-seam.test.js) | touches `src/Stage.jsx`
+- `src/assistant/actions.js:1` | `TABS` (const) | used inside own file, imported only by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/assistant/actions.js:2` | `SECTIONS` (const) | used inside own file, imported only by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/assistant/actions.js:10` | `CONFIRMED` (const) | used inside own file, imported only by 1 test (tests/assistant.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/assistant/actions.js:11` | `ACTION_TYPES` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/assistant/intent.js:50` | `resolveAgents` (function) | used inside own file, imported only by 1 test (tests/assistant.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/assistant/intent.js:102` | `resolvePaths` (function) | used inside own file, imported only by 1 test (tests/assistant.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/attention.js:39` | `backupRanLater` (function) | used inside own file, imported only by 1 test (tests/attention.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/attention.js:74` | `succeededLater` (function) | used inside own file, imported only by 1 test (tests/attention.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/audit.js:232` | `SPLIT_HOLD_MS` (const) | used inside own file, imported only by 1 test (tests/mask-split.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/audit.js:233` | `KEY_LONGEST` (const) | used inside own file, imported only by 1 test (tests/mask-split.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/audit.js:276` | `openKeyStart` (function) | used inside own file, imported only by 1 test (tests/mask-split.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/queue.js:3` | `QUEUE_TASK_LIMIT` (const) | used inside own file, imported only by 1 test (tests/run-queue.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/queue.js:4` | `QUEUE_TASK_TEXT_LIMIT` (const) | used inside own file, imported only by 1 test (tests/run-queue.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/queue.js:5` | `QUEUE_SUBJECT_LIMIT` (const) | used inside own file, imported only by 1 test (tests/run-queue.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/queue.js:49` | `commitMessage` (function) | used inside own file, imported only by 1 test (tests/run-queue.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/review.js:56` | `briefFiles` (function) | used inside own file, imported only by 1 test (tests/review-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/review.js:82` | `unlistedFiles` (function) | used inside own file, imported only by 1 test (tests/review-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/run.js:10` | `UNATTENDED_NOTE` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/run.js:11` | `INTERRUPT_PARAGRAPH` (const) | used inside own file, imported only by 1 test (tests/lane-interrupt.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/run.js:364` | `worktreeProblems` (function) | used inside own file, imported only by 1 test (tests/run-worktree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/run.js:370` | `CHECK_SHELL_PROBLEM` (const) | used inside own file, imported only by 4 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/run.js:371` | `CHECK_QUOTE_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/run.js:373` | `CHECK_COMMAND_COUNT_PROBLEM` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/run.js:1200` | `readinessLine` (function) | used inside own file, imported only by 1 test (tests/run-lane.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/briefs/taskState.js:21` | `taskStateBlock` (function) | used inside own file, imported only by 1 test (tests/task-state.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/client.js:1` | `STREAM_START` (const) | used inside own file, imported only by 1 test (tests/control-client-stream.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/client.js:2` | `STREAM_LIMIT` (const) | used inside own file, imported only by 1 test (tests/control-client-stream.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/client.js:3` | `REQUEST_TIMEOUT_MS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/client.js:5` | `REQUEST_LIMITS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/mock.js:12` | `AGENT_REFUSAL` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/mock.js:13` | `LANE_TASK_REFUSAL` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/mock.js:131` | `MOCK_LANE_KEYS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/mock.js:207` | `MOCK_PROVIDERS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/mock.js:319` | `MOCK_POLICY` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/control/modes.js:1` | `ASK_READY` (const) | used inside own file, imported only by 1 test (tests/modes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/eval.js:146` | `baselines` (function) | used inside own file, imported only by 1 test (tests/decide-eval.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/questions.js:6` | `ACTION_GUIDE` (const) | used inside own file, imported only by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/questions.js:21` | `TAB_GUIDE` (const) | used inside own file, imported only by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/questions.js:29` | `SECTION_GUIDE` (const) | used inside own file, imported only by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/questions.js:41` | `TIER_GUIDE` (const) | used inside own file, imported only by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/questions.js:47` | `SHAPE_GUIDE` (const) | used inside own file, imported only by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/questions.js:54` | `EFFORT_LEVELS` (const) | used inside own file, imported only by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/questions.js:61` | `assistantRequest` (function) | used inside own file, imported only by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/questions.js:78` | `routingRequest` (function) | used inside own file, imported only by 1 test (tests/decider-questions.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/stats.js:8` | `argmax` (function) | used inside own file, imported only by 1 test (tests/decider-stats.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/stats.js:36` | `coverageAtError` (function) | used inside own file, imported only by 1 test (tests/decider-stats.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/decider/stats.js:59` | `calibrationError` (function) | used inside own file, imported only by 1 test (tests/decider-stats.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:25` | `UNSEEN_OPACITY` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:26` | `UNSEEN_SCALE` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:27` | `PRESENCE_GROW_MS` (const) | used inside own file, imported only by 1 test (tests/agent-presence.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:28` | `spawnDrawState` (function) | used inside own file, imported only by 1 test (tests/agent-spawn-draw.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:41` | `CHILD_HOLD_MS` (const) | used inside own file, imported only by 1 test (tests/subagent-place.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:43` | `TUNNEL_CORE_WIDTH` (const) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:44` | `TUNNEL_SHEATH_WIDTH` (const) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:45` | `TUNNEL_SHEATH_SHARE` (const) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:46` | `TUNNEL_IN_SECONDS` (const) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:47` | `TUNNEL_OUT_SECONDS` (const) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:48` | `BEAM_OPACITY` (const) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:52` | `CHILD_SCALE` (const) | used inside own file, imported only by 1 test (tests/subagent-place.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:53` | `CHILD_RADIUS` (const) | used inside own file, imported only by 1 test (tests/subagent-place.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:54` | `CHILD_ORBIT_SCALE` (const) | used inside own file, imported only by 1 test (tests/subagent-place.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:55` | `CHILD_ORBIT_SECONDS` (const) | used inside own file, imported only by 1 test (tests/subagent-place.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:56` | `CHILD_ORBIT_TILT` (const) | used inside own file, imported only by 1 test (tests/subagent-place.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:57` | `SUB_ORCHESTRATOR_SCALE` (const) | used inside own file, imported only by 1 test (tests/sectors.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:58` | `NAME_LABEL_Y` (const) | used inside own file, imported only by 1 test (tests/agent-label-sprite.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:59` | `MODEL_LABEL_Y` (const) | used inside own file, imported only by 1 test (tests/agent-label-sprite.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:60` | `DOING_LABEL_Y` (const) | used inside own file, imported only by 1 test (tests/agent-label-sprite.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:61` | `ORCHESTRATOR_NAME_LIFT` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:62` | `ORCHESTRATOR_LINK_OPACITY` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:63` | `SUB_ORCHESTRATOR_LINK_OPACITY` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:64` | `DANCE_SCALE` (const) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:65` | `ORCHESTRATOR_DANCE_SCALE` (const) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:66` | `THINKING_DELAY_MS` (const) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:67` | `THINKING_IN_SECONDS` (const) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:68` | `THINKING_OUT_SECONDS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:70` | `THINKING_SPIN` (const) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:71` | `SPINNER_RADIUS_SCALE` (const) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:72` | `SPINNER_ARC_SHARE` (const) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:73` | `SPINNER_PHASE` (const) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:74` | `SPINNER_SWEEP_SECONDS` (const) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:75` | `SPINNER_RING_OPACITY` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:76` | `SPINNER_ARC_OPACITY` (const) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:77` | `THINKING_LOOP_SECONDS` (const) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:78` | `SPINNER_RING_BRIGHT_MAX` (const) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:113` | `agentThinking` (function) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:119` | `statusRingColor` (function) | used inside own file, imported only by 1 test (tests/agent-colors.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:129` | `thinkingDue` (function) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:137` | `thinkingLevel` (function) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:149` | `thinkingArc` (function) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:184` | `thinkingPhase` (function) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:199` | `thinkingMotion` (function) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:222` | `thinkingRingPose` (function) | used inside own file, imported only by 1 test (tests/agent-thinking.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:324` | `CALLOUT_RECENT_KEEP` (const) | used inside own file, imported only by 1 test (tests/agent-callout-crowd.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:325` | `CALLOUT_OUT` (const) | used inside own file, imported only by 1 test (tests/agent-callout-crowd.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:326` | `CALLOUT_RISE` (const) | used inside own file, imported only by 1 test (tests/agent-callout-crowd.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:337` | `calloutPoint` (function) | used inside own file, imported only by 1 test (tests/agent-callout-crowd.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:369` | `calloutEdgePoint` (function) | used inside own file, imported only by 1 test (tests/agent-callout-crowd.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:399` | `danceScale` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:413` | `fullCalloutKeys` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:450` | `agentPresence` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:460` | `childFade` (function) | used inside own file, imported only by 1 test (tests/subagent-place.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:467` | `childEndIsFresh` (function) | used inside own file, imported only by 1 test (tests/subagent-place.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:476` | `nameLabel` (function) | used inside own file, imported only by 1 test (tests/agent-label.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:482` | `modelLabel` (function) | used inside own file, imported only by 1 test (tests/agent-label.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:493` | `agentTitle` (function) | used inside own file, imported only by 1 test (tests/agent-label.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:507` | `agentModelText` (function) | used inside own file, imported only by 1 test (tests/agent-label.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:512` | `doingText` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:536` | `shapeForNewAgent` (function) | used inside own file, imported only by 1 test (tests/roster-update.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:545` | `childOrbit` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:564` | `stripPoints` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:754` | `orchestratorLineEnds` (function) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/agents.js:827` | `tunnelLevel` (function) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/bloom.js:8` | `BLOOM_THRESHOLD` (const) | used inside own file, imported only by 1 test (tests/bloom.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/bloom.js:9` | `BLOOM_RADIUS` (const) | used inside own file, imported only by 1 test (tests/bloom.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/bloom.js:10` | `BLOOM_SCALE` (const) | used inside own file, imported only by 1 test (tests/bloom.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/bloom.js:17` | `bloomPixels` (function) | used inside own file, imported only by 1 test (tests/bloom.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/board.js:35` | `boardLines` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/camera.js:9` | `FIT_MIN` (const) | used inside own file, imported only by 1 test (tests/camera.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/camera.js:10` | `FOLLOW_HOLD_MS` (const) | used inside own file, imported only by 1 test (tests/follow-card.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/camera.js:12` | `PARK_EASE_MS` (const) | used inside own file, imported only by 1 test (tests/camera.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/camera.js:14` | `IDLE_SPIN` (const) | used inside own file, imported only by 1 test (tests/camera.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/camera.js:184` | `shareFromDistance` (function) | used inside own file, imported only by 1 test (tests/lens-resize.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/camera.js:190` | `distanceFromShare` (function) | used inside own file, imported only by 1 test (tests/lens-resize.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:12` | `HEAD_H` (const) | used inside own file, imported only by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:13` | `ROW_H` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:14` | `CARD_PAD` (const) | used inside own file, imported only by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:17` | `BACK_STEP` (const) | used inside own file, imported only by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:19` | `CARD_FACE_EDGE` (const) | used inside own file, imported only by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:20` | `CARD_FACE_BORDER` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:21` | `CARD_TAB_W` (const) | used inside own file, imported only by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:22` | `CARD_TAB_H` (const) | used inside own file, imported only by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:23` | `CARD_TAB_LEFT` (const) | used inside own file, imported only by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:24` | `CARD_TAB_TOP` (const) | used inside own file, imported only by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:26` | `CARD_NAME_MAX` (const) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:28` | `FILE_LIMIT_MIN` (const) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:29` | `FILE_LIMIT_MAX` (const) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:42` | `DANCE_LIFT` (const) | used inside own file, imported only by 1 test (tests/cards-frames.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:44` | `danceOrder` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:64` | `nextDanceCard` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:70` | `fadeProgress` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:154` | `openChain` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:176` | `clampFileLimit` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:183` | `rowOffset` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:187` | `cardRows` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:194` | `rowWindow` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:214` | `cardMetaText` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:235` | `cardName` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:242` | `cardTitle` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:247` | `cardBaseWidth` (function) | used inside own file, imported only by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:267` | `backOffsets` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:286` | `tabAnchorOffset` (function) | used inside own file, imported only by 1 test (tests/cards.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/cards.js:298` | `occluderParts` (function) | used inside own file, imported only by 1 test (tests/occluder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:7` | `GIT_BASE_STEP` (const) | used inside own file, imported only by 1 test (tests/git-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:8` | `GIT_MAX_WIDTH` (const) | used inside own file, imported only by 1 test (tests/git-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:9` | `GIT_LEAN_STEP` (const) | used inside own file, imported only by 1 test (tests/git-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:10` | `GIT_MAX_LABELS` (const) | used inside own file, imported only by 1 test (tests/git-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:15` | `GIT_HIT_MARGIN` (const) | used inside own file, imported only by 1 test (tests/git-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:42` | `mergeGitLabels` (function) | used inside own file, imported only by 1 test (tests/git-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/gitTree.js:177` | `layoutGitTree` (function) | used inside own file, imported only by 1 test (tests/git-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:10` | `SUB_RING_DROP` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:11` | `SUB_RING_OPACITY` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:13` | `RING_FLOOR_Y` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:14` | `RING_FLOOR_GAP` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:18` | `READER_RADIUS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:22` | `RING_OPACITY` (const) | used inside own file, imported only by 1 test (tests/sectors.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:23` | `SECTOR_ARC_HALF_WIDTH` (const) | used inside own file, imported only by 1 test (tests/sectors.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:25` | `SECTOR_ARC_OPACITY` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:26` | `SECTOR_GLOW_MS` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:27` | `SEAT_LABEL_SCALE` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:29` | `SEAT_LABEL_OPACITY` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:30` | `SEAT_LABEL_OUT` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:31` | `SEAT_LABEL_DROP` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:70` | `takesHubSlot` (function) | used inside own file, imported only by 1 test (tests/roster-update.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:109` | `arcDrawSpan` (function) | used inside own file, imported only by 1 test (tests/sectors.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:118` | `seatRingPoint` (function) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:133` | `sectorArcTone` (function) | used inside own file, imported only by 1 test (tests/sectors.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:138` | `sectorArcRadii` (function) | used inside own file, imported only by 1 test (tests/sectors.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:168` | `sectorLaneAngles` (function) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:222` | `ringLevels` (function) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:242` | `ringDrop` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:247` | `ringY` (function) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:251` | `ringRadius` (function) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:256` | `ringArcs` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:312` | `sectorIdForKey` (function) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:319` | `sectorGlow` (function) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:327` | `DANCE_RISE_MS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:328` | `DANCE_SETTLE_MS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:332` | `HUB_RING_GROW` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:333` | `HUB_RING_MS` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:334` | `HUB_RING_POOL` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/hub.js:339` | `RING_MAX_OPACITY` (const) | used inside own file, imported only by 1 test (tests/hub.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/internet.js:9` | `INTERNET_LABEL` (const) | used inside own file, imported only by 1 test (tests/internet.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/internet.js:10` | `INTERNET_OFF_LABEL` (const) | used inside own file, imported only by 1 test (tests/internet.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/internet.js:11` | `INTERNET_OFF_COLOR` (const) | used inside own file, imported only by 1 test (tests/internet.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/internet.js:12` | `INTERNET_SEED` (const) | used inside own file, imported only by 1 test (tests/internet.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/internet.js:13` | `MORPH_SWING` (const) | used inside own file, imported only by 1 test (tests/internet.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/internet.js:15` | `BASE_OPACITY` (const) | used inside own file, imported only by 1 test (tests/internet.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/internet.js:16` | `GLOW_OPACITY` (const) | used inside own file, imported only by 1 test (tests/internet.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:8` | `RING_BACK` (const) | used inside own file, imported only by 1 test (tests/ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:9` | `RING_RIGHT` (const) | used inside own file, imported only by 1 test (tests/ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:12` | `ROOT_DROP` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:19` | `TOP_MIN_RADIUS` (const) | used inside own file, imported only by 1 test (tests/ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:24` | `RING_MAX_TOP` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:25` | `FAN_LIMIT` (const) | used inside own file, imported only by 1 test (tests/ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:26` | `SPRAY_LIFT` (const) | used inside own file, imported only by 1 test (tests/ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:30` | `SMALL_CHILD_TURN` (const) | used inside own file, imported only by 1 test (tests/folder-view.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:164` | `ringRadius` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/ring.js:170` | `shotgunOffset` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:28` | `FAULT_SOUND_GAP_MS` (const) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:38` | `frameTimes` (function) | used inside own file, imported only by 6 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:47` | `workingMask` (function) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:91` | `createWorkingMaskCache` (function) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:145` | `createFollowFocus` (function) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:179` | `followAfterSeek` (function) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:183` | `TOUCH_PATH_LIMIT` (const) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:184` | `TOUCH_ENTRY_LIMIT` (const) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:186` | `noteTouch` (function) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:199` | `nearestDrawnPath` (function) | used inside own file, imported only by 6 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:241` | `inspectorNamesPath` (function) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:249` | `createLater` (function) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/room.js:265` | `roomAgent` (function) | used inside own file, imported only by 7 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:6` | `BROWSER_HOME` (const) | used inside own file, imported only by 1 test (tests/satellites.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:17` | `MAX_MCP_NODES` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:37` | `browserBobY` (function) | used inside own file, imported only by 1 test (tests/satellites.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:44` | `mcpOrbitParams` (function) | used inside own file, imported only by 1 test (tests/satellites.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/satellites.js:56` | `mcpOrbitPoint` (function) | used inside own file, imported only by 1 test (tests/satellites.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/sprites.js:84` | `reducedMotion` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/stars.js:6` | `STAR_SPEED` (const) | used inside own file, imported only by 1 test (tests/stars.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/stars.js:7` | `STAR_MIN_SECONDS` (const) | used inside own file, imported only by 1 test (tests/stars.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/stars.js:8` | `STAR_MAX_SECONDS` (const) | used inside own file, imported only by 1 test (tests/stars.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/stars.js:12` | `STAR_LABEL_LIFT` (const) | used inside own file, imported only by 1 test (tests/stars.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/stars.js:36` | `starDuration` (function) | used inside own file, imported only by 1 test (tests/stars.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/stars.js:42` | `starEase` (function) | used inside own file, imported only by 1 test (tests/stars.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/stars.js:48` | `starPoint` (function) | used inside own file, imported only by 1 test (tests/stars.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/stars.js:56` | `starAdvance` (function) | used inside own file, imported only by 1 test (tests/stars.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/stars.js:74` | `starSlot` (function) | used inside own file, imported only by 1 test (tests/stars.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/terminals.js:15` | `CHIP_W` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/terminals.js:16` | `OPEN_W` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/terminals.js:23` | `chipHalfWidth` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/terminals.js:27` | `chipTitle` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/terminals.js:33` | `chipAriaLabel` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/terminals.js:39` | `CHIP_SIDE_DEAD_BAND` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:15` | `TRACE_SEGMENTS` (const) | used inside own file, imported only by 1 test (tests/trace.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:31` | `traceClosedOutline` (function) | used inside own file, imported only by 1 test (tests/trace.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:60` | `traceTotalLength` (function) | used inside own file, imported only by 1 test (tests/trace.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:80` | `traceProgress` (function) | used inside own file, imported only by 1 test (tests/trace.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/trace.js:127` | `createTrace` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:6` | `LATTICE_STEP` (const) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:7` | `LATTICE_CELLS` (const) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:8` | `LATTICE_FLOOR_STEP` (const) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:10` | `DUST` (const) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:11` | `DUST_INNER` (const) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:12` | `DUST_OUTER` (const) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:13` | `MOTES` (const) | used inside own file, imported only by 1 test (tests/motes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:14` | `MOTE_INNER` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:15` | `MOTE_OUTER` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:16` | `DRIFT_SPEED` (const) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:17` | `DRIFT_WANDER` (const) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:18` | `SPECK_BANDS` (const) | used inside own file, imported only by 1 test (tests/motes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:34` | `moteOpacity` (function) | used inside own file, imported only by 1 test (tests/motes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:40` | `moteCount` (function) | used inside own file, imported only by 1 test (tests/motes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:50` | `speckPulse` (function) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:54` | `motePoints` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:67` | `dustPoints` (function) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:79` | `speckBands` (function) | used inside own file, imported only by 1 test (tests/motes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:85` | `driftSpecks` (function) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:116` | `bounceRadius` (function) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:127` | `bouncePoint` (function) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:142` | `driftPoint` (function) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:183` | `latticeLevels` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:187` | `latticeLines` (function) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/engine/void.js:204` | `latticeTicks` (function) | used inside own file, imported only by 1 test (tests/void.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/harnesses/acp.js:125` | `createAcpParser` (function) | used inside own file, imported only by 1 test (tests/acp-harness.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/live/bridge.js:50` | `REOPEN_START` (const) | used inside own file, imported only by 1 test (tests/bridge-client.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/live/bridge.js:51` | `REOPEN_LIMIT` (const) | used inside own file, imported only by 1 test (tests/bridge-client.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/live/bridge.js:56` | `RECONNECT_TOPICS` (const) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/live/source.js:19` | `parserFor` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/folderView.js:8` | `MAX_CHILD_CARDS` (const) | used inside own file, imported only by 1 test (tests/folder-view.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/folderView.js:9` | `MAX_FOLDER_ITEMS` (const) | used inside own file, imported only by 1 test (tests/folder-view.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/folderView.js:11` | `BULK_FOLDERS` (const) | used inside own file, imported only by 1 test (tests/folder-view.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/folderView.js:13` | `isBulkFolder` (function) | used inside own file, imported only by 1 test (tests/folder-view.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/log.js:5` | `LIVE_LOG_LIMIT` (const) | used inside own file, imported only by 1 test (tests/soak.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/log.js:6` | `LABEL_LIMIT` (const) | used inside own file, imported only by 1 test (tests/log.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/parsers/common.js:15` | `LINE_TAIL_LIMIT` (const) | used inside own file, imported only by 1 test (tests/hermes-parser.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/parsers/unreadable.js:48` | `unreadableLines` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/pipeline.js:34` | `SEEN_LIMIT` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/pipeline.js:37` | `RUN_IDLE_MS` (const) | used inside own file, imported only by 1 test (tests/live.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/replay.js:47` | `replayFiles` (function) | used inside own file, imported only by 3 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/replay.js:99` | `parseRecordingIndex` (function) | used inside own file, imported only by 1 test (tests/replay.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/scaleTree.js:31` | `uniqueName` (function) | used inside own file, imported only by 1 test (tests/scale-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/sessionRecorder.js:3` | `RECORD_MINUTES_DEFAULT` (const) | used inside own file, imported only by 1 test (tests/session-recorder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/sessionRecorder.js:4` | `RECORD_MINUTES_MIN` (const) | used inside own file, imported only by 1 test (tests/session-recorder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/sessionRecorder.js:5` | `RECORD_MINUTES_MAX` (const) | used inside own file, imported only by 1 test (tests/session-recorder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/sessionRecorder.js:9` | `COMPACT_AFTER` (const) | used inside own file, imported only by 1 test (tests/session-recorder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/sessionRecorder.js:10` | `RECORD_FRAMES_MAX` (const) | used inside own file, imported only by 1 test (tests/session-recorder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/sessionRecorder.js:11` | `RECORD_BYTES_MAX` (const) | used inside own file, imported only by 1 test (tests/session-recorder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/sessionRecorder.js:19` | `clampRecordMinutes` (function) | used inside own file, imported only by 1 test (tests/session-recorder.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/state.js:4` | `CALL_LIMIT` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/state.js:7` | `MAX_DEPTH_ALLOWED` (const) | used inside own file, imported only by 1 test (tests/state-subagents.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/state.js:11` | `depthLimitOf` (function) | used inside own file, imported only by 1 test (tests/state-subagents.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/state.js:138` | `SESSION_LIMIT` (const) | used inside own file, imported only by 1 test (tests/live.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/state.js:148` | `RECENT_LIMIT` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/model/state.js:149` | `RECENT_KEEP_MS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/policy/route.js:119` | `escalate` (function) | used inside own file, imported only by 1 test (tests/policy.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/startup.js:5` | `linkAddressAllowed` (function) | used inside own file, imported only by 1 test (tests/startup.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/startup.js:19` | `foreignLinkNotice` (function) | used inside own file, imported only by 1 test (tests/startup.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/startup.js:23` | `connectionFrom` (function) | used inside own file, imported only by 1 test (tests/startup.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/AgentDepthSettings.jsx:4` | `UNLOCK_TEXT` (const) | used inside own file, imported only by 1 test (tests/agent-depth-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/AgentDepthSettings.jsx:23` | `hideOccupiedText` (function) | used inside own file, imported only by 1 test (tests/agent-depth-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Assistant.jsx:18` | `MAX_ENTRIES` (const) | used inside own file, imported only by 1 test (tests/assistant-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Assistant.jsx:20` | `contextWithPaths` (function) | used inside own file, imported only by 1 test (tests/assistant-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Assistant.jsx:24` | `appendEntries` (function) | used inside own file, imported only by 1 test (tests/assistant-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Connect.jsx:6` | `TOUR_QUERY` (const) | used inside own file, imported only by 1 test (tests/guide.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Connect.jsx:7` | `CONNECT_INTRO` (const) | used inside own file, imported only by 1 test (tests/guide.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Connect.jsx:16` | `validateBridgeUrl` (function) | used inside own file, imported only by 1 test (tests/settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:11` | `ENDPOINT_NAME_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:13` | `ENDPOINT_BASE_URL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:14` | `ENDPOINT_KEY_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:15` | `ENDPOINT_KEY_NAME_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:16` | `ENDPOINT_MODELS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:18` | `QUICK_PROVIDER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:19` | `QUICK_KEY_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:24` | `baseUrlForProvider` (function) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:29` | `quickProviders` (function) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:46` | `quickKeyProblem` (function) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:54` | `quickConfirmText` (function) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:75` | `modelsFromText` (function) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:117` | `endpointDraftProblem` (function) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/EndpointsPanel.jsx:154` | `quickSavedText` (function) | used inside own file, imported only by 1 test (tests/endpoints-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/FamilyTree.jsx:678` | `FamilyTree` (function) | used inside own file, imported only by 8 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Hud.jsx:49` | `SHORTCUTS` (const) | used inside own file, imported only by 1 test (tests/terminal-buttons.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/KeysSettings.jsx:8` | `deleteKeyText` (function) | used inside own file, imported only by 1 test (tests/keys-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/LensRail.jsx:5` | `RAIL_WHEEL_HOLD_MS` (const) | used inside own file, imported only by 1 test (tests/lens-rail.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/LensRail.jsx:7` | `railNear` (function) | used inside own file, imported only by 1 test (tests/lens-rail.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:6` | `MCP_EMPTY_DRAFT` (const) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:13` | `MCP_UNAVAILABLE` (const) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:14` | `MCP_NAME_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:15` | `MCP_TRANSPORT_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:16` | `MCP_COMMAND_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:17` | `MCP_URL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:18` | `MCP_ARGS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:19` | `MCP_SERVER_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:20` | `MCP_TOOL_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:22` | `mcpServerList` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:45` | `mcpToolList` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:61` | `mcpToolErrors` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:66` | `splitArgs` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:98` | `mcpDraftProblem` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:132` | `saveMcpPayload` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:145` | `toggleMcpPayload` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:149` | `mcpServerTarget` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:155` | `mcpArguments` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:170` | `mcpTesterProblem` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/McpSettings.jsx:188` | `mcpResultText` (function) | used inside own file, imported only by 1 test (tests/mcp-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:7` | `MODEL_SORT_STORAGE` (const) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:8` | `MODEL_SORTS` (const) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:28` | `cleanPickerPins` (function) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:41` | `modelDetailMap` (function) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:71` | `pickerRows` (function) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:90` | `filterPickerRows` (function) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:118` | `sortPickerRows` (function) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:133` | `pickerSections` (function) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:146` | `formatContext` (function) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:163` | `formatPrice` (function) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:172` | `formatCreated` (function) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ModelPicker.jsx:180` | `modelRowParts` (function) | used inside own file, imported only by 1 test (tests/model-picker.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Notice.jsx:4` | `NOTHING_RECORDED` (const) | used inside own file, imported only by 1 test (tests/notice-empty.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/OrchestratorChat.jsx:77` | `pruneOrchestratorRecord` (function) | used inside own file, imported only by 1 test (tests/orchestrator-chat.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/SearchSettings.jsx:4` | `SEARCH_PROVIDERS` (const) | used inside own file, imported only by 1 test (tests/search-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/SearchSettings.jsx:13` | `searchChoiceFrom` (function) | used inside own file, imported only by 1 test (tests/search-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/SearchSettings.jsx:23` | `providerLabel` (function) | used inside own file, imported only by 1 test (tests/search-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/SearchSettings.jsx:27` | `keySlotName` (function) | used inside own file, imported only by 1 test (tests/search-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/SearchSettings.jsx:31` | `keySaveProblem` (function) | used inside own file, imported only by 1 test (tests/search-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/SearchSettings.jsx:49` | `searchChoiceProblem` (function) | used inside own file, imported only by 1 test (tests/search-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/SearchSettings.jsx:67` | `searchChoiceSummary` (function) | used inside own file, imported only by 1 test (tests/search-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/Settings.jsx:16` | `EFFECTS` (const) | used inside own file, imported only by 1 test (tests/settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/StorageSettings.jsx:10` | `formatBytes` (function) | used inside own file, imported only by 1 test (tests/storage-settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/aberration.js:1` | `RADIAL_MAP_SIZE` (const) | used inside own file, imported only by 1 test (tests/aberration.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/aberration.js:2` | `ABERRATION_MAX_PX` (const) | used inside own file, imported only by 1 test (tests/aberration.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/aberration.js:6` | `radialMapValue` (function) | used inside own file, imported only by 1 test (tests/aberration.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/aberration.js:17` | `radialMapPixels` (function) | used inside own file, imported only by 1 test (tests/aberration.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/agentContext.js:10` | `DOCK_LOG_LIMIT` (const) | used inside own file, imported only by 1 test (tests/agent-context.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/agentStrip.js:6` | `AUTOCOMPACT_MIN` (const) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/agentStrip.js:7` | `AUTOCOMPACT_MAX` (const) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/agentStrip.js:8` | `DEFAULT_AUTOCOMPACT_PERCENT` (const) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/agentStrip.js:64` | `clampAutocompactPercent` (function) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/agentStrip.js:70` | `autocompactPercent` (function) | used inside own file, imported only by 1 test (tests/agent-strip.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/assistantHistory.js:1` | `MAX_HISTORY` (const) | used inside own file, imported only by 1 test (tests/assistant-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/assistantHistory.js:3` | `DOCK_BREAKPOINT` (const) | used inside own file, imported only by 1 test (tests/assistant-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/autocompact.js:4` | `RULES_LIMIT` (const) | used inside own file, imported only by 1 test (tests/autocompact.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/autocompact.js:6` | `DEFAULT_COMPACT_RULES` (const) | used inside own file, imported only by 1 test (tests/autocompact.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/autocompact.js:30` | `defaultCompactRulesFor` (function) | used inside own file, imported only by 1 test (tests/autocompact.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/autocompact.js:114` | `clampRules` (function) | used inside own file, imported only by 1 test (tests/autocompact.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/badges.js:7` | `reviewBadgeCount` (function) | used inside own file, imported only by 1 test (tests/badges.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/badges.js:17` | `proposalBadgeCount` (function) | used inside own file, imported only by 1 test (tests/badges.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/badges.js:27` | `orchestratorBadgeCount` (function) | used inside own file, imported only by 1 test (tests/badges.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/contextRing.js:3` | `DEFAULT_CONTEXT_RULE` (const) | used inside own file, imported only by 1 test (tests/context-ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/contextRing.js:4` | `CONTEXT_RED_SHARE` (const) | used inside own file, imported only by 1 test (tests/context-ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/contextRing.js:31` | `contextPercent` (function) | used inside own file, imported only by 1 test (tests/context-ring.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/emptyRoom.js:1` | `EMPTY_ROOM_TEXT` (const) | used inside own file, imported only by 1 test (tests/empty-room.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/family.js:306` | `proposalRows` (function) | used inside own file, imported only by 1 test (tests/family-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/family.js:329` | `keyNames` (function) | used inside own file, imported only by 1 test (tests/family-tree.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/family.js:395` | `harnessGroups` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/family.js:432` | `directHarness` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/family.js:604` | `TEAM_ORCHESTRATORS_MAX` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/family.js:605` | `TEAM_CODERS_MAX` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/family.js:622` | `teamLanePool` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/grain.js:1` | `GRAIN_SIZE` (const) | used inside own file, imported only by 1 test (tests/grain.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/grain.js:2` | `GRAIN_INTERVAL_MS` (const) | used inside own file, imported only by 1 test (tests/grain.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/grain.js:4` | `noiseFrame` (function) | used inside own file, imported only by 1 test (tests/grain.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/guide.js:5` | `GUIDE_FLAG` (const) | used inside own file, imported only by 1 test (tests/guide.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/guide.js:107` | `CONFIRM_SELECTOR` (const) | used inside own file, imported only by 1 test (tests/guide.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/guide.js:126` | `guideSeen` (function) | used inside own file, imported only by 1 test (tests/guide.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/guide.js:182` | `confirmCardOpen` (function) | used inside own file, imported only by 1 test (tests/guide.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/guide.js:191` | `setupCardOpen` (function) | used inside own file, imported only by 1 test (tests/guide.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/guide.js:358` | `stepAvailable` (function) | used inside own file, imported only by 1 test (tests/guide.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/idleView.js:1` | `IDLE_AFTER_MS` (const) | used inside own file, imported only by 1 test (tests/idle-view.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/idleView.js:3` | `IDLE_EVENTS` (const) | used inside own file, imported only by 1 test (tests/idle-view.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/inspector.js:56` | `EXPLORER_LIMIT` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/inspector.js:58` | `explorerRows` (function) | used inside own file, imported only by 1 test (tests/inspector.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/inspector.js:119` | `gitGraphRows` (function) | used inside own file, imported only by 1 test (tests/inspector.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/ladderForm.js:93` | `scopeLines` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/laneConversation.js:2` | `LANE_READ_GAP_MS` (const) | used inside own file, imported only by 1 test (tests/lane-conversation.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/launcher.js:6` | `POLL_INTERVAL_MS` (const) | used inside own file, imported only by 1 test (tests/launcher.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/launcher.js:7` | `POLL_TIMEOUT_MS` (const) | used inside own file, imported only by 1 test (tests/launcher.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/launcher.js:26` | `rootIsGit` (function) | used inside own file, imported only by 1 test (tests/launcher.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/lensResize.js:1` | `RAIL_STEP` (const) | used inside own file, imported only by 1 test (tests/lens-resize.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/lowerHalf.js:1` | `REPLAY_LINE` (const) | used inside own file, imported only by 1 test (tests/lower-half.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/lowerHalf.js:4` | `REPLAY_LIVE_LINE` (const) | used inside own file, imported only by 1 test (tests/lower-half.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/modelRefresh.js:71` | `modelAnswerError` (function) | used inside own file, imported only by 1 test (tests/model-refresh.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/musicQueue.js:131` | `saveMusicSettings` (function) | used inside own file, imported only by 1 test (tests/settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/musicQueue.js:149` | `nextLoop` (function) | used inside own file, imported only by 1 test (tests/music-player-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/musicQueue.js:154` | `shuffleOrder` (function) | used inside own file, imported only by 1 test (tests/music-player-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/musicQueue.js:165` | `shuffleOrderFrom` (function) | used inside own file, imported only by 1 test (tests/music-player-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/orchestratorChat.js:271` | `statusText` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/orchestratorChat.js:366` | `paletteColorByKey` (function) | used inside own file, imported only by 1 test (tests/agent-colors.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/AgentBuilder.jsx:7` | `NEW_LANES_TEXT` (const) | used inside own file, imported only by 1 test (tests/panels-agent-form.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/AgentBuilder.jsx:8` | `AGENTS_UNAVAILABLE` (const) | used inside own file, imported only by 1 test (tests/panels-missing-methods.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/MetersPanel.jsx:10` | `METERS_UNAVAILABLE` (const) | used inside own file, imported only by 1 test (tests/panels-missing-methods.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/PanelBoundary.jsx:5` | `panelStoppedText` (function) | used inside own file, imported only by 1 test (tests/panel-boundary.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/ReviewsPanel.jsx:51` | `MergeConfirmCard` (function) | used inside own file, imported only by 1 test (tests/reviews-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/TasksPanel.jsx:15` | `TASKS_UNAVAILABLE` (const) | used inside own file, imported only by 1 test (tests/panels-missing-methods.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/TasksPanel.jsx:17` | `openRank` (function) | used inside own file, imported only by 1 test (tests/text-keys.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/TasksPanel.jsx:21` | `taskCountSummary` (function) | used inside own file, imported only by 1 test (tests/panels-format.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/TasksPanel.jsx:41` | `liveRunMark` (function) | used inside own file, imported only by 1 test (tests/live-runs.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/briefs.js:65` | `getFirstOwner` (function) | used inside own file, imported only by 1 test (tests/panels-briefs.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/notices.js:1` | `matchesNotice` (function) | used inside own file, imported only by 1 test (tests/panels-notices.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/notices.js:87` | `findIssueByIdentifier` (function) | used inside own file, imported only by 1 test (tests/panels-notices.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/reviews.js:28` | `isBehindDestination` (function) | used inside own file, imported only by 1 test (tests/reviews-panel.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/reviews.js:108` | `formatEvidence` (function) | used inside own file, imported only by 1 test (tests/reviews-evidence.test.jsx) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/reviews.js:140` | `formatRuns` (function) | used inside own file, imported only by 1 test (tests/reviews-evidence.test.jsx) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/reviews.js:157` | `formatRunTotals` (function) | used inside own file, imported only by 1 test (tests/reviews-evidence.test.jsx) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/runs.js:12` | `formatCost` (function) | used inside own file, imported only by 1 test (tests/panels-runs.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/runs.js:117` | `laneCountWarningLine` (function) | used inside own file, imported only by 1 test (tests/dispatch-overlap.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/runs.js:257` | `PROJECT_SPLIT_DELAY` (const) | used inside own file, imported only by 1 test (tests/panels-runs.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/runs.js:412` | `PROJECT_TASK_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/panels-runs.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/runs.js:413` | `PROJECT_TASKS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/panels-runs.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/runs.js:414` | `PROJECT_TASK_SEPARATOR_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/panels-runs.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/runs.js:415` | `NO_IDLE_LANE_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/panels-runs.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/runs.js:455` | `NO_LANES_FORM_LINE` (const) | used inside own file, imported only by 1 test (tests/project-dispatch.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/panels/runs.js:457` | `NO_CODE_LANE_FORM_LINE` (const) | used inside own file, imported only by 1 test (tests/project-dispatch.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/repository.js:2` | `BRANCH_FOLD_LIMIT` (const) | used inside own file, imported only by 1 test (tests/repository.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/repository.js:3` | `BRANCH_EMPTY_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/repository.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/repository.js:5` | `BRANCH_NAME_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/repository.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/repository.js:6` | `BRANCH_EXISTS_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/repository.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/repository.js:7` | `BRANCH_FROM_PROBLEM` (const) | used inside own file, imported only by 1 test (tests/repository.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/repository.js:8` | `DIRTY_REASON` (const) | used inside own file, imported only by 1 test (tests/repository.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/repository.js:9` | `WORKTREE_REASON` (const) | used inside own file, imported only by 1 test (tests/repository.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/repository.js:29` | `repositoryProjectName` (function) | used inside own file, imported only by 1 test (tests/repository.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/repository.js:91` | `showAllBranchesLabel` (function) | used inside own file, imported only by 1 test (tests/repository.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/repository.js:119` | `validBranchName` (function) | used inside own file, imported only by 1 test (tests/repository.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/settings.js:32` | `FILE_LIMIT_DEFAULT` (const) | used inside own file, imported only by 1 test (tests/settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/settings.js:41` | `DEFAULT_EFFECTS` (const) | used inside own file, imported only by 1 test (tests/settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/settings.js:60` | `soundSettings` (function) | used inside own file, imported only by 1 test (tests/settings.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/setup.js:4` | `SETUP_START` (const) | used inside own file, imported only by 1 test (tests/setup.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/setup.js:6` | `SETUP_DEFAULT_COUNT` (const) | used inside own file, imported only by 1 test (tests/setup.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/setup.js:61` | `laneKeys` (function) | used inside own file, imported only by 1 test (tests/setup.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sidebar.js:85` | `GIT_INIT_COMMAND` (const) | used inside own file, imported only by 1 test (tests/git-init-hint-ui.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sidebar.js:156` | `groupSessions` (function) | used inside own file, imported only by 1 test (tests/sidebar.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sidebar.js:179` | `sortSessionRows` (function) | used inside own file, imported only by 1 test (tests/sidebar.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sidebar.js:305` | `agentCountLine` (function) | used inside own file, imported only by 1 test (tests/sidebar.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/slashCommands.js:5` | `GRANT_USAGE` (const) | used inside own file, imported only by 1 test (tests/slash-commands.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/slashCommands.js:6` | `REVOKE_USAGE` (const) | used inside own file, imported only by 1 test (tests/slash-commands.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/slashCommands.js:48` | `nextCommandIndex` (function) | used inside own file, imported only by 1 test (tests/slash-commands.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:3` | `SOUND_LIMIT` (const) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:4` | `SOUND_WINDOW_MS` (const) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:5` | `BAND_COUNT` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:8` | `bandIndexForBin` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:44` | `fillNoise` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:53` | `folderSweep` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:57` | `computerBeep` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:70` | `starSweep` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:78` | `loudestWhirs` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:85` | `panForScreen` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:93` | `spatialSound` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:122` | `sharpOnset` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:141` | `beatDetector` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:165` | `bandGroups` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:170` | `createBandBeatDetector` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:217` | `LOCK_GRID_MS` (const) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:221` | `SWAY_MS` (const) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:290` | `beatLock` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:316` | `onBeatGrid` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:326` | `swayTarget` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:340` | `swayStep` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:349` | `createDanceTracker` (function) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/sound.js:421` | `createRateLimit` (function) | used inside own file, imported only by 1 test (tests/sound.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/transportLanes.js:6` | `LANE_PILL_LIMIT` (const) | used inside own file, imported only by 1 test (tests/transport-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/transportLanes.js:27` | `isLaneAgent` (function) | used inside own file, imported only by 1 test (tests/transport-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/transportLanes.js:37` | `laneAgents` (function) | used inside own file, imported only by 1 test (tests/transport-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/transportLanes.js:66` | `runFailed` (function) | used inside own file, imported only by 1 test (tests/transport-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/transportLanes.js:73` | `queueStep` (function) | used inside own file, imported only by 1 test (tests/transport-lanes.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/transportOrchestrators.js:2` | `TRANSPORT_CHIP_LIMIT` (const) | used inside own file, imported only by 1 test (tests/transport-orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/transportOrchestrators.js:4` | `chipTone` (function) | used inside own file, imported only by 1 test (tests/transport-orchestrators.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/transportSpend.js:1` | `COST_BOARD_SELECTOR` (const) | used inside own file, imported only by 1 test (tests/transport-spend.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/transportSpend.js:7` | `money` (function) | used inside own file, imported only by 1 test (tests/transport-spend.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/transportSpend.js:11` | `spendTotals` (function) | used inside own file, imported only by 1 test (tests/transport-spend.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `src/ui/useBridgeHealth.js:3` | `fetchBridgeHealth` (function) | used inside own file, imported only by 1 test (tests/health-notice.test.js) | no `src/Stage.jsx` or `src/App.jsx`
+- `vite.config.js:5` | `CHUNK_GROUPS` (const) | used inside own file, imported only by 2 tests | no `src/Stage.jsx` or `src/App.jsx`
+
+## Proposed briefs
+
+1. Remove unused CSS selectors and update CSS layout test assertions.
+   Files: `src/styles.css`, `tests/layout-css.test.js`
+   Delete `.hud-strip`, `.stage:has(.hud-strip.is-closed)`, `.strip-pop.is-models`, `.strip-model-choice.is-read-only`, `.panel-banner.is-success`, `.meter-fill.is-warn`, `.mr-orch.is-inline .mr-orch-confirm.is-attach`, `.mr-side .mr-side-switch` and `.mr-side-switch-knob`, `.mr-side .mr-side-harness.is-missing`, and `.mr-family-vline`/`.mr-family-hline`, and remove their exceptions/assertions from `tests/layout-css.test.js`.
+
+2. Clean backend unused imports, unused parameters, stale exports, and dead options.
+   Files: `server/agents-config.js`, `server/harness-models.js`, `server/mcp.js`, `server/model-list.js`, `server/index.js`, `server/lanes-source.js`, `server/agy-sessions.js`, `server/storage.js`, `server/projects.js`, `server/codex-rollout.js`, `server/doctor.js`, `server/active-lanes.js`, `server/agent-depth.js`, `server/endpoints.js`, `server/family.js`, `server/harness-settings.js`, `server/orchestrator.js`, `server/orchestrators.js`, `server/harnesses/index.js`, `server/seats.js`, `server/teams.js`, `tests/claude-sessions.test.js`, `tests/hermes-sessions.test.js`, `tests/orchestrators.test.js`
+   Remove unused `resolve` imports (`server/agents-config.js:3`, `server/harness-models.js:5`), stale `export` on `MCP_REPLY_LIMIT` (`server/mcp.js:49`), unread `harnessKey` (`server/model-list.js:120`), dead test-only exports (`harnessByKey`, `harnessByAdapter` in `server/harnesses/index.js`, `MAIN_MESSAGE_PROBLEM` in `server/orchestrators.js`) with their test references, and unpassed options/trailing defaults (`createBridge`, `createLanesSource`, `createAgySessionsReader`, `moveFileSafe`, `treeEvent`, etc.).
+
+3. Clean script unused imports, unread parameters, unpassed options, and dead re-exports.
+   Files: `scripts/merge-lane.mjs`, `scripts/acp-probe.mjs`, `scripts/screenshots.mjs`, `scripts/scale-live.mjs`, `scripts/scale-probe.mjs`, `scripts/candidate.mjs`, `scripts/mcp-bridge.mjs`, `scripts/run-lane.mjs`, `tests/quota-read.test.js`
+   Remove unused `statSync` and `fileURLToPath` imports in `scripts/merge-lane.mjs`, unread `fixture` (`scripts/acp-probe.mjs:89`) and `label` (`scripts/screenshots.mjs:157`), unpassed options (`eventWaitMs`, `minFreeBytes`, `publicDir`, `folder`, `servers`/`options`), and dead re-exports (`quotaForRun`, `readCodexQuota` in `scripts/run-lane.mjs:18`, updating `tests/quota-read.test.js` to import from `server/codex-rollout.js`).
+
+4. Clean engine stale exports, unread parameters, unpassed options, and dead test-only exports.
+   Files: `src/engine/labelFade.js`, `src/engine/satellites.js`, `src/engine/trace.js`, `src/engine/agents.js`, `src/engine/hub.js`, `src/engine/camera.js`, `src/engine/cards.js`, `src/engine/gitTree.js`, `src/engine/internet.js`, `src/engine/ring.js`, `src/engine/sprites.js`, `src/engine/strings.js`, `src/engine/room.js`, `src/engine/void.js`, `tests/e2e-room.test.js`, `tests/folder-view.test.js`, `tests/hub.test.js`, `tests/internet.test.js`, `tests/motes.test.js`, `tests/occluder.test.js`, `tests/ring.test.js`, `tests/strands.test.js`, `tests/strings.test.js`, `tests/trace.test.js`
+   Drop stale `export` modifiers in `labelFade.js`, `satellites.js`, and `trace.js`, remove unread `world` (`agents.js:2508`) and `camera`/`viewportHeight` (`hub.js:748`, updating `room.js:1679`), prune unpassed options/trailing defaults, and decide on removing dead test-only helpers/constants (`occluderBox`, `slotPoint`, `topRingPoint`, `morphOffsets`, `RING_FRONT`, `ROOT_AHEAD`, `SMALL_RADIUS`, `strandPoints`, `traceDrawnLength`, `traceHeadPoint`, `dustPulse`).
+
+5. Clean model, briefs, policy, decider, live, and mock dead code and unpassed options.
+   Files: `src/model/laneStarter.js`, `src/model/parsers/common.js`, `src/model/hierarchy.js`, `src/model/online.js`, `src/model/replay.js`, `src/model/scaleTree.js`, `src/model/log.js`, `src/briefs/plan.js`, `src/briefs/run.js`, `src/policy/proposals.js`, `src/decider/eval.js`, `src/decider/questions.js`, `src/decider/stats.js`, `src/live/bridge.js`, `src/live/source.js`, `src/control/mock.js`, `tests/decider-questions.test.js`, `tests/decider-stats.test.js`, `tests/hierarchy.test.js`, `tests/live-ladder.test.js`, `tests/online.test.js`, `tests/plan.test.js`, `tests/replay.test.js`, `tests/tree-format.test.js`
+   Drop stale `export` on `sessionSawStart` and `dirSetFor`, delete private `slug` and unread `requireApproval` in `src/control/mock.js`, prune unpassed options/trailing defaults, and remove dead test-only exports (`parsePlan`, `ASSISTANT_QUESTIONS`, `ROUTING_QUESTIONS`, `majorityAccuracy`, `loadTree`, `sectorArcs`, `isOnlineCall`, `describeRecording`, `filterRecordings`, `loadRecordingIndex`) with their obsolete tests.
+
+6. Clean UI unused props, unread parameter, unpassed options, and dead test-only exports.
+   Files: `src/ui/Connect.jsx`, `src/ui/Guide.jsx`, `src/ui/Notice.jsx`, `src/ui/Waiting.jsx`, `src/ui/ModelRefresh.jsx`, `src/ui/Transport.jsx`, `src/ui/panels/ReviewsPanel.jsx`, `src/ui/panels/briefs.js`, `src/ui/panels/runs.js`, `src/ui/assistantHistory.js`, `src/ui/family.js`, `src/ui/ladderForm.js`, `src/ui/modelRefresh.js`, `src/ui/orchestratorChat.js`, `src/ui/sidebar.js`, `src/ui/sound.js`, `src/ui/useBridgeHealth.js`, `src/ui/launcher.js`, `src/ui/agentContext.js`, `src/ui/guide.js`, `src/ui/laneConversation.js`, `tests/agent-colors.test.js`, `tests/assistant-ui.test.js`, `tests/context-ring.test.js`, `tests/family-tree.test.js`, `tests/ladder-form.test.js`, `tests/model-refresh.test.js`, `tests/orchestrator-chat.test.js`, `tests/panels-briefs.test.js`, `tests/panels-runs.test.js`, `tests/sidebar.test.js`, `tests/sound.test.js`, `tests/sub-scope-form.test.js`
+   Remove unpassed component props (`Connect`, `Guide`, `Notice`, `Waiting`), unread `review` in `ReviewsPanel.jsx:489` (updating line `778`), unpassed options/trailing defaults, and dead test-only exports (`ModelSelect`, `liveBadgeText`, `isDocked`, `getBlockedHistoryEntry`, `getBlockedCommandLine`, `splitMoreLanes`, `freeLanes`, `addSub`, `removeSub`, `filterModelChoices`, `statusDetail`, `formatAgentLine`, `chatBlocks`, `validLanes`, `projectWorktreeName`, `sessionMenuActionForKey`, `findBeatGap`) with their obsolete tests.
+
+7. Clean `src/Stage.jsx` stale exports and unpassed trailing defaults (orchestrator or `claude` lane only).
+   Files: `src/Stage.jsx`
+   Remove `export` from `LENS_MOVE`, `LENS_DEFAULT_WIDTH`, `LENS_PIXELS_PER_DEGREE`, `LENS_TICK_DEGREES`, `LENS_LABEL_DEGREES`, and `LENS_CARDINALS`, and remove unpassed `bow`/`move` defaults from `lensClipPath` and `lensPoseStep`.
+
+8. Clean `vite.config.js` dead test-only helper `chunkGroupFor`.
+   Files: `vite.config.js`, `tests/build-chunks.test.js`, `tests/temp-root.test.js`
+   Remove `chunkGroupFor` (unused in `vite.config.js` since `codeSplitting.groups` uses `CHUNK_GROUPS` directly) or move its helper into the test if still wanted.
