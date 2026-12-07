@@ -203,6 +203,7 @@ export function createAcpParser(ctx) {
         started: false,
         ended: false,
         kind: 'other',
+        kindKnown: false,
         name: '',
         title: '',
         status: 'pending',
@@ -218,6 +219,7 @@ export function createAcpParser(ctx) {
     if (typeof update.title === 'string' && update.title) call.title = update.title
     if (typeof update.status === 'string' && update.status) call.status = update.status
     if (update.rawInput && typeof update.rawInput === 'object') call.input = { ...call.input, ...update.rawInput }
+    if (typeof update.kind === 'string' && update.kind) call.kindKnown = true
     call.kind = kindOf(update, call)
     call.tool = TOOL_BY_KIND[call.kind]
     if (FILE_KINDS.has(call.kind)) {
@@ -231,7 +233,7 @@ export function createAcpParser(ctx) {
     const finished = DONE.has(call.status)
     const described = typeof call.input.description === 'string' && call.input.description.trim() !== ''
     const wantsDescription = call.name === 'subagent' && !described
-    const ready = (!FILE_KINDS.has(call.kind) && !wantsDescription) || call.touches.length > 0 || Boolean(call.outsidePath) || finished
+    const ready = (call.kindKnown && !FILE_KINDS.has(call.kind) && !wantsDescription) || call.touches.length > 0 || Boolean(call.outsidePath) || finished
     if (ready) startCall(call, update, time)
     if (!finished || call.ended) return
     call.ended = true

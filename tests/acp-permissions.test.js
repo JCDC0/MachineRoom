@@ -179,6 +179,18 @@ describe('ACP permissions', () => {
     expect(answers).toEqual([selected('never'), { outcome: 'cancelled' }])
   })
 
+  it.each(['plan', 'auto', 'bypass'])('%s handles an always-only approval', async (mode) => {
+    const { cwd, outside } = project()
+    const alwaysOnly = [OPTIONS[0]]
+    const { answers } = await permissions(cwd, mode, [
+      request('read', ['existing.txt'], alwaysOnly),
+      request('edit', [join(outside, 'file')], OPTIONS),
+    ])
+    expect(answers).toEqual(mode === 'bypass'
+      ? [selected('always'), selected('always')]
+      : [{ outcome: 'cancelled' }, selected('deny')])
+  })
+
   it.each(['bypass', undefined])('%s allows every request as before', async (mode) => {
     const { cwd, outside } = project()
     const calls = ['read', 'edit', 'delete', 'move', 'execute', 'fetch', 'other', undefined]

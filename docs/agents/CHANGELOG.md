@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep restricted ACP approvals one-time and wait for late call kinds and file locations before starting a touch (P963).
 - Read a Claude child conversation only for an agent id of letters, digits, `_` and `-`, so a crafted id cannot reach a file outside the session folder (review 117).
 - Keep every new inbox reply whole or visibly cut, and leave the batch pending if its marked replies cannot fit (P954b).
 - Reset the room state clock with the stream so replayed history keeps its recent files and child lifetimes (review 114).
