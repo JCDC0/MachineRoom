@@ -1110,17 +1110,63 @@ describe('live player', () => {
     expect(player.state.dirs.has('new')).toBe(true)
   })
 
-  it('keeps a file an agent touched when a whole list leaves it out', () => {
-    const tree = makeTree({ root: 'project', files: ['a.js'], created: [] })
+  it('drops a touched file removed across a full recovery', () => {
+    const tree = makeTree({ root: 'project', files: ['a.js', 'dist/app.js'], created: [] })
     const player = createLivePlayer({ tree, agents: recording.agents })
     player.push([
       { type: 'run.start', agent: 'claude', runId: 'r1', time: 1 },
-      { type: 'tool.start', agent: 'claude', runId: 'r1', id: 't1', tool: 'write', label: 'dist/app.js', touches: [{ path: 'dist/app.js', mode: 'write', kind: 'file' }], time: 2 },
+      { type: 'tool.start', agent: 'claude', runId: 'r1', id: 't1', tool: 'read', label: 'dist/app.js', touches: [{ path: 'dist/app.js', mode: 'read', kind: 'file' }], time: 2 },
       { type: 'tool.end', agent: 'claude', runId: 'r1', id: 't1', ok: true, time: 3 },
       { type: 'run.end', agent: 'claude', runId: 'r1', ok: true, time: 4 },
     ])
     player.replaceFiles(['a.js'])
-    expect(player.state.files.has('dist/app.js')).toBe(true)
+    expect(player.state.files.has('dist/app.js')).toBe(false)
+    expect(player.state.dirs.has('dist')).toBe(false)
+  })
+
+  it('defers a full recovery removal while active work holds the file', () => {
+    const tree = makeTree({ root: 'project', files: ['src/a.js'], created: [] })
+    const player = createLivePlayer({ tree, agents: recording.agents })
+    player.push([
+      { type: 'run.start', agent: 'claude', runId: 'r1', time: 1 },
+      { type: 'tool.start', agent: 'claude', runId: 'r1', id: 't1', label: 'read src/a.js', touches: [{ kind: 'file', path: 'src/a.js', mode: 'read' }], time: 2 },
+    ])
+    player.replaceFiles([])
+    expect(player.state.files.get('src/a.js').reads).toBe(1)
+    player.push([{ type: 'run.end', agent: 'claude', runId: 'r1', ok: true, time: 3 }])
+    expect(player.state.files.has('src/a.js')).toBe(false)
+    expect(player.state.dirs.has('src')).toBe(false)
+  })
+
+  it('adds a file again after a full recovery removed it', () => {
+    const tree = makeTree({ root: 'project', files: ['src/a.js'], created: [] })
+    const player = createLivePlayer({ tree, agents: recording.agents })
+    player.push([
+      { type: 'run.start', agent: 'claude', runId: 'r1', time: 1 },
+      { type: 'tool.start', agent: 'claude', runId: 'r1', id: 't1', label: 'read src/a.js', touches: [{ kind: 'file', path: 'src/a.js', mode: 'read' }], time: 2 },
+      { type: 'run.end', agent: 'claude', runId: 'r1', ok: true, time: 3 },
+    ])
+    player.replaceFiles([])
+    expect(player.state.files.has('src/a.js')).toBe(false)
+    player.replaceFiles(['src/a.js'])
+    expect(player.state.files.get('src/a.js')).toMatchObject({ exists: true, reads: 0 })
+    expect(player.state.dirs.has('src')).toBe(true)
+  })
+
+  it('matches a fresh room tree after full recovery', () => {
+    const oldTree = makeTree({ root: 'project', files: ['old/a.js', 'shared/b.js'], created: [] })
+    const newTree = makeTree({ root: 'project', files: ['shared/b.js', 'new/c.js'], created: [] })
+    const recovered = createLivePlayer({ tree: oldTree, agents: recording.agents })
+    recovered.push([
+      { type: 'run.start', agent: 'claude', runId: 'r1', time: 1 },
+      { type: 'tool.start', agent: 'claude', runId: 'r1', id: 't1', label: 'read old/a.js', touches: [{ kind: 'file', path: 'old/a.js', mode: 'read' }], time: 2 },
+      { type: 'run.end', agent: 'claude', runId: 'r1', ok: true, time: 3 },
+    ])
+    recovered.replaceFiles(newTree.files)
+    const fresh = createLivePlayer({ tree: newTree, agents: recording.agents })
+    expect([...recovered.state.files.keys()].sort()).toEqual([...fresh.state.files.keys()].sort())
+    expect([...recovered.state.dirs.keys()].sort()).toEqual([...fresh.state.dirs.keys()].sort())
+    expect(recovered.state.existingFiles).toBe(fresh.state.existingFiles)
   })
 
   it('adds late-started agents and applies their activities', () => {

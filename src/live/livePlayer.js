@@ -98,8 +98,8 @@ export function createLivePlayer({ tree, agents, onActivity = () => {} }) {
     addFiles(paths)
     const keep = new Set(paths)
     const gone = []
-    for (const [path, file] of state.files) {
-      if (!keep.has(path) && file.reads === 0 && file.writes === 0 && !file.failed) gone.push(path)
+    for (const path of state.files.keys()) {
+      if (!keep.has(path)) gone.push(path)
     }
     removeFiles(gone)
   }
