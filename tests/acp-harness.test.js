@@ -145,6 +145,16 @@ describe('acp harness', () => {
     expect(activities.filter((activity) => activity.type === 'tool.end')).toHaveLength(1)
   })
 
+  it('starts a kindless call on its in_progress update, before it completes', () => {
+    const parser = createAcpParser(ctx)
+    const pending = parser.push(line({ sessionUpdate: 'tool_call', toolCallId: 'mcp', title: 'Search docs' }), 1000)
+    const running = parser.push(line({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp', status: 'in_progress' }), 1100)
+    expect(pending).toEqual([])
+    expect(running.filter((activity) => activity.type === 'tool.start')).toEqual([expect.objectContaining({ id: 'mcp', tool: 'other' })])
+    const end = parser.push(line({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp', status: 'completed' }), 1200)
+    expect(end.filter((activity) => activity.type === 'tool.start')).toEqual([])
+  })
+
   it('maps every ACP tool kind and its locations', () => {
     const calls = [
       { toolCallId: 'k1', name: 'read', kind: 'read', locations: [{ path: 'C:/work/repo/src/a.js' }] },

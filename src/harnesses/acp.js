@@ -233,7 +233,8 @@ export function createAcpParser(ctx) {
     const finished = DONE.has(call.status)
     const described = typeof call.input.description === 'string' && call.input.description.trim() !== ''
     const wantsDescription = call.name === 'subagent' && !described
-    const ready = (call.kindKnown && !FILE_KINDS.has(call.kind) && !wantsDescription) || call.touches.length > 0 || Boolean(call.outsidePath) || finished
+    const running = call.status === 'in_progress' && !call.kindKnown
+    const ready = ((call.kindKnown || running) && !FILE_KINDS.has(call.kind) && !wantsDescription) || call.touches.length > 0 || Boolean(call.outsidePath) || finished
     if (ready) startCall(call, update, time)
     if (!finished || call.ended) return
     call.ended = true
