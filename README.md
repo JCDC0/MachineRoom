@@ -2,7 +2,9 @@
 
 Watch coding agents work on your project as a live 3D machine room in the browser.
 
-![The 3D room with agents on the hub ring, folder cards around it and live file touches](docs/images/overview.jpg)
+![The room with its orchestrator on top, two sub orchestrators and three coders at work](docs/images/overview.jpg)
+
+The room above is a real session: Claude Code leads on top, Gemini 4 Neon (Antigravity) and GPT-6.2 Sol (Codex) lead as sub orchestrators, and Gemini 4 Hydrogen, GPT-6.1 Terra and DeepSeek V4.1 Flash write the code.
 
 ## What you see
 
@@ -68,6 +70,16 @@ MachineRoom keeps its records, logs and costs on this computer; the agents still
 - [User guide](docs/GUIDE.md): flags, settings, the orchestrator, lanes, replay, keys and common problems.
 - [Contributing](CONTRIBUTING.md): setup for development, tests and the review loop.
 - [Architecture](docs/agents/ARCHITECTURE.md): the room, the bridge and the data flow.
+
+## Made with
+
+MachineRoom is built by coding agents under the owner's direction, and the room shows them doing it:
+
+- [Claude Code](https://claude.com/claude-code) as the orchestrator and a coder.
+- [Codex](https://openai.com/codex) with GPT-6.2 Sol and GPT-6.1 Terra as coders and reviewers.
+- [Antigravity](https://antigravity.google) with Gemini 4 Hydrogen as a coder, and Gemini 4 Neon as the orchestrator in earlier rounds.
+- The native DeepSeek lane (`scripts/mr-agent.mjs`) over OpenRouter.
+- [OpenCode](https://opencode.ai) and [Hermes Agent](https://github.com/NousResearch/hermes-agent) in earlier rounds.
 
 ## Licence
 
