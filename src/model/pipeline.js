@@ -252,6 +252,7 @@ export function createPipeline({ agents, tree }) {
     lastRunTime.clear()
     openRuns.clear()
     queuedRuns.clear()
+    lastTime = 0
     feedTime = 0
     for (const path of learned) removePath(path)
   }

@@ -3,6 +3,7 @@ import { RECONNECT_TOPICS, discoverBridge, openBridge } from '../src/live/bridge
 import { createLivePlayer } from '../src/live/livePlayer.js'
 import { diffRoster, loadAgents, parserFor, toAgents } from '../src/live/source.js'
 import { makeTree } from '../src/model/paths.js'
+import { laneStarterTop } from '../src/model/laneStarter.js'
 import { RUN_IDLE_MS, SEEN_LIMIT, buildActivities, createPipeline } from '../src/model/pipeline.js'
 import { createPlayer } from '../src/model/player.js'
 import { SESSION_LIMIT, apply, createState } from '../src/model/state.js'
@@ -557,6 +558,43 @@ describe('the roster diff', () => {
 })
 
 describe('incremental pipeline', () => {
+  it('restarts the activity clock for replacement history', () => {
+    const tree = makeTree({ root: 'project', files: [] })
+    const agents = [
+      { id: 'session', key: 'claude-session', name: 'Session' },
+      { id: 'lane', key: 'codex', name: 'Lane' },
+    ]
+    const recovered = createPipeline({ agents, tree })
+    const fresh = createPipeline({ agents, tree })
+    const noon = '2026-12-08T12:00:00Z'
+    const end = '2026-12-08T11:00:00Z'
+    const frame = (id, createdAt, agentId, runId, status, extra = {}) => ({
+      id, type: 'heartbeat.run.status', createdAt, payload: { agentId, runId, status, ...extra },
+    })
+    recovered.push(frame('new', noon, 'lane', 'new', 'succeeded'))
+    recovered.reset()
+    const history = [
+      frame('session', '2026-12-08T10:58:00Z', 'session', 's', 'running', { session: 's1' }),
+      frame('start', '2026-12-08T10:59:00Z', 'lane', 'old', 'running', { startedBy: { harness: 'claude', session: 's1' } }),
+      frame('end', end, 'lane', 'old', 'succeeded'),
+      frame('out-of-order', '2026-12-08T10:59:30Z', 'session', 's', 'succeeded'),
+    ]
+    const replay = (pipeline) => {
+      const player = createLivePlayer({ agents, tree })
+      const activities = history.flatMap((item) => pipeline.push(item))
+      player.push(activities)
+      return { activities, agents: player.state.agents }
+    }
+    const actual = replay(recovered)
+    const expected = replay(fresh)
+    expect(actual.activities.map((item) => item.time)).toEqual(expected.activities.map((item) => item.time))
+    expect(actual.activities.slice(-2).map((item) => item.time)).toEqual([Date.parse(end), Date.parse(end)])
+    for (const [at, top] of [[Date.parse(end) + 5 * 60000, 'claude-session'], [Date.parse(noon), '']]) {
+      expect(laneStarterTop({ agents: expected.agents, at })).toBe(top)
+      expect(laneStarterTop({ agents: actual.agents, at })).toBe(top)
+    }
+  })
+
   it('gives the same activities as the batch pipeline', () => {
     const pipeline = createPipeline({ agents: recording.agents, tree: recording.tree })
     const live = [...recording.frames.flatMap((frame) => pipeline.push(frame)), ...pipeline.flush()]
