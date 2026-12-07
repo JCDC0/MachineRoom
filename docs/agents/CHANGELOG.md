@@ -5,6 +5,7 @@
 - Keep restricted ACP approvals one-time and wait for late call kinds and file locations before starting a touch (P963).
 - Read a Claude child conversation only for an agent id of letters, digits, `_` and `-`, so a crafted id cannot reach a file outside the session folder (review 117).
 - Keep every new inbox reply whole or visibly cut, and leave the batch pending if its marked replies cannot fit (P954b).
+- Keep a detached backup brief's branch suffix when it continues or recovers after a lost run (P956).
 - Reset the room state clock with the stream so replayed history keeps its recent files and child lifetimes (review 114).
 - Fix the UI text bugs for singular file and seat counts, repeated `on` in seat grant confirmation, trailing periods in `RoomBoundary`, unknown context windows in `AgentDock` and `agentContext`, `Could not start the run.` in `LaneConversation`, and formatted token limits in `autocompact` (P949).
 - Reset the pipeline activity clock with the stream so replayed history keeps its time (P943).
