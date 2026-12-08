@@ -63,3 +63,10 @@ Read-only audit of every test added or changed from `8daf241a` to `45709086` acr
 
 - **Cover non-failover continuation alongside `attached` in `tests/lane-interrupt.test.js:1751` and make `:1923` a hard assertion.** The `attached` case at `:1751` passes with `9ca38cc2` undone because `previous.branch` is already `briefBranch`. Add a continuation case for a primary lane's own detached brief confirming `continuedBriefPrimaryLane` adds no `-on-<lane>` suffix when `failoverFrom` is absent, and change `expect.soft` at `:1923` to `expect`.
   Files: `tests/lane-interrupt.test.js`.
+
+## Orchestrator's grading
+
+Read back against main at `19ea26b5`.
+
+- The two path and platform gaps hold, and they matter because CI runs on Ubuntu as well as Windows. The Hermes holder test cannot catch the undo off Windows, and the inbox trim test cannot catch it under a short temp path. Brief P974.
+- The `attached` case at `tests/lane-interrupt.test.js:1751` is a guard that the attached path keeps working, not a test of the P956 change; the `detached` case and the chain test catch the undo. `expect.soft` still fails the test when it fails, so it is not weaker. No brief.
