@@ -595,6 +595,32 @@ describe('incremental pipeline', () => {
     }
   })
 
+  it('clears the first-run child prefix on reset so a reset pipeline matches a fresh pipeline on Hermes history', () => {
+    const tree = makeTree({ root: 'project', files: [] })
+    const agents = [{ id: 'h1', key: 'hermes', name: 'Hermes', parser: 'hermes' }]
+    const recovered = createPipeline({ agents, tree })
+    const fresh = createPipeline({ agents, tree })
+    const delegate = `${JSON.stringify({ hermes: 'call', id: 'd1', name: 'delegate_task', args: { tasks: [{ goal: 'inspect' }] } })}\n`
+    const workerCall = `${JSON.stringify({ hermes: 'call', id: 'w1', name: 'read_file', agent: 'worker', args: { path: 'a.js' } })}\n`
+    const frame = (id, ms, type, payload) => ({ id, type, createdAt: new Date(ms).toISOString(), payload })
+
+    recovered.push(frame('old-s', 0, 'heartbeat.run.status', { agentId: 'h1', runId: 'old', status: 'running' }))
+    recovered.push(frame('old-l', 10, 'heartbeat.run.log', { agentId: 'h1', runId: 'old', stream: 'stdout', seq: 1, chunk: delegate }))
+    recovered.reset()
+
+    const history = [
+      frame('s', 100, 'heartbeat.run.status', { agentId: 'h1', runId: 'new', status: 'running' }),
+      frame('l1', 200, 'heartbeat.run.log', { agentId: 'h1', runId: 'new', stream: 'stdout', seq: 1, chunk: delegate + workerCall }),
+      frame('e', 300, 'heartbeat.run.status', { agentId: 'h1', runId: 'new', status: 'succeeded' }),
+    ]
+    const actual = history.flatMap((item) => recovered.push(item))
+    const expected = history.flatMap((item) => fresh.push(item))
+    expect(actual.filter((item) => item.type === 'agent.spawn').map((item) => item.child)).toEqual(['hermes~1'])
+    expect(actual.map((item) => ({ type: item.type, agent: item.agent, child: item.child }))).toEqual(
+      expected.map((item) => ({ type: item.type, agent: item.agent, child: item.child })),
+    )
+  })
+
   it('gives the same activities as the batch pipeline', () => {
     const pipeline = createPipeline({ agents: recording.agents, tree: recording.tree })
     const live = [...recording.frames.flatMap((frame) => pipeline.push(frame)), ...pipeline.flush()]
@@ -936,6 +962,41 @@ describe('incremental pipeline', () => {
       expect(lane).toMatchObject({ runId: 'newer', startedAt: RUN_IDLE_MS, runs: 2, status: 'working', error: null })
       expect([...lane.openCalls.keys()]).toEqual(['current'])
       expect(lane.workByRun.get('older').openCalls.has('returning')).toBe(true)
+    })
+
+    it('keeps writes across expiry and resume until the real end and rebuilds the same state on seek', () => {
+      const tree = makeTree({ root: 'demo', files: ['a.txt'] })
+      const pipeline = createPipeline({ agents: [agent], tree })
+      const player = createLivePlayer({ agents: [agent], tree })
+      const writeChunk = `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: 'a.txt' } }] } })}\n${JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w1', is_error: false }] } })}\n`
+      const activities = []
+      const push = (frame) => {
+        const items = pipeline.push(frame)
+        activities.push(...items)
+        player.push(items)
+        return items
+      }
+
+      push({ id: 's-open', type: 'heartbeat.run.status', createdAt: at(0), payload: { agentId: 'a', runId: 'open', status: 'running' } })
+      push(log('l0', 'open', 1, 1, writeChunk))
+      const expired = push({ type: 'other', createdAt: at(QUIET) })
+      expect(expired).toEqual([expect.objectContaining({ type: 'run.end', runId: 'open', ok: false, expired: true })])
+      expect(player.state.files.get('a.txt').yellow).toBe(false)
+
+      push(log('l1', 'open', QUIET + 10, 2, read('back')))
+      push({ id: 'e-open', type: 'heartbeat.run.status', createdAt: at(QUIET + 20), payload: { agentId: 'a', runId: 'open', status: 'succeeded' } })
+      expect(player.state.files.get('a.txt').yellow).toBe(true)
+
+      const replay = createPlayer({ activities, tree, agents: [agent] })
+      const expiryIndex = activities.findIndex((item) => item.type === 'run.end' && item.expired === true)
+      replay.seek(replay.stamps[expiryIndex])
+      expect(replay.state.files.get('a.txt').yellow).toBe(false)
+      expect(replay.state.agents.get('claude').openCalls.size).toBe(0)
+      expect(replay.state.agents.get('claude').workByRun.get('open').runWrites.has('a.txt')).toBe(true)
+
+      replay.seek(replay.duration)
+      expect(replay.state.files.get('a.txt').yellow).toBe(true)
+      expect(replay.state.agents.get('claude').workByRun.has('open')).toBe(false)
     })
 
     it('flushes the parser on expiry so an open call ends as failed', () => {
