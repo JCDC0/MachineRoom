@@ -602,8 +602,6 @@ export function createCards(cssScene, options = {}) {
       lastHeight: -1,
       openLevel: folderContentsEnabled ? 1 : 0,
       soundGoal: undefined,
-      touchOpen: false,
-      pulse: false,
       itemsClass: 'mr-card-items',
       opacity: 1,
       lastOpacity: 1,
@@ -958,28 +956,6 @@ export function createCards(cssScene, options = {}) {
     const changed = !sameSet(active.dirs, dirs) || !sameSet(active.files, files)
     active = { files, dirs, path: chain }
     return changed
-  }
-
-  function armTouchPulses(touchedCards) {
-    for (const card of cards.values()) {
-      const nowOpen = touchOpenGoal(card, touchedCards)
-      if (nowOpen && !card.touchOpen && card.path !== '') {
-        let at = dirname(card.path)
-        for (;;) {
-          const parent = nearestCard(at)
-          if (!parent) break
-          parent.pulse = true
-          if (parent.path === '') break
-          at = dirname(parent.path)
-        }
-      }
-      card.touchOpen = nowOpen
-    }
-  }
-
-  function touchOpenGoal(card, touchedCards) {
-    if (folderContentsEnabled || !openOnTouchEnabled) return false
-    return active.dirs.has(card.path) || Boolean(touchedCards?.has(card.path))
   }
 
   function recompute(state) {
@@ -1344,7 +1320,6 @@ export function createCards(cssScene, options = {}) {
   function isCardOpen(card, touchedCards) {
     if (folderContentsEnabled) return true
     if (cardRows(card.view) <= 0) return false
-    if (card.pulse) return true
     if (selected !== null && selected === card.path) return true
     if (inspected !== null && dirname(inspected) === card.path) return true
     return openOnTouchEnabled && (active.dirs.has(card.path) || Boolean(touchedCards?.has(card.path)))
@@ -1365,10 +1340,8 @@ export function createCards(cssScene, options = {}) {
     touchLife.clear()
     for (const path of [...heldCards]) revealCard(path, 1)
     for (const path of [...heldRows.keys()]) revealRow(path, 1)
-    for (const card of cards.values()) {
-      card.pulse = false
-      card.touchOpen = false
-      if (quiet) card.soundGoal = undefined
+    if (quiet) {
+      for (const card of cards.values()) card.soundGoal = undefined
     }
     pinnedVersion += 1
     sprayed.clear()
@@ -1546,12 +1519,11 @@ export function createCards(cssScene, options = {}) {
       }
     }
     let touchedCards = touchedCardPaths()
-    if (!isStill) armTouchPulses(touchedCards)
-    const waitForWave = !isStill && !folderContentsEnabled && touchedCards
+    const waitForParent = !isStill && !folderContentsEnabled && touchedCards
     const touchStep = delta > 0 ? delta : 0
     let touchExpired = false
     for (const [dir, life] of touchLife) {
-      const card = waitForWave ? nearestCard(dir) : null
+      const card = waitForParent ? nearestCard(dir) : null
       if (card?.openLevel === 0 && isCardOpen(card, touchedCards) && chainHeld(card, 1, touchedCards)) continue
       const next = life - touchStep
       if (next <= 0) {
@@ -1559,10 +1531,7 @@ export function createCards(cssScene, options = {}) {
         touchExpired = true
       } else touchLife.set(dir, next)
     }
-    if (touchExpired && touchedCards) {
-      touchedCards = touchedCardPaths()
-      if (!isStill) armTouchPulses(touchedCards)
-    }
+    if (touchExpired && touchedCards) touchedCards = touchedCardPaths()
     const hasFlashes = flashes.size > 0
     if (rowRevision !== lastRowRevision) {
       lastRowRevision = rowRevision
@@ -1644,7 +1613,6 @@ export function createCards(cssScene, options = {}) {
           if (card.openLevel !== previousOpen) onOpenChange(position, openGoal === 1)
         }
       }
-      if (card.pulse && (card.openLevel >= 1 || cardRows(view) <= 0)) card.pulse = false
       const goal = CARD_SCALES[view.state] ?? 1
       const previousScale = card.scale
       if (Math.abs(card.scale - goal) > 0.002) {

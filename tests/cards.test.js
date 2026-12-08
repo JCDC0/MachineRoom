@@ -1540,7 +1540,7 @@ describe('hiding folder contents', () => {
     cards.dispose()
   })
 
-  it('sends a pulse from the root to the touched folder and keeps only that folder open', () => {
+  it('opens the touched folder on the next frame and keeps its parents shut', () => {
     const state = createState(
       makeTree({ root: 'demo', files: ['README.md', 'src/b.js', 'src/engine/a.js'] }),
       [{ key: 'claude', name: 'Claude' }],
@@ -1565,35 +1565,27 @@ describe('hiding folder contents', () => {
     })
     cards.flashFile('src/engine', 'src/engine/a.js', 'white')
 
-    const order = []
-    let rootPeak = false
-    let srcPeak = false
     for (let frame = 0; frame < 60; frame += 1) {
       cards.update(state, 0.05, camera())
-      if (root.openLevel > 0 && !order.includes('')) order.push('')
-      if (src.openLevel > 0 && !order.includes('src')) order.push('src')
-      if (engine.openLevel > 0 && !order.includes('src/engine')) order.push('src/engine')
-      if (root.openLevel >= 1) rootPeak = true
-      if (src.openLevel >= 1) srcPeak = true
+      expect(root.openLevel).toBe(0)
+      expect(src.openLevel).toBe(0)
+      if (frame === 0) expect(engine.openLevel).toBeGreaterThan(0)
     }
-    expect(order).toEqual(['', 'src', 'src/engine'])
-    expect(rootPeak).toBe(true)
-    expect(srcPeak).toBe(true)
-    expect(root.openLevel).toBe(0)
-    expect(src.openLevel).toBe(0)
     expect(engine.openLevel).toBe(1)
     expect(engine.rows).toHaveLength(1)
 
     apply(state, { type: 'tool.end', agent: 'claude', runId: 'r1', time: 1200, id: 'c1', ok: true })
-    for (let frame = 0; frame < 80; frame += 1) cards.update(state, 0.05, camera())
-    expect(root.openLevel).toBe(0)
-    expect(src.openLevel).toBe(0)
+    for (let frame = 0; frame < 80; frame += 1) {
+      cards.update(state, 0.05, camera())
+      expect(root.openLevel).toBe(0)
+      expect(src.openLevel).toBe(0)
+    }
     expect(engine.openLevel).toBe(0)
     expect(engine.element.className).toContain('is-collapsed')
     cards.dispose()
   })
 
-  it('keeps the hold for a completed read eight folders deep until the wave reaches it', () => {
+  it('opens on the next frame and holds after a completed read eight folders deep', () => {
     const folders = Array.from({ length: 8 }, (_, index) => `dir${index + 1}`)
     const ancestorFiles = folders.map((_, index) => [...folders.slice(0, index), 'a.js'].join('/'))
     const dir = folders.join('/')
@@ -1625,47 +1617,17 @@ describe('hiding folder contents', () => {
     expect(card.openLevel).toBe(0)
     cards.flashFile(dir, path, 'white')
 
-    let waitingFrames = 0
-    while (card.openLevel === 0 && waitingFrames < 240) {
-      cards.update(state, step, view)
-      waitingFrames += 1
-    }
+    cards.update(state, step, view)
     expect(card.openLevel).toBeGreaterThan(0)
-    expect(waitingFrames).toBeGreaterThan(holdFrames)
 
-    for (let frame = 1; frame < holdFrames; frame += 1) {
+    for (let frame = 2; frame < holdFrames; frame += 1) {
       cards.update(state, step, view)
-      if (frame >= 30) expect(card.openLevel).toBe(1)
+      if (frame > 30) expect(card.openLevel).toBe(1)
     }
     expect(card.rows).toHaveLength(1)
 
     for (let frame = 0; frame < 35; frame += 1) cards.update(state, step, view)
     expect(card.openLevel).toBe(0)
-    cards.dispose()
-  })
-
-  it('clears the pulse of a card with no rows, so it does not open later', () => {
-    const state = createState(makeTree({ root: 'demo', files: ['src/b.js', 'src/engine/a.js'] }), [{ key: 'claude', name: 'Claude' }])
-    const cards = createCards(fakeScene(), { glScene: fakeScene(), alwaysDepth: 2, folderContents: false, openOnTouch: true })
-    cards.sync(state)
-    cards.update(state, 0.05, camera())
-    const root = cards.cards.get('')
-    expect(root.rows).toHaveLength(0)
-    apply(state, { type: 'run.start', agent: 'claude', runId: 'r1', time: 500 })
-    apply(state, {
-      type: 'tool.start',
-      agent: 'claude',
-      runId: 'r1',
-      time: 1000,
-      id: 'c1',
-      tool: 'read',
-      label: 'read src/engine/a.js',
-      touches: [{ kind: 'file', path: 'src/engine/a.js', mode: 'read' }],
-    })
-    for (let frame = 0; frame < 20; frame += 1) cards.update(state, 0.05, camera())
-    expect(cards.cards.get('src/engine').openLevel).toBe(1)
-    expect(root.openLevel).toBe(0)
-    expect(root.pulse).toBe(false)
     cards.dispose()
   })
 
