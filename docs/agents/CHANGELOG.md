@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Clear `firstRunByAgent` on pipeline reset and keep an expired open run's writes across resume until its real end (P972).
 - Start a kindless ACP call on its first in_progress update, so a long MCP or custom tool shows while it runs (P966).
 - Reject once, not cancel, when Plan or Auto is offered only an always allow beside a one-time reject (P967).
 - Start ACP orchestrators through the ACP client with the selected mode and full prompt (P964).

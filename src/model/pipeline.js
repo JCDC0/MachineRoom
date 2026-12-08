@@ -76,7 +76,13 @@ export function createPipeline({ agents, tree }) {
       if (entry) entry.parser.flush(time, 'timed_out').forEach((activity) => emitFor(out, entry, activity))
       const queuedOrigin = queuedRuns.get(runId)
       if (openOrigin || entry?.hasWork || queuedOrigin) {
-        emitFor(out, entry ?? openOrigin ?? queuedOrigin, { time, type: 'run.end', ok: false, error: 'Run expired after inactivity.' })
+        emitFor(out, entry ?? openOrigin ?? queuedOrigin, {
+          time,
+          type: 'run.end',
+          ok: false,
+          error: 'Run expired after inactivity.',
+          ...(openOrigin ? { expired: true } : {}),
+        })
       }
       queuedRuns.delete(runId)
       lastRunTime.delete(runId)
@@ -252,6 +258,7 @@ export function createPipeline({ agents, tree }) {
     lastRunTime.clear()
     openRuns.clear()
     queuedRuns.clear()
+    firstRunByAgent.clear()
     lastTime = 0
     feedTime = 0
     for (const path of learned) removePath(path)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { resetRunState } from '../src/Stage.jsx'
 import { makeTree } from '../src/model/paths.js'
+import { createPlayer } from '../src/model/player.js'
 import { addAgents, apply, createState, latestOpenCall } from '../src/model/state.js'
 
 const tree = makeTree({ root: 'demo', files: ['src/a.js'] })
@@ -319,6 +320,76 @@ describe('two runs of one agent', () => {
     expect(agent.label).toBe('read src/a.js')
     expect(state.files.get('src/a.js').failed).toBe(true)
     expect(agent.lines.at(-1)).toEqual({ text: 'failed read src/a.js', tone: 'error' })
+  })
+
+  it('keeps written files across an expiry and resume until the real end while clearing open calls', () => {
+    const state = createState(tree, agents)
+    const write = {
+      ...tool('r1', 2, 'src/a.js'),
+      id: 'w1',
+      tool: 'write',
+      label: 'write src/a.js',
+      touches: [{ path: 'src/a.js', mode: 'write', kind: 'file' }],
+    }
+    const open = { ...tool('r1', 3, 'src/a.js'), id: 'r1-open' }
+    const expired = { type: 'run.end', agent: 'opencode', runId: 'r1', ok: false, error: 'Run expired after inactivity.', expired: true, time: 4, order: 4 }
+    const resumed = { type: 'run.resume', agent: 'opencode', runId: 'r1', time: 5, order: 5 }
+    const done = runEnd('r1', true, 6)
+    const activities = [start('r1', 1), write, open, expired, resumed, done]
+
+    apply(state, activities[0])
+    apply(state, activities[1])
+    apply(state, activities[2])
+    apply(state, activities[3])
+    const agent = state.agents.get('opencode')
+    expect(agent).toMatchObject({ status: 'error', error: 'Run expired after inactivity.' })
+    expect(agent.openCalls.size).toBe(0)
+    expect(agent.focus).toEqual([])
+    expect(state.files.get('src/a.js').yellow).toBe(false)
+    expect(agent.workByRun.get('r1').runWrites.has('src/a.js')).toBe(true)
+
+    apply(state, activities[4])
+    expect(agent).toMatchObject({ status: 'working', error: null })
+    expect(agent.runWrites.has('src/a.js')).toBe(true)
+
+    apply(state, activities[5])
+    expect(agent).toMatchObject({ status: 'done', endedAt: 6 })
+    expect(state.files.get('src/a.js').yellow).toBe(true)
+    expect(agent.workByRun.has('r1')).toBe(false)
+    expect(agent.runWrites.size).toBe(0)
+
+    const player = createPlayer({ activities, tree, agents })
+    player.seek(player.stamps[3])
+    expect(player.state.files.get('src/a.js').yellow).toBe(false)
+    expect(player.state.agents.get('opencode').openCalls.size).toBe(0)
+    expect(player.state.agents.get('opencode').workByRun.get('r1').runWrites.has('src/a.js')).toBe(true)
+    player.seek(player.duration)
+    expect(player.state.files.get('src/a.js').yellow).toBe(true)
+    expect(player.state.agents.get('opencode').workByRun.has('r1')).toBe(false)
+  })
+
+  it('clears open calls and keeps writes when an unselected run expires, resumes and succeeds', () => {
+    const state = createState(tree, agents)
+    const writeFirst = {
+      ...tool('r1', 2, 'first.js'),
+      id: 'w1',
+      tool: 'write',
+      label: 'write first.js',
+      touches: [{ path: 'first.js', mode: 'write', kind: 'file' }],
+    }
+    apply(state, start('r1', 1))
+    apply(state, writeFirst)
+    apply(state, start('r2', 3))
+    apply(state, { type: 'run.end', agent: 'opencode', runId: 'r1', ok: false, error: 'Run expired after inactivity.', expired: true, time: 4, order: 4 })
+    const agent = state.agents.get('opencode')
+    expect(agent).toMatchObject({ status: 'working', runId: 'r2' })
+    expect(agent.workByRun.get('r1').openCalls.size).toBe(0)
+    expect(agent.workByRun.get('r1').runWrites.has('first.js')).toBe(true)
+
+    apply(state, { type: 'run.resume', agent: 'opencode', runId: 'r1', time: 5, order: 5 })
+    apply(state, runEnd('r1', true, 6))
+    expect(state.files.get('first.js').yellow).toBe(true)
+    expect(agent.workByRun.has('r1')).toBe(false)
   })
 })
 

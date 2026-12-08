@@ -404,13 +404,18 @@ export function apply(state, activity) {
         if (child.status === 'working' && descendsFromRun(state, child, agent.key, runId)) finishChild(state, child, activity)
       }
       const work = agent.workByRun.get(runId)
+      const expired = !activity.ok && activity.expired === true
       if (activity.ok) {
         for (const path of work?.runWrites ?? []) {
           const file = state.files.get(path)
           if (file) file.yellow = true
         }
       }
-      agent.workByRun.delete(runId)
+      if (expired) {
+        work?.openCalls.clear()
+      } else {
+        agent.workByRun.delete(runId)
+      }
       if (agent.runId !== null && runId !== agent.runId) break
       agent.endedAt = activity.time
       agent.calls.clear()
@@ -425,7 +430,7 @@ export function apply(state, activity) {
         agent.error = activity.error
         if (activity.replayed !== true) say(agent, `FAILED ${activity.error ?? ''}`.trim(), 'error')
       }
-      agent.runWrites.clear()
+      if (!expired) agent.runWrites.clear()
       break
     }
     default:
