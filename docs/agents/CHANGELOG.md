@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Make the Hermes live holder test stub the platform and the mr-agent inbox trim test add history turns so both catch an undone change off Windows and on short temp paths (P974).
 - Start a kindless ACP call on its first in_progress update, so a long MCP or custom tool shows while it runs (P966).
 - Reject once, not cancel, when Plan or Auto is offered only an always allow beside a one-time reject (P967).
 - Start ACP orchestrators through the ACP client with the selected mode and full prompt (P964).

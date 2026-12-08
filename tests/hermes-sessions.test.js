@@ -359,7 +359,9 @@ describe('the Hermes session reader', () => {
     writeFileSync(join(runsFolder, 'lane-1.meta.json'), JSON.stringify({ lane: 'lane', tentativeSessionId: 'ses-owner' }))
     writeFileSync(join(runsFolder, 'lane.lock'), JSON.stringify({ pid: process.pid, log: 'lane-1.log' }))
     addSession(dbPath, { id: 'ses-owner', cwd: projectRoot })
-    const list = vi.spyOn(childProcess, 'spawnSync')
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const list = vi.spyOn(childProcess, 'spawnSync').mockReturnValue({ status: 0, stdout: '[]' })
     syncBuiltinESMExports()
     try {
       const { reader } = startReader({ dbPath, projectRoot, runsFolder })
@@ -371,6 +373,7 @@ describe('the Hermes session reader', () => {
     } finally {
       list.mockRestore()
       syncBuiltinESMExports()
+      Object.defineProperty(process, 'platform', platform)
     }
   })
 

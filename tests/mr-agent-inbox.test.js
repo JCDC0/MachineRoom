@@ -221,15 +221,15 @@ describe('mr-agent lane inbox', () => {
     const folder = tempDir()
     let inbox = []
     const oldText = 'Old ' + 'a'.repeat(600)
-    const newTexts = ['First ' + 'b'.repeat(300), 'Second ' + 'c'.repeat(300)]
+    const newTexts = ['First ' + 'b'.repeat(400), 'Second ' + 'c'.repeat(400)]
     const bridge = await startFakeBridge((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ messages: inbox }))
     })
     const api = await startFakeApi((_body, index) => {
       if (index === 0) inbox = [{ id: 'old', from: 'orchestrator', text: oldText }]
-      if (index === 1) inbox = [...inbox, ...newTexts.map((text, id) => ({ id: String(id), from: 'orchestrator', text }))]
-      return index < 2
+      if (index === 3) inbox = [...inbox, ...newTexts.map((text, id) => ({ id: String(id), from: 'orchestrator', text }))]
+      return index < 4
         ? chatAnswer({ calls: [{ name: 'list_dir', arguments: { path: '.' } }] })
         : chatAnswer({ text: 'Done.' })
     })
@@ -237,12 +237,12 @@ describe('mr-agent lane inbox', () => {
       MACHINEROOM_BRIDGE: bridge.url,
       MACHINEROOM_LANE_TICKET: 'test-inbox',
       MACHINEROOM_LANE_REPLIES: 'next-turn',
-      MR_AGENT_CONTEXT_CHARS: '1800',
+      MR_AGENT_CONTEXT_CHARS: '2100',
     } })
     expect(result.code).toBe(0)
-    expect(api.calls).toHaveLength(3)
-    const messages = api.calls[2].body.messages
-    expect(JSON.stringify(messages).length).toBeLessThanOrEqual(1800)
+    expect(api.calls).toHaveLength(5)
+    const messages = api.calls[4].body.messages
+    expect(JSON.stringify(messages).length).toBeLessThanOrEqual(2100)
     expect(JSON.stringify(messages)).not.toContain(oldText)
     expect(messages.at(-1).content).toBe(`Messages for you while you work:\n${newTexts.map((text) => `orchestrator: ${text}`).join('\n')}`)
   })
