@@ -1151,6 +1151,19 @@ describe('run routes', () => {
     expect(res.body.entries.at(-1)).toMatchObject({ role: 'result', text: 'The run ended.' })
   })
 
+  it('refuses a run conversation from another project', async () => {
+    const folder = join(useRunsTemp(), 'machineroom-runs')
+    const { url } = await startRunsBridge({ runsDir: folder })
+    const startedAt = '2026-10-24T12:00:00.000Z'
+    const log = join(folder, 'opencode-B6-20261024-120000.log')
+    writeConversationRun(folder, { lane: 'opencode', project: tempDir(), briefs: ['B6'], startedAt, log })
+    writeFileSync(log, opencodeConversationLog())
+
+    const res = await getJson(conversationUrl(url, 'opencode', startedAt))
+    expect(res.status).toBe(404)
+    expect(res.body).toEqual({ error: 'No run of that lane started at that time.' })
+  })
+
   it('reads a run log named by its real path when the runs folder is a link', async (context) => {
     const tempDirRuns = useRunsTemp()
     const real = join(tempDirRuns, 'real-runs')

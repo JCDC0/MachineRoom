@@ -1250,14 +1250,14 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       ...(item.entry.queue ? { queue: true, tasks: item.entry.tasks } : {}),
     }
     const taskLabel = item.task || (item.entry.queue && item.entry.tasks === 1 ? item.firstTask : '')
-    if (taskLabel) out.task = taskLabel
+    if (taskLabel) out.task = maskRunText(taskLabel)
     return out
   }
 
   function flushTail(item) {
     const tail = item.tail.trim()
     if (tail) {
-      item.entry.lastLines.push(tail)
+      item.entry.lastLines.push(maskRunText(tail, item.ticket))
       if (item.entry.lastLines.length > LAST_LINE_LIMIT) item.entry.lastLines.shift()
       item.tail = ''
     }
@@ -1355,7 +1355,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
   function maskRunText(text, ticket) {
     if (typeof text !== 'string' || text === '') return ''
     const masked = maskKeys(text).text
-    return ticket ? masked.split(ticket).join(KEY_MASK) : masked
+    return maskProfilePaths(ticket ? masked.split(ticket).join(KEY_MASK) : masked)
   }
 
   function readLaneEntry(lane) {
@@ -1618,11 +1618,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     item.child = child
     running.set(lane, item)
     const take = (chunk) => {
-      const masked = maskRunText(item.tail + chunk.toString('utf8'), ticket)
-      const parts = masked.split(/\r?\n/)
+      const parts = (item.tail + chunk.toString('utf8')).split(/\r?\n/)
       item.tail = parts.pop() ?? ''
       for (const line of parts) {
-        entry.lastLines.push(line)
+        entry.lastLines.push(maskRunText(line, ticket))
         if (entry.lastLines.length > LAST_LINE_LIMIT) entry.lastLines.shift()
       }
     }
@@ -2598,7 +2597,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       const lane = (url.searchParams.get('lane') ?? '').trim()
       const startedAt = (url.searchParams.get('startedAt') ?? '').trim()
       const wantedTime = Date.parse(startedAt)
-      const records = readAllRunRecords(recordsPath())
+      const records = await roomRecords(readAllRunRecords(recordsPath()))
       let record = null
       for (let index = records.length - 1; index >= 0; index -= 1) {
         const item = records[index]
