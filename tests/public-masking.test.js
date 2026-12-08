@@ -1,9 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createMcpApi, MCP_RPC_DETAIL, MCP_RPC_PROBLEM, publicMcpServer, readMcpServers, upsertMcpServer } from '../server/mcp.js'
 import { createRunsApi } from '../server/runs.js'
 import { createReviewsApi } from '../server/reviews.js'
+import { waitFor } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
 const dirs = []
@@ -108,6 +110,45 @@ it('masks run task titles in the issues response', async () => {
       expect(answer).toHaveLength(1)
       safe(answer[0].title)
     }
+  } finally { api.stopAll() }
+})
+
+it('masks keys and home paths in a live run task and output', async () => {
+  const project = temp()
+  const runs = temp()
+  const lanesFile = join(runs, 'lanes.json')
+  writeFileSync(lanesFile, JSON.stringify({ test: { cli: { harness: 'opencode' } } }))
+  let profile = 'masking-fixture'
+  try { profile = userInfo().username } catch {}
+  const task = `${secret} ${['C:', 'Users', profile, 'folder'].join('\\')}`
+  const runner = [
+    "console.log('output ' + process.argv[process.argv.indexOf('--task') + 1])",
+    'setTimeout(() => {}, 10000)',
+  ].join('\n')
+  let answer
+  const api = createRunsApi({
+    projectRoot: project,
+    runsFolder: runs,
+    lanesFile,
+    runnerCommand: { file: process.execPath, args: ['--eval', runner, '--'] },
+    readJsonBody: async () => ({ confirmed: true, lane: 'test', task }),
+    sendJson: (_req, _res, status, body) => { answer = { status, body } },
+    activeLanes: { isChosen: () => true, isLaneActive: () => true },
+  })
+  const url = new URL('http://localhost/api/control/runs')
+  try {
+    await api.handle({ method: 'POST', headers: { origin: url.origin } }, {}, url)
+    expect(answer.status).toBe(202)
+    const row = await waitFor(async () => {
+      await api.handle({ method: 'GET', headers: {} }, {}, url)
+      const live = answer.body.running[0]
+      return live?.lastLines.some((line) => line.startsWith('output ')) ? live : null
+    }, { what: 'the live run output' })
+    const masked = `${secret.split('=')[0]}=[key] %USERPROFILE%\\folder`
+    expect({
+      task: row.task === masked,
+      output: row.lastLines.includes(`output ${masked}`),
+    }).toEqual({ task: true, output: true })
   } finally { api.stopAll() }
 })
 
