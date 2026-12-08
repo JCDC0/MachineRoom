@@ -1375,15 +1375,12 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     if (hasRecordForLaneSince(item.entry.lane, item.entry.startedAt, item.logPath)) return
     const note = maskRunText(item.entry.lastLines.join(' ').trim(), item.ticket)
     const meta = item.logPath ? readMeta(item.logPath) : null
-    let branch = ''
     let queueInfo
     let laneModel = item.model || null
     const entry = readLaneEntry(item.entry.lane)
     if (!laneModel && entry?.cli?.model) laneModel = entry.cli.model
     const workFolder = meta?.project || item.project || entry?.worktree || ''
-    if (workFolder && item.logPath) {
-      branch = gitReadSync(workFolder, ['branch', '--show-current']) ?? ''
-    }
+    const branch = workFolder && item.logPath ? gitReadSync(workFolder, ['branch', '--show-current']) : null
     let taskText = item.task || item.firstTask
     if (meta?.queue) {
       queueInfo = {
@@ -1433,6 +1430,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       ...(item.continueFrom ? { continues: item.continueFrom } : {}),
       ...(item.continueFrom && interruptedBy ? { interruptedBy } : {}),
     })
+    if (killed && queueInfo && branch !== null) record.branch = branch
     try {
       appendFileSync(recordsPath(), `${JSON.stringify(record)}\n`)
     } catch {}

@@ -1748,6 +1748,82 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(backupRecords[2].exitCode).toBe(0)
   })
 
+  it('continues a later primary queue task on the branch left by the backup', async () => {
+    const tmp = tempDir('mr-interrupt-primary-queue-')
+    const callsFile = join(tmp, 'calls.jsonl')
+    const releaseFile = join(tmp, 'release')
+    const firstTask = 'Finish the first queue task.'
+    const secondTask = 'Finish the second queue task.'
+    const reply = 'Continue the second task on this branch.'
+    const script = [
+      "const { appendFileSync, existsSync } = require('node:fs')",
+      "const { spawnSync } = require('node:child_process')",
+      "const args = process.argv.slice(2)",
+      "const lane = args[args.indexOf('--title') + 1].split('-')[0]",
+      "const prompt = args.at(-1)",
+      `const branch = spawnSync(${JSON.stringify(gitPath())}, ['branch', '--show-current'], { encoding: 'utf8' }).stdout.trim()`,
+      `appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify({ lane, prompt, branch, cwd: process.cwd() }) + '\\n')`,
+      `if (lane === 'opencode' && prompt.includes(${JSON.stringify(firstTask)})) {`,
+      "  console.log(JSON.stringify({ type: 'error', error: { type: 'provider.rate_limit', message: '429 Too Many Requests' } }))",
+      "  process.exitCode = 1",
+      `} else if (lane === 'opencode' && !prompt.includes(${JSON.stringify(reply)})) {`,
+      `  const timer = setInterval(() => { if (existsSync(${JSON.stringify(releaseFile)})) clearInterval(timer) }, 25)`,
+      "}",
+    ].join('\n')
+    const rig = await makeBridgeRig({ laneReplies: 'interrupt', script, extraLanes: FAILOVER_LANES })
+    cleanups.push(() => writeFileSync(releaseFile, 'go\n'))
+
+    const { spawn } = await vi.importActual('node:child_process')
+    const lock = join(rig.runs, 'opencode.lock')
+    let runner
+    fsHooks.spawnRunner = (args, options) => {
+      if (args[0] !== '--stop') {
+        runner = spawn(process.execPath, ['scripts/run-lane.mjs', ...args], options)
+        return runner
+      }
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+      const { log, startedAt } = JSON.parse(readFileSync(lock, 'utf8'))
+      runner.once('close', () => {
+        rmSync(lock, { force: true })
+        child.stdout.end(`lane stop result: ${JSON.stringify({ log, startedAt })}\n`)
+        child.emit('close', 0)
+      })
+      runner.kill('SIGKILL')
+      writeFileSync(releaseFile, 'go\n')
+      return child
+    }
+
+    expect((await pagePost(rig.url, '/api/control/runs', {
+      lane: 'opencode', tasks: [firstTask, secondTask], worktree: true, confirmed: true,
+    })).status).toBe(202)
+    const primary = await waitFor(() => readLines(callsFile)[2], { timeoutMs: CLI_WAIT_MS, what: 'the next primary task' })
+    const backup = readRecords(rig.runs).find((record) => record.lane === 'backup' && record.queueIndex === 1)
+    expect(backup).toMatchObject({
+      exitCode: 0, branch: primary.branch, project: primary.cwd, failoverFrom: { lane: 'opencode' },
+    })
+    expect(primary).toMatchObject({ lane: 'opencode', branch: `${backup.queue}-on-backup` })
+    expect(primary.prompt).toContain(secondTask)
+
+    expect((await pagePost(rig.url, '/api/orchestrator/messages', { to: 'lane:opencode', text: reply })).status).toBe(202)
+    const stopped = await waitFor(() => readRecords(rig.runs).find((record) => record.note === 'interrupted'), {
+      timeoutMs: CLI_WAIT_MS, what: 'the interrupted primary queue record',
+    })
+    await waitFor(async () => (await getJson(`${rig.url}/api/control/runs`)).body.running.length === 0, {
+      timeoutMs: CONTINUATION_WAIT_MS, what: 'the queue continuation to finish',
+    })
+    expect(stopped).toMatchObject({
+      lane: 'opencode', task: secondTask, killed: true,
+      branch: primary.branch, queue: backup.queue, queueIndex: 2,
+    })
+    expect(readRecords(rig.runs).at(-1)).toMatchObject({ continues: runNameOf(stopped), exitCode: 0, queueIndex: 2 })
+    const calls = readLines(callsFile)
+    expect(calls).toHaveLength(4)
+    expect(calls[3]).toMatchObject({ lane: 'opencode', cwd: primary.cwd, branch: primary.branch })
+    expect(calls[3].prompt).toContain(secondTask)
+    expect(calls[3].prompt).not.toContain(firstTask)
+    expect(calls[3].prompt.split(reply)).toHaveLength(2)
+  })
+
   it.each(['attached', 'detached'])('resumes an owned brief through the CLI and commits on the %s backup branch', async (checkout) => {
     const brief = { ...BRIEF, id: 'P438x' }
     const base = tempDir('mr-interrupt-brief-backup-')
