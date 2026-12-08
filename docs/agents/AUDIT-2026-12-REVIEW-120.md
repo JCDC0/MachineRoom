@@ -62,3 +62,14 @@ Files: src/model/state.js, src/live/livePlayer.js, tests/state-runs.test.js, tes
 Fix Finding 7 and cover many completed child conversations plus a later child resume.
 
 Files: src/model/parsers/agy.js, tests/parsers.test.js, docs/agents/CHANGELOG.md
+
+## Orchestrator's grading
+
+Read back against main at `9ddc152a`.
+
+- Finding 1 holds. `src/harnesses` AGY and Hermes parsers prefix children with `ctx.runToken` (`agy.js:48`, `hermes.js:142`); the Claude parser builds `${call.owner}~${number}` and never reads it (`claude.js:82`). Medium, brief P971.
+- Finding 2 is by design. `tests/outside-paths.test.js:264` expects lane worktree paths outside the project to draw nothing. Listed in `architecture/LIMITS.md`.
+- Finding 3 holds. `codex.js:88` reads `change.path` on a `null` entry and the throw leaves the line reader. Medium, brief P971.
+- Finding 4 holds. `reset()` in `pipeline.js` clears every run map but `firstRunByAgent`. Medium, brief P972.
+- Finding 5 holds. `state.js` deletes `workByRun` on any `run.end`, including the synthetic expiry, and `run.resume` starts from an empty set. Medium, brief P972.
+- Findings 6 and 7 are Low and listed in `architecture/LIMITS.md`.
