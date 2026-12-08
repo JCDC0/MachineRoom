@@ -20,3 +20,10 @@ Keep the room boundary for conversation reads, and include completed project and
 Files: src/ui/Hud.jsx, tests/lane-conversation.test.js
 
 Keep refreshing a running conversation after the live log fills, but do not refresh just because replay time advances between log entries. Cover live and replay behavior.
+
+## Orchestrator's grading
+
+Read back against main at `1e1257c8`.
+
+- Finding 1 is Low, and older than P961. `matchesRoom` in `server/runs.js` drops every record with a `project` path when the room is this checkout, and `GET /api/control/runs` already used the same `roomRecords` filter, so the run never appeared in the room's run list or picker. P961 made the conversation route follow the list, as its brief asked. Listed in `architecture/LIMITS.md`.
+- Finding 2 is Low: in a replay, the log array changes with the play position, so an open running conversation reads again when its read gap allows. Listed in `architecture/LIMITS.md`.
