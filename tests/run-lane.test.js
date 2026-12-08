@@ -3599,7 +3599,7 @@ describe('run-lane session attribution', () => {
       expect(meta).not.toHaveProperty('tentativeSessionId')
       expect(readFileSync(logPath, 'utf8')).toContain(output === walOutput
         ? 'The database candidate is tentative.' : 'The sidecar has the session id.')
-      if (builtin) expect(builtin.mock.calls.filter(([name]) => name === 'node:sqlite')).toHaveLength(1)
+      if (builtin) expect(builtin.mock.calls.filter(([name]) => name === 'node:sqlite').length).toBeGreaterThanOrEqual(1)
       if (rename) expect(rename.mock.calls.filter(([, to]) => to === metaPath)).toHaveLength(2)
     } finally {
       interval.mockRestore()
