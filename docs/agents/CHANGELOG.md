@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Open only the touched folder card when an agent touches a file or folder (P981).
 - Mask keys and home paths in live run text and keep run conversations in the room's project (P961).
 - Keep an open running lane conversation refreshing after the live log reaches its 200-entry cap (P977).
 - Keep Claude child keys distinct across runs and skip malformed Codex file change entries (P971).
