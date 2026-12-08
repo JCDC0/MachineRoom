@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep an open running lane conversation refreshing after the live log reaches its 200-entry cap (P977).
 - Keep Claude child keys distinct across runs and skip malformed Codex file change entries (P971).
 - Make the Hermes live holder test stub the platform and the mr-agent inbox trim test add history turns so both catch an undone change off Windows and on short temp paths (P974).
 - Clear `firstRunByAgent` on pipeline reset and keep an expired open run's writes across resume until its real end (P972).

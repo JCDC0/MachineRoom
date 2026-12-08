@@ -1,10 +1,11 @@
 import { act, createElement } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createOrchestrators } from '../server/orchestrators.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 import Hud from '../src/ui/Hud.jsx'
 import { createClient } from '../src/control/client.js'
 import { conversationFromLog } from '../src/model/conversation.js'
+import { LIVE_LOG_LIMIT, appendLiveLog } from '../src/model/log.js'
 import LaneConversation from '../src/ui/LaneConversation.jsx'
 import {
   LANE_READ_GAP_MS,
@@ -964,6 +965,106 @@ describe('the lane conversation view', () => {
         expect(container.querySelector('select[aria-label="To"]')).toBeNull()
         expect(container.querySelector('select[aria-label="Run"]')).not.toBeNull()
       })
+    }
+  })
+
+  it('refreshes a running lane conversation after the live log reaches the cap', async () => {
+    const startNow = Date.now()
+    let now = startNow
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      let step = 0
+      const calls = []
+      const client = {
+        ...makeClient({
+          running: true,
+          calls,
+          entries: () => [{ role: 'agent', text: `Output ${step}`, at: STARTED }],
+        }),
+        lanes: async () => ({
+          lanes: [{ key: 'opencode', name: 'OpenCode', harness: 'opencode', active: true }],
+          chosen: true,
+        }),
+        orchestrators: async () => [{ id: 'orchestrator', name: 'Main', state: 'idle' }],
+        orchestrator: async () => ({ state: 'idle', messages: [] }),
+      }
+
+      for (const scenario of [
+        { name: 'direct lane conversation', width: 900, viaChat: false },
+        { name: 'inline chat panel', width: 900, viaChat: true },
+        { name: 'floating chat panel', width: 800, viaChat: true },
+      ]) {
+        calls.length = 0
+        step = 0
+        let log = Array.from({ length: LIVE_LOG_LIMIT }, (_, index) => ({
+          agent: 'OpenCode',
+          text: `entry ${index}`,
+          tone: 'normal',
+          time: '12:00:00',
+        }))
+        const baseProps = {
+          snapshot: {
+            agents: [{ key: 'opencode', name: 'OpenCode', status: 'working' }],
+            status: 'live',
+            position: 0,
+          },
+          project: 'MachineRoom',
+          client,
+          mode: 'live',
+          liveRuns: [{ lane: 'opencode', startedAt: STARTED }],
+          health: { ok: true, orchestrator: true },
+          speeds: [1],
+          markers: [],
+        }
+
+        await withDom(async ({ container, dom, root }) => {
+          dom.window.innerWidth = scenario.width
+          dom.window.localStorage.setItem('machineroom.guide', '1')
+          await act(async () => {
+            root.render(createElement(Hud, { ...baseProps, log }))
+          })
+          await settle(15)
+
+          if (scenario.viaChat) {
+            await act(async () => {
+              dom.window.dispatchEvent(
+                new dom.window.CustomEvent('machineroom:open-chat', { detail: { id: 'orchestrator' } })
+              )
+            })
+            await settle(15)
+            const toSelect = container.querySelector('select[aria-label="To"]')
+            await act(async () => {
+              toSelect.value = 'opencode'
+              toSelect.dispatchEvent({ type: 'change', bubbles: true })
+            })
+          } else {
+            await act(async () => {
+              dom.window.dispatchEvent(
+                new dom.window.CustomEvent('machineroom:open-chat', { detail: { lane: 'opencode' } })
+              )
+            })
+          }
+          await settle(15)
+
+          expect(calls, scenario.name).toHaveLength(1)
+          expect(container.textContent, scenario.name).toContain('Output 0')
+
+          now += LANE_READ_GAP_MS
+          step = 1
+          log = appendLiveLog(log, [{ agent: 'OpenCode', text: 'entry 200', tone: 'normal', time: '12:00:01' }])
+          expect(log).toHaveLength(LIVE_LOG_LIMIT)
+
+          await act(async () => {
+            root.render(createElement(Hud, { ...baseProps, log }))
+          })
+          await settle(15)
+
+          expect(calls, scenario.name).toHaveLength(2)
+          expect(container.textContent, scenario.name).toContain('Output 1')
+        })
+      }
+    } finally {
+      vi.restoreAllMocks()
     }
   })
 })
