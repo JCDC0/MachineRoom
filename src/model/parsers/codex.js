@@ -85,6 +85,7 @@ export function createCodexParser(ctx) {
       let outsidePath
       let tool = 'edit'
       for (const change of changes) {
+        if (!change || typeof change !== 'object') continue
         const rawPath = change.path ?? change.file
         if (!rawPath) continue
         const changeTool = isWrite(change.kind) ? 'write' : 'edit'

@@ -62,6 +62,36 @@ it.each(['agy', 'hermes'])('keeps interleaved %s runs and their children separat
   expect(state.agents.get(second).status).toBe('done')
 })
 
+it.each([['one', 'two'], ['two', 'one']])('keeps concurrent Claude children separate when %s ends first', (firstEnd, secondEnd) => {
+  const agent = { id: 'session', key: 'lane', name: 'Session', parser: 'claude' }
+  const tree = { ...ctx, created: [] }
+  const pipeline = createPipeline({ agents: [agent], tree })
+  const state = createState(tree, [agent])
+  let time = 1000
+  function send(type, runId, extra) {
+    const activities = pipeline.push({ type: 'heartbeat.run.' + type, createdAt: new Date(time++).toISOString(), payload: { agentId: agent.id, runId, ...extra } })
+    for (const activity of activities) apply(state, activity)
+    return activities
+  }
+  function log(runId, ...items) {
+    return send('log', runId, { stream: 'stdout', chunk: lines(...items) })
+  }
+  const task = (id, parent) => ({ type: 'assistant', parent_tool_use_id: parent, message: { content: [{ type: 'tool_use', id, name: 'Task', input: {} }] } })
+  const result = (id) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id }] } })
+  const keys = { one: ['lane~1', 'lane~1~1'], two: ['lane~r:two~1', 'lane~r:two~1~1'] }
+  for (const run of ['one', 'two']) {
+    send('status', run, { status: 'running' })
+    const spawned = log(run, task('child'), task('nested', 'child')).filter((a) => a.type === 'agent.spawn')
+    expect(spawned.map((a) => [a.agent, a.child])).toEqual([['lane', keys[run][0]], [keys[run][0], keys[run][1]]])
+  }
+  for (const run of [firstEnd, secondEnd]) {
+    const ended = log(run, result('nested'), result('child')).filter((a) => a.type === 'agent.end')
+    expect(ended.map((a) => a.agent)).toEqual([keys[run][1], keys[run][0]])
+    expect(keys[run].map((key) => state.agents.get(key).status)).toEqual(['done', 'done'])
+    if (run === firstEnd) expect(keys[secondEnd].map((key) => state.agents.get(key).status)).toEqual(['working', 'working'])
+  }
+})
+
 describe('claude parser', () => {
   it('reports the session model once per change and leaves subagent and synthetic lines out', () => {
     const parser = createClaudeParser(ctx)
@@ -314,6 +344,16 @@ describe('hermes parser', () => {
 })
 
 describe('codex parser', () => {
+  it('keeps later lines after malformed file change entries', () => {
+    const parser = createCodexParser(ctx)
+    const out = parser.push(lines(
+      { type: 'item.completed', item: { type: 'file_change', changes: [null, 'bad', 3] } },
+      { type: 'item.completed', item: { id: 'valid', type: 'file_change', changes: [{ path: 'src/math.js', kind: 'update' }] } }
+    ), 1000)
+    expect(out).toContainEqual(expect.objectContaining({ type: 'tool.start', id: 'valid', tool: 'edit', touches: [expect.objectContaining({ path: 'src/math.js' })] }))
+    expect(out).toContainEqual(expect.objectContaining({ type: 'tool.end', id: 'valid', ok: true }))
+  })
+
   const mcpItem = (type, status, extra = {}) => ({
     type,
     item: { id: 'item_26', type: 'mcp_tool_call', server: 'node_repl', tool: 'js', arguments: { code: '1 + 1' }, status, ...extra },
