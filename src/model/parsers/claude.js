@@ -81,7 +81,8 @@ export function createClaudeParser(ctx) {
     const label = description || name
     const number = (childCounts.get(call.owner) ?? 0) + 1
     childCounts.set(call.owner, number)
-    const child = `${call.owner}~${number}`
+    const prefix = call.owner === parentKey && ctx.runToken ? `${parentKey}~${ctx.runToken}` : call.owner
+    const child = `${prefix}~${number}`
     children.set(call.id, child)
     out.push({ time, type: 'agent.spawn', agent: call.owner, child, name: shorten(name, 40), label })
   }
