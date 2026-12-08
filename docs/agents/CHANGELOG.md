@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep an open running lane conversation refreshing after the live log reaches its 200-entry cap (P977).
 - Keep Claude child keys distinct across runs and skip malformed Codex file change entries (P971).
 - Make the Hermes live holder test stub the platform and the mr-agent inbox trim test add history turns so both catch an undone change off Windows and on short temp paths (P974).
 - Start a kindless ACP call on its first in_progress update, so a long MCP or custom tool shows while it runs (P966).

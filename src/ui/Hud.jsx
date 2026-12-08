@@ -134,7 +134,7 @@ export default function Hud({
   speeds,
   fpsStats = null,
   markers = [],
-  log = [],
+  log = EMPTY,
   costs = null,
   liveRuns = null,
   tasks = null,
@@ -770,7 +770,7 @@ export default function Hud({
         initialStartedAt={laneChat.startedAt}
         requestKey={laneChat.nonce}
         inline={inline}
-        tick={log.length}
+        tick={log}
         recipientOptions={canStartLane ? availableLanes : null}
         recipients={canStartLane ? subs : []}
         onRecipientChange={canStartLane ? changeLaneRecipient : undefined}
@@ -1216,7 +1216,7 @@ export default function Hud({
                 lanes={lanesData}
                 agentColors={chatColors}
                 liveRuns={liveRuns ?? []}
-                tick={log.length}
+                tick={log}
                 orchestrators={orchestratorList}
                 selected={chatTab}
                 onSelect={setChatTab}
@@ -1389,7 +1389,7 @@ export default function Hud({
           lanes={lanesData}
           agentColors={chatColors}
           liveRuns={liveRuns ?? []}
-          tick={log.length}
+          tick={log}
           orchestrators={orchestratorList}
           selected={chatTab}
           onSelect={setChatTab}
