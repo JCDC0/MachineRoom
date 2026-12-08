@@ -21,3 +21,10 @@ Reviewed the browser UI and live paths on main at `46cc076c`, excluding the know
 - **Keep live lane conversations refreshing after the log fills (1).** Use an activity revision that changes after the log cap and test a running conversation across the cap. Files: `src/Stage.jsx`, `src/ui/Hud.jsx`, `src/ui/LaneConversation.jsx`, focused tests.
 - **Bound sent messages and status reads (2).** Limit shared sent-message retention and poll only statuses that can still change, with focused tests across runs and settled messages. Files: `src/ui/Hud.jsx`, `src/ui/LaneConversation.jsx`, focused tests.
 - **Pause hidden-tab polling (3).** Pause periodic and notice-driven reads when hidden, then refresh on return; test both the room and open conversation paths. Files: `src/Stage.jsx`, `src/ui/Hud.jsx`, `src/ui/OrchestratorChat.jsx`, `src/ui/LaneConversation.jsx`, `src/ui/Inspector.jsx`, `src/ui/RepositoryPanel.jsx`, `src/ui/useBridgeHealth.js`, focused tests.
+
+## Orchestrator's grading
+
+Read back against main at `46cc076c`.
+
+- Finding 1 holds. `src/ui/Hud.jsx` passes `tick={log.length}` at three places, and `appendLiveLog` in `src/model/log.js` caps the log at `LIVE_LOG_LIMIT` (200), so once the log is full the length stops changing and the running conversation's refresh effect in `src/ui/LaneConversation.jsx` no longer fires on new activity. Medium, brief P977.
+- Findings 2 and 3 are Low and listed in `architecture/LIMITS.md`.
