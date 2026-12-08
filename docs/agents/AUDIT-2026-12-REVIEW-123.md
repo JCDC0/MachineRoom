@@ -24,3 +24,7 @@ Reviewed `server/` at `b1d6effc` for retained state and resource cleanup, exclud
 ## Coverage
 
 The counts cover findings established by this review, not a guarantee that every resource path is leak-free. No tests, build, live bridge or multi-day measurement was run.
+
+## Orchestrator's grading
+
+All four findings are Low: each needs a rare action repeated many times before it costs memory. They are listed in `architecture/LIMITS.md`. No brief.
