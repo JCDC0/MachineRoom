@@ -18,7 +18,7 @@ export function useOwnerRead(client) {
     } else {
       client.ownerStatus().then((status) => {
         if (active) setState({ client, pairing: status?.pairing === true })
-      }).catch(() => { if (active) setState({ client, pairing: true }) })
+      }).catch(() => { if (active) setState({ client, pairing: false }) })
     }
     return () => { active = false; unsubscribe?.() }
   }, [client])
