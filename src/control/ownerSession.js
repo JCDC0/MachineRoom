@@ -1,4 +1,4 @@
-﻿export function createOwnerSession({ now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+export function createOwnerSession({ now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let base = null
   let credential = null
   let expiresAt = 0

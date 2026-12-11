@@ -1,6 +1,6 @@
-import OwnerUnlock from './OwnerUnlock.jsx'
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Switch } from './controls.jsx'
+import OwnerUnlock from './OwnerUnlock.jsx'
 import { name } from './brand.js'
 import Transport, { OrchestratorsContext, openConversation } from './Transport.jsx'
 import { useDialogFocus } from './dialogFocus.js'
@@ -1096,8 +1096,8 @@ export default function Hud({
         <div className="hud-dock-side">
           {settingsOpen && (
             <PanelBoundary label="Settings">
-            <OwnerUnlock client={client} />
-            <Settings
+              <OwnerUnlock client={client} />
+              <Settings
               effects={effects}
               onChange={onSettingsChange}
               onClose={() => setSettingsOpen(false)}
