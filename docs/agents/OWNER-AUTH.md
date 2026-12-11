@@ -116,3 +116,19 @@ Review these briefs as one rollout. Enable owner auth only with the new client a
 5. **Update existing tests and publish the change together.** Add a test helper that pairs against an ephemeral bridge using injected test-only input. Keep negative Origin cases as negative tests. Convert existing owner fixtures that supply only Origin or Fetch Metadata, including tests that construct a bridge directly. Keep real token and ticket fixtures on their existing paths. Split the listed test files by route before assigning parallel work. Check remaining results from the Origin and Fetch Metadata search before finalizing each file list. Run targeted tests and the build in each implementation lane. The orchestrator runs the combined suite and checks live launch, project switch, dev, candidate and screenshots before release.
 
    Files: `tests/helpers/bridge.js`, `tests/bridge.test.js`, `tests/bridge-safety.test.js`, `tests/bridge-routes.test.js`, `tests/bridge-reviews.test.js`, `tests/run-lane-route.test.js`, `tests/run-mode-route.test.js`, `tests/lane-inbox.test.js`, `tests/lane-message-status.test.js`, `tests/lane-interrupt.test.js`, `tests/failover-mode.test.js`, `tests/approvals.test.js`, `tests/active-lanes.test.js`, `tests/agent-depth.test.js`, `tests/family.test.js`, `tests/agents-config.test.js`, `tests/orchestrators.test.js`, `tests/orchestrator-e2e.test.js`, `tests/owner-tree.test.js`, `tests/stop-tree.test.js`, `tests/reviews-scope.test.js`, `tests/reviews-rewind.test.js`, `tests/mcp-server.test.js`, `tests/endpoints.test.js`, `tests/endpoints-quick-race.test.js`, `tests/credential-lock.test.js`, `tests/harness-models.test.js`, `tests/harness-probe.test.js`, `tests/harness-settings.test.js`, `tests/files-network.test.js`, `tests/projects.test.js`, `tests/project-settings.test.js`, `tests/git.test.js`, `tests/teams.test.js`, `tests/storage.test.js`, `tests/music.test.js`, `tests/search-settings.test.js`, `tests/model-pins.test.js`, `tests/assistant-route.test.js`, `docs/agents/architecture/LIVE.md`, `docs/agents/CHANGELOG.md`.
+
+## The owner's decisions (2026-12-12)
+
+- Design A: pair from a trusted terminal.
+- A tab's owner credential lasts 12 hours at most. A reload, a closed tab, a bridge stop or a project change that replaces the bridge ends it sooner.
+- Unattended starts and candidates stay view only. Neither asks for a pairing value.
+- Port 5173 stays view only. There is no dev-origin pairing flag.
+- Only the owner may pass a custom `checkCommand` or start a lane in Bypass. Orchestrators and subs use the project's saved check and the modes below Bypass.
+- Run views, tree paths, project names and key slot names stay readable on loopback for now. Read privacy is not planned.
+
+## The contract between the bridge and the page
+
+- `POST /api/owner/pair` with JSON `{ "value": "<pairing value>" }`, only from the bridge's own viewer origin. It answers `200 { "credential": "<random>", "expiresAt": "<ISO time>" }`, `401 { "error": "Pairing failed." }` for a wrong value, `409 { "error": "Pairing is off for this room." }` when the launcher took no value, and `429` after too many attempts. Every answer carries `Cache-Control: no-store`.
+- `GET /api/owner/status` answers `{ "pairing": true|false }`, telling the page whether an unlock control can work. It never says whether a credential is valid.
+- Owner requests carry `X-MachineRoom-Owner: <credential>`. A route that needs the owner and gets no valid credential answers `401 { "error": "Unlock the room to do this.", "owner": true }`, so the page can show its lock.
+- The pairing value is between 16 and 256 characters. At most 8 live credentials; the oldest goes first.
