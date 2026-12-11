@@ -319,6 +319,21 @@ describe('a restricted sub and an out-of-scope lane merge', { timeout: SLOW_TEST
     expect(delivered[0].text).toContain('Scout')
   })
 
+  it('warns again for an older head after newer refused heads', async () => {
+    const { repo, worktree, head, baseHead } = makeRepo()
+    const { merge, delivered } = scopeApi(repo, worktree, { baseHead })
+    await merge()
+    await merge()
+    for (let index = 0; index < 3; index += 1) {
+      git(worktree, ['commit', '--allow-empty', '-m', 'new head'])
+      await merge()
+      await merge()
+    }
+    git(worktree, ['reset', '--hard', head])
+    await merge()
+    expect(delivered).toHaveLength(5)
+  })
+
   it('answers 409 when the changed-file read fails', async () => {
     const { repo, worktree, head, baseHead } = makeRepo()
     const failingScopeRead = async (cwd, args, options) => {

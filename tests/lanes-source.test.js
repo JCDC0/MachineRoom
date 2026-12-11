@@ -908,6 +908,34 @@ describe('the V5 audit fixes in the lane source', () => {
     expect(frames.some((frame) => frame.payload?.runId === 'run-opencode-elsewhere-20261024-140000')).toBe(false)
   }, 60000)
 
+  it('evicts old checkout results and looks them up again', async () => {
+    const base = tempDir()
+    const runs = join(base, 'runs')
+    const main = join(base, 'project')
+    mkdirSync(runs, { recursive: true })
+    const projects = Array.from({ length: 1025 }, (_, index) => join(base, 'checkout-' + index))
+    for (let index = 0; index < projects.length; index += 1) {
+      const log = 'opencode-cap-' + String(index).padStart(4, '0') + '-20261024-140001'
+      writeFileSync(join(runs, log + '.meta.json'), JSON.stringify({ project: projects[index] }))
+      writeFileSync(join(runs, log + '.log'), '')
+    }
+    const calls = []
+    const source = createLanesSource({
+      folder: runs, projectRoot: main, repoRoot: main,
+      lanes: lanesFor({ opencode: main }), scanMs: 20,
+      mainCheckoutOf: (folder) => { calls.push(folder); return folder === main ? main : join(base, 'other') },
+      watchFolder: () => ({ on() {}, close() {} }),
+    })
+    cleanups.push(() => source.stop())
+    source.start()
+    expect(calls.filter((folder) => folder === projects[0])).toHaveLength(1)
+    const log = 'opencode-again-20261024-140002'
+    writeFileSync(join(runs, log + '.meta.json'), JSON.stringify({ project: projects[0] }))
+    writeFileSync(join(runs, log + '.log'), '')
+    await waitFor(() => calls.filter((folder) => folder === projects[0]).length === 2, { what: 'evicted checkout recheck' })
+    expect(calls.filter((folder) => folder === projects[0])).toHaveLength(2)
+  }, 60000)
+
   it('retries a failed checkout lookup on the next scan', async () => {
     const base = tempDir()
     const runs = join(base, 'runs')
