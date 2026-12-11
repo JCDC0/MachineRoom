@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { emitKeypressEvents } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { ALL_CHECKS_PASSED, NEXT_STEP, checksPassedLine, openBrowser, runDoctorWithProject, upBlock } from '../server/doctor.js'
-import { createBridge } from '../server/index.js'
+import { createBridge, VITE_PORT } from '../server/index.js'
+import { createPairingVerifier, PAIRING_VALUE_MAX, PAIRING_VALUE_MIN } from '../server/owner-auth.js'
 
 const USAGE = [
   'Usage: machine-room [options]',
@@ -129,7 +131,66 @@ function sessionsOption(options) {
   return options.sessions === true ? true : undefined
 }
 
+function readPairingVerifier() {
+  const { stdin: input, stdout: output } = process
+  if (!input.isTTY || !output.isTTY) return undefined
+
+  return new Promise((done) => {
+    const prompt = 'Pairing value for owner controls (Enter to skip): '
+    const characters = []
+    let overflow = 0
+    const wasRaw = input.isRaw
+
+    function finish(verifier) {
+      characters.length = 0
+      input.off('keypress', onKey)
+      input.off('end', finish)
+      input.setRawMode(wasRaw)
+      input.pause()
+      done(verifier)
+    }
+
+    function onKey(character, key) {
+      if (key.ctrl && (key.name === 'c' || key.name === 'd')) {
+        output.write('\n')
+        finish()
+        if (key.name === 'c') process.exit(130)
+      } else if (key.name === 'return' || key.name === 'enter') {
+        output.write('\n')
+        const verifier = overflow ? undefined : createPairingVerifier(characters.join(''))
+        if (verifier || characters.length === 0) {
+          finish(verifier)
+          return
+        }
+        characters.length = 0
+        overflow = 0
+        output.write(`Use ${PAIRING_VALUE_MIN} to ${PAIRING_VALUE_MAX} characters.\n${prompt}`)
+      } else if (key.name === 'backspace') {
+        if (overflow) overflow -= 1
+        else if (characters.length) {
+          characters.pop()
+          output.write('\b \b')
+        }
+      } else if (character && !key.ctrl && !key.meta && /^[^\p{Cc}\p{Cs}]$/u.test(character)) {
+        if (characters.length >= PAIRING_VALUE_MAX) overflow += 1
+        else {
+          characters.push(character)
+          output.write('*')
+        }
+      }
+    }
+
+    input.setRawMode(true)
+    emitKeypressEvents(input)
+    input.on('keypress', onKey)
+    input.once('end', finish)
+    output.write(prompt)
+    input.resume()
+  })
+}
+
 async function startRoom(options, dist, { block = false } = {}) {
+  const verifyPairing = Number(options.port ?? process.env.PORT) === VITE_PORT ? undefined : await readPairingVerifier()
   let bridge
   let info
   let currentRoot = options.projectRoot
@@ -143,6 +204,7 @@ async function startRoom(options, dist, { block = false } = {}) {
       staticDir: dist,
       lanesSource: options.lanes === true,
       sessionsSource: sessionsOption(options),
+      verifyPairing,
       initialTree,
       onOpenProject,
     })

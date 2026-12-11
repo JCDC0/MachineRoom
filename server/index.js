@@ -32,6 +32,7 @@ import { createMcpApi } from './mcp.js'
 import { createMusicApi } from './music.js'
 import { createNetworkApi } from './network.js'
 import { createOrchestrators } from './orchestrators.js'
+import { createOwnerAuth, OWNER_HEADER } from './owner-auth.js'
 import { createPlansApi } from './plans.js'
 import { createPolicyApi } from './policy.js'
 import { createProjectsApi } from './projects.js'
@@ -46,8 +47,9 @@ import { createStaticHandler } from './static.js'
 
 const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):(\d+)$/
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i
-const VITE_PORT = 5173
+export const VITE_PORT = 5173
 const BODY_LIMIT = 64 * 1024
+const PAIR_BODY_LIMIT = 4 * 1024
 const SOCKET_DRAIN_MS = 2000
 const GIT_NO_FSMONITOR = ['-c', 'core.fsmonitor=false']
 
@@ -763,6 +765,10 @@ export function createBridge(options = {}) {
   }
   const sendJson = createSendJson(isAllowed)
   const readJsonBody = createReadJsonBody(sendJson)
+  const ownerAuth = createOwnerAuth({
+    verifyPairing: options.staticDir && port !== VITE_PORT ? options.verifyPairing : undefined,
+    now,
+  })
   let orchestrators = null
   let activeLanes = null
 
@@ -2113,6 +2119,10 @@ export function createBridge(options = {}) {
   }
 
   async function handleRequest(req, res) {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (url.pathname === '/api/owner/pair' || url.pathname === '/api/owner/status') {
+      res.setHeader('Cache-Control', 'no-store')
+    }
     if (!isAllowedHost(req.headers.host)) {
       res.writeHead(403)
       res.end()
@@ -2123,17 +2133,38 @@ export function createBridge(options = {}) {
       res.end()
       return
     }
+    const ownOrigin = req.headers.origin === `http://${req.headers.host}` &&
+      localOrigin(req.headers.origin)?.port === servingPort
     if (req.method === 'OPTIONS') {
+      const allowedHeaders = ['Last-Event-ID', 'Content-Type', 'X-MachineRoom-Orchestrator']
+      if (options.staticDir && ownOrigin && servingPort !== VITE_PORT) allowedHeaders.push(OWNER_HEADER)
       res.writeHead(204, {
         ...corsHeaders(req, isAllowed),
         'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS',
-        'Access-Control-Allow-Headers': 'Last-Event-ID, Content-Type, X-MachineRoom-Orchestrator',
+        'Access-Control-Allow-Headers': allowedHeaders.join(', '),
       })
       res.end()
       return
     }
 
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (req.method === 'GET' && url.pathname === '/api/owner/status') {
+      sendJson(req, res, 200, { pairing: ownerAuth.pairingEnabled() })
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/owner/pair') {
+      if (!ownOrigin) {
+        res.writeHead(403)
+        res.end()
+        return
+      }
+      const body = ownerAuth.pairingEnabled() ? await readJsonBody(req, res, PAIR_BODY_LIMIT) : {}
+      if (body) {
+        const result = ownerAuth.pair(body.value)
+        sendJson(req, res, result.status, result.body)
+      }
+      return
+    }
+
     if (await briefs.handle(req, res, url)) return
     if (await harnessModelsApi.handle(req, res, url)) return
     if (await agentsConfig.handle(req, res, url)) return
@@ -2409,6 +2440,7 @@ export function createBridge(options = {}) {
 
   async function stopBridge() {
     stopped = true
+    ownerAuth.stop()
     mcp.stop()
     if (maskTimer) {
       clearTimeout(maskTimer)
@@ -2452,7 +2484,7 @@ export function createBridge(options = {}) {
     })
   }
 
-  return { server, start, stop, orchestrators: () => orchestrators }
+  return { server, start, stop, resolveOwner: ownerAuth.resolveOwner, orchestrators: () => orchestrators }
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href

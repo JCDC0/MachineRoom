@@ -267,11 +267,12 @@ function candidateLine(plan, state) {
 }
 
 function startCandidate({ plan, options, env, stdio }) {
+  const output = Array.isArray(stdio) ? stdio.slice(1) : [stdio, stdio]
   return spawn(process.execPath, candidateArgs(plan, options), {
     cwd: plan.worktree,
     env,
     windowsHide: true,
-    stdio,
+    stdio: ['ignore', ...output],
   })
 }
 

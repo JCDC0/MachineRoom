@@ -265,7 +265,7 @@ describe('machine-room bin', () => {
     expect(output).toContain('Build the viewer first with npm run build.')
   }, 15000)
 
-  it('serves the API and the viewer on one port', async () => {
+  it('serves the API and viewer on one port without prompting on a non-terminal start', async () => {
     const { base, dist } = makeDist()
     const child = spawn(process.execPath, [BIN, '--dist', dist, '--root', base, '--port', '0', '--lanes'], {
       env: childEnv(base),
@@ -274,6 +274,8 @@ describe('machine-room bin', () => {
     cleanups.push(() => {
       if (child.exitCode === null && child.signalCode === null) child.kill()
     })
+    let output = ''
+    child.stdout.on('data', (chunk) => { output += chunk })
     const line = await waitForStartLine(child)
     const openUrl = line.replace(/^machine-room: open /, '')
     const url = new URL(openUrl).origin
@@ -282,6 +284,9 @@ describe('machine-room bin', () => {
     const health = await fetch(`${url}/api/health`)
     expect(health.status).toBe(200)
     expect(await health.json()).toMatchObject({ ok: true, lanes: true, sessions: false })
+    const status = await fetch(`${url}/api/owner/status`)
+    expect(await status.json()).toEqual({ pairing: false })
+    expect(output).not.toContain('Pairing value for owner controls')
 
     const viewer = await fetch(openUrl)
     expect(viewer.status).toBe(200)
@@ -315,35 +320,64 @@ describe('machine-room bin', () => {
     await waitForExit(first)
   }, 20000)
 
-  it('restarts on the same port with the new root when a project is opened', async () => {
+  it('keeps the masked pairing verifier through a project change and a failed restart', async () => {
     const { base, dist } = makeDist()
     const newProject = makeTempDir('machine-room-new-project-')
     cleanups.push(() => rmSync(newProject, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+    const failedProject = makeTempDir('machine-room-failed-project-')
+    cleanups.push(() => rmSync(failedProject, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
 
-    const child = spawn(process.execPath, [BIN, '--dist', dist, '--root', base, '--port', '0', '--lanes'], {
+    const terminal = [
+      "import { Server } from 'node:net'",
+      "import { pathToFileURL } from 'node:url'",
+      'process.stdin.isTTY = process.stdout.isTTY = true',
+      'process.stdin.setRawMode = (raw) => { process.stdin.isRaw = raw }',
+      'process.stdin.isRaw = false',
+      'const listen = Server.prototype.listen',
+      'let starts = 0',
+      'Server.prototype.listen = function (...args) {',
+      '  if (++starts !== 3) return listen.apply(this, args)',
+      "  queueMicrotask(() => this.emit('error', new Error('Test listen failure.')))",
+      '  return this',
+      '}',
+      'await import(pathToFileURL(process.argv[1]))',
+    ].join('\n')
+    const child = spawn(process.execPath, [
+      '--input-type=module', '-e', terminal, BIN, '--dist', dist, '--root', base, '--port', '0', '--lanes',
+    ], {
       env: childEnv(base),
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
-    cleanups.push(() => {
+    cleanups.push(async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill()
+      await waitForExit(child)
+    })
+    const prompt = 'Pairing value for owner controls (Enter to skip): '
+    const value = ['project', 'switch', 'pairing', 'test'].join('-')
+    let output = ''
+    child.stdout.on('data', (chunk) => {
+      output += chunk
+      if (!child.stdin.writableEnded && output.includes(prompt)) {
+        child.stdin.end(`${value}x\x7f\r`)
+      }
     })
     const line = await waitForStartLine(child)
     const openUrl = line.replace(/^machine-room: open /, '')
     const url = new URL(openUrl).origin
+    expect(output.includes(value)).toBe(false)
+    expect(output).toContain('*'.repeat(value.length + 1))
 
-    let movedOutput = ''
-    child.stdout.on('data', (chunk) => {
-      movedOutput += chunk
+    const post = (path, body) => fetch(`${url}${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', Origin: url }, body: JSON.stringify(body),
     })
+    async function pair() {
+      const response = await post('/api/owner/pair', { value })
+      expect(response.status).toBe(200)
+      return (await response.json()).credential
+    }
+    const first = await pair()
 
-    const response = await fetch(`${url}/api/projects/open`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        Origin: url,
-      },
-      body: JSON.stringify({ path: newProject, confirmed: true }),
-    })
+    const response = await post('/api/projects/open', { path: newProject, confirmed: true })
     expect(response.status).toBe(200)
     const answer = await response.json()
     expect(answer).toEqual({ ok: true, restarting: true, path: resolve(newProject) })
@@ -352,20 +386,18 @@ describe('machine-room bin', () => {
       const deadline = Date.now() + 10000
       const check = () => {
         if (
-          movedOutput.includes(`MachineRoom moved to ${resolve(newProject)}.`) &&
-          movedOutput.includes(`machine-room: open ${url}/?live&bridge=${url}`)
+          output.includes(`MachineRoom moved to ${resolve(newProject)}.`) &&
+          output.split(`machine-room: open ${openUrl}`).length === 3
         ) {
           resolveWait()
         } else if (Date.now() > deadline) {
-          rejectWait(new Error(`Timed out waiting for MachineRoom moved to. Output: ${movedOutput}`))
+          rejectWait(new Error('Timed out waiting for the room to move'))
         } else {
           setTimeout(check, 50)
         }
       }
       check()
     })
-    expect(movedOutput).toContain(`MachineRoom moved to ${resolve(newProject)}.`)
-    expect(movedOutput).toContain(`machine-room: open ${url}/?live&bridge=${url}`)
 
     await new Promise((resolveWait, rejectWait) => {
       const deadline = Date.now() + 10000
@@ -388,6 +420,25 @@ describe('machine-room bin', () => {
       }
       check()
     })
+
+    const second = await pair()
+    expect(first === second).toBe(false)
+    const failed = await post('/api/projects/open', { path: failedProject, confirmed: true })
+    expect(failed.status).toBe(200)
+    await failed.json()
+    await new Promise((resolveWait, rejectWait) => {
+      const deadline = Date.now() + 10000
+      const check = () => {
+        if (output.includes(`MachineRoom stayed on ${resolve(newProject)}.`)) resolveWait()
+        else if (Date.now() > deadline) rejectWait(new Error('Timed out waiting for the room to restart'))
+        else setTimeout(check, 50)
+      }
+      check()
+    })
+    const third = await pair()
+    expect(new Set([first, second, third]).size).toBe(3)
+    expect(output.split(prompt).length).toBe(2)
+    for (const secret of [value, first, second, third]) expect(output.includes(secret)).toBe(false)
 
     child.kill()
     await waitForExit(child)
