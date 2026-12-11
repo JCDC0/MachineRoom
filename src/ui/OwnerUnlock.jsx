@@ -37,10 +37,10 @@ export default function OwnerUnlock({ client }) {
   if (!pairing) return null
   return (
     <section className="owner-unlock" aria-label="Owner controls">
-      <span className="mono" role="status">Owner controls: {unlocked ? 'Unlocked' : 'Locked'}</span>
+      <span className="mr-side-field-label mono" role="status">Owner controls: {unlocked ? 'Unlocked' : 'Locked'}</span>
       {!unlocked && <form onSubmit={submit}>
         <label>Pairing value <input type="password" autoComplete="off" minLength={16} maxLength={256} value={value} onChange={(event) => setValue(event.target.value)} required /></label>
-        <button type="submit" disabled={busy}>Unlock</button>
+        <button className="hud-settings-switch" type="submit" disabled={busy}>Unlock</button>
       </form>}
       {error && <p role="alert">{error}</p>}
     </section>

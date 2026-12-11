@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useOwnerRead } from './ModelRefresh.jsx'
 import { useDialogFocus } from './dialogFocus.js'
 
 const MCP_TRANSPORTS = ['stdio', 'http']
@@ -201,6 +202,7 @@ export default function McpSettings({
   initialDraft = null,
   initialTester = null,
 }) {
+  const ownerReady = useOwnerRead(client)
   const supported = typeof client?.mcpServers === 'function'
   const [servers, setServers] = useState(() => mcpServerList(initialServers))
   const [loading, setLoading] = useState(() => supported && !Array.isArray(initialServers))
@@ -255,7 +257,7 @@ export default function McpSettings({
   }
 
   useEffect(() => {
-    if (typeof client?.mcpServers !== 'function') return undefined
+    if (!ownerReady || typeof client?.mcpServers !== 'function') return undefined
     let active = true
     setLoading(true)
     Promise.resolve()
@@ -274,7 +276,7 @@ export default function McpSettings({
     return () => {
       active = false
     }
-  }, [client])
+  }, [client, ownerReady])
 
   function edit(patch) {
     setDraft((current) => ({ ...current, ...patch }))
@@ -343,6 +345,7 @@ export default function McpSettings({
   }
 
   async function refreshTools() {
+    if (!ownerReady) return
     if (typeof client?.mcpTools !== 'function') {
       setTools([])
       setToolErrors([MCP_UNAVAILABLE])
@@ -402,6 +405,9 @@ export default function McpSettings({
   return (
     <section className="hud-settings-section mr-mcp" aria-labelledby="mr-mcp-title">
       <h3 id="mr-mcp-title" className="hud-settings-section-title">MCP tools</h3>
+
+      {!ownerReady && <p className="mr-mcp-state mono">Unlock owner controls to see this.</p>}
+      {ownerReady && <>
 
       <div className="mr-mcp-group">
         <h4 className="mr-mcp-subtitle">Servers</h4>
@@ -676,6 +682,7 @@ export default function McpSettings({
           </div>
         </div>
       )}
+      </>}
     </section>
   )
 }

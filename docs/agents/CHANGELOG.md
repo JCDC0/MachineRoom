@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Place owner unlock inside Settings and hold private discovery and previews until unlocked (P986c).
 - Add an in-memory owner unlock control to settings and the project launcher (P986).
 
 - Bound checkout lookups and scope warnings, and discard retired conversation compaction cutoffs (P984b).

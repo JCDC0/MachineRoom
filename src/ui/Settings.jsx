@@ -41,7 +41,7 @@ function savedTab() {
   return SETTINGS_TABS.some((tab) => tab.key === key) ? key : SETTINGS_TABS[0].key
 }
 
-export default function Settings({ open = true, effects, onChange, onSettingsChange, onClose, client = null, project = '', focusDirectApi = false, onDirectApiFocused }) {
+export default function Settings({ open = true, effects, onChange, onSettingsChange, onClose, client = null, project = '', focusDirectApi = false, onDirectApiFocused, children }) {
   const current = effectSettings(effects)
   const [soundState, setSoundState] = useState(() => loadSoundSettings(store()))
   const [recordDraft, setRecordDraft] = useState(() => String(loadSettings(store()).recordMinutes))
@@ -138,6 +138,7 @@ export default function Settings({ open = true, effects, onChange, onSettingsCha
           Close
         </button>
       </header>
+      {children}
 
       <label className="hud-settings-section">
         <span>Section</span>
