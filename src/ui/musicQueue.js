@@ -1,3 +1,4 @@
+import { ownerSession } from '../control/ownerSession.js'
 import { readStorage, store, writeStorage } from '../storage.js'
 import { loadSettings } from './settings.js'
 import { sound } from './sound.js'
@@ -436,7 +437,7 @@ export async function openMusicFolder() {
   publish({ openError: '' })
   const base = state.list.base || musicBases()[0] || ''
   try {
-    const response = await fetch(`${base}/api/music/open`, {
+    const response = await ownerSession.request(base, '/api/music/open', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ confirmed: true }),

@@ -1,3 +1,4 @@
+import OwnerUnlock from './OwnerUnlock.jsx'
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Switch } from './controls.jsx'
 import { name } from './brand.js'
@@ -173,6 +174,9 @@ export default function Hud({
   const [menuOpen, setMenuOpen] = useState(false)
   const [sessionsOpen, setSessionsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  useEffect(() => client?.ownerSession?.subscribe(() => {
+    if (client.ownerSession.ownerRequired()) setSettingsOpen(true)
+  }), [client])
   const [settingsDirectApi, setSettingsDirectApi] = useState(false)
   const clearSettingsDirectApi = useCallback(() => setSettingsDirectApi(false), [])
   const [controlOpen, setControlOpen] = useState(() => Boolean(controlTarget?.nonce != null))
@@ -1092,6 +1096,7 @@ export default function Hud({
         <div className="hud-dock-side">
           {settingsOpen && (
             <PanelBoundary label="Settings">
+            <OwnerUnlock client={client} />
             <Settings
               effects={effects}
               onChange={onSettingsChange}
@@ -1149,6 +1154,7 @@ export default function Hud({
       {wide && settingsOpen && (
         <div className="hud-dropdown is-settings">
           <PanelBoundary label="Settings">
+            <OwnerUnlock client={client} />
             <Settings
             effects={effects}
             onChange={onSettingsChange}

@@ -1,3 +1,5 @@
+import { ownerSession } from './ownerSession.js'
+
 export const STREAM_START = 1000
 export const STREAM_LIMIT = 15000
 export const REQUEST_TIMEOUT_MS = 30000
@@ -33,6 +35,7 @@ export function createClient({
   clearTimer = clearTimeout,
 } = {}) {
   const base = String(baseUrl ?? '').replace(/\/+$/, '')
+  ownerSession.select(base)
   const listeners = new Set()
   let source = null
   let timer = null
@@ -49,12 +52,12 @@ export function createClient({
     try {
       let response
       try {
-        response = await fetchImpl(`${base}${path}`, {
+        response = await ownerSession.request(base, path, {
           method,
           headers: body === undefined ? undefined : { 'content-type': 'application/json' },
           body: body === undefined ? undefined : JSON.stringify(body),
           signal: controller.signal,
-        })
+        }, fetchImpl)
       } catch {
         if (expired) throw timeoutError(timeoutMs)
         throw new Error('The bridge is not reachable.')
@@ -162,6 +165,9 @@ export function createClient({
   }
 
   return {
+    ownerSession,
+    ownerStatus: () => ownerSession.status(base, fetchImpl),
+    pairOwner: (value) => ownerSession.pair(base, value, fetchImpl),
     agents: () => request('GET', '/api/control/agents'),
 
     issues: ({ status } = {}) => {
