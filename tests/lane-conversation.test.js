@@ -6,7 +6,7 @@ import Hud from '../src/ui/Hud.jsx'
 import { createClient } from '../src/control/client.js'
 import { conversationFromLog } from '../src/model/conversation.js'
 import { LIVE_LOG_LIMIT, appendLiveLog } from '../src/model/log.js'
-import LaneConversation from '../src/ui/LaneConversation.jsx'
+import LaneConversation, { trimSentMessages } from '../src/ui/LaneConversation.jsx'
 import {
   LANE_READ_GAP_MS,
   foldPrompt,
@@ -62,6 +62,16 @@ async function mount(root, props) {
 }
 
 describe('lane conversation helpers', () => {
+  it('keeps the newest 200 sent messages while protecting the selected run', () => {
+    const selection = { lane: 'opencode', startedAt: STARTED }
+    const messages = Array.from({ length: 205 }, (_, index) => ({
+      id: index, lane: index < 3 ? 'opencode' : 'other', startedAt: STARTED,
+    }))
+    const kept = trimSentMessages(messages, selection)
+    expect(kept).toHaveLength(200)
+    expect(kept.map((item) => item.id)).toEqual([0, 1, 2, ...Array.from({ length: 197 }, (_, index) => index + 8)])
+    expect(trimSentMessages(messages.slice(0, 201).map((item) => ({ ...item, lane: 'opencode' })), selection)).toHaveLength(201)
+  })
   it('keeps the lane runs, including a live run with no record', () => {
     const recent = Array.from({ length: 12 }, (_, index) => ({
       lane: 'opencode',
@@ -965,6 +975,45 @@ describe('the lane conversation view', () => {
         expect(container.querySelector('select[aria-label="To"]')).toBeNull()
         expect(container.querySelector('select[aria-label="Run"]')).not.toBeNull()
       })
+    }
+  })
+
+  it('refreshes a running conversation only when a replay gains a log entry', async () => {
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      const calls = []
+      const client = makeClient({ running: true, calls, entries: [] })
+      const first = { at: 100, time: 100, text: 'first' }
+      const second = { at: 200, time: 200, text: 'second' }
+      const props = {
+        snapshot: { agents: LANES, status: 'live', position: 100 },
+        project: 'MachineRoom', client, mode: 'replay',
+        liveRuns: [{ lane: 'opencode', startedAt: STARTED }], speeds: [1],
+      }
+      await withDom(async ({ dom, root }) => {
+        dom.window.innerWidth = 900
+        dom.window.localStorage.setItem('machineroom.guide', '1')
+        await act(async () => root.render(createElement(Hud, { ...props, log: [first] })))
+        await act(async () => dom.window.dispatchEvent(
+          new dom.window.CustomEvent('machineroom:open-chat', { detail: { lane: 'opencode' } })
+        ))
+        await settle(15)
+        expect(calls).toHaveLength(1)
+        now += LANE_READ_GAP_MS
+        await act(async () => root.render(createElement(Hud, { ...props, log: [first] })))
+        await settle(15)
+        expect(calls).toHaveLength(1)
+        await act(async () => root.render(createElement(Hud, { ...props, log: [first, second] })))
+        await settle(15)
+        expect(calls).toHaveLength(2)
+        now += LANE_READ_GAP_MS
+        await act(async () => root.render(createElement(Hud, { ...props, log: [first] })))
+        await settle(15)
+        expect(calls).toHaveLength(2)
+      })
+    } finally {
+      vi.restoreAllMocks()
     }
   })
 

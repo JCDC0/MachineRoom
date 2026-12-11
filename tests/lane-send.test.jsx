@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { act, createElement } from 'react'
+import { act, createElement, useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { processAlive } from '../scripts/lane-lock.mjs'
 import { createBridge } from '../server/index.js'
@@ -12,7 +12,7 @@ import { saveHarnessSettings } from '../server/harness-settings.js'
 import { chatFileFor } from '../server/orchestrator.js'
 import { gitPath } from '../server/programPath.js'
 import * as runsModule from '../server/runs.js'
-import LaneConversation from '../src/ui/LaneConversation.jsx'
+import LaneConversation, { LaneSentMessagesContext } from '../src/ui/LaneConversation.jsx'
 import { runClock } from '../src/ui/laneConversation.js'
 import { getJson, readJsonLines, waitFor as waitForRaw } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
@@ -624,7 +624,7 @@ describe('LaneConversation message box and status updates', () => {
       let live = true
       const sentCalls = []
       const statusCalls = []
-      const statuses = ['queued', 'fetched', 'fetched', 'prompted']
+      const statuses = ['queued', 'queued', 'queued', 'prompted']
       const listeners = new Set()
       const client = {
         runs: async () => ({
@@ -690,7 +690,7 @@ describe('LaneConversation message box and status updates', () => {
         })
         await settle(10)
         expect(statusCalls).toHaveLength(2)
-        expect(container.textContent).toContain('Read by the runner')
+        expect(container.textContent).toContain('Queued')
         expect(container.textContent).not.toMatch(/model\s+(read|acted)/i)
 
         await act(async () => {
@@ -719,6 +719,68 @@ describe('LaneConversation message box and status updates', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it.each(['fetched', 'prompted'])('does not poll a message again after %s', async (status) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      const laneMessageStatus = vi.fn(async (id) => ({ id, status }))
+      const client = {
+        runs: async () => ({ running: [{ lane: 'opencode', startedAt: STARTED, running: true }], recent: [] }),
+        runConversation: async () => ({ lane: 'opencode', startedAt: STARTED, running: true, entries: [] }),
+        sendLaneMessage: async () => ({ id: 'settled' }),
+        laneMessageStatus,
+        subscribe: () => () => {},
+      }
+      await withDom(async ({ container, root }) => {
+        await act(async () => root.render(createElement(LaneConversation, {
+          client, lane: 'opencode', lanes: LANES, initialStartedAt: STARTED,
+        })))
+        await settle(15)
+        await type(root, container.querySelector('textarea'), 'Hello')
+        await act(async () => container.querySelector('.mr-composer-box').dispatchEvent({ type: 'submit', bubbles: true, cancelable: true }))
+        await settle(10)
+        expect(laneMessageStatus).toHaveBeenCalledTimes(1)
+        await act(async () => vi.advanceTimersByTime(10000))
+        await settle(10)
+        expect(laneMessageStatus).toHaveBeenCalledTimes(1)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('trims the shared list on send and keeps the selected run', async () => {
+    const initial = Array.from({ length: 200 }, (_, index) => ({
+      id: `old-${index}`, lane: index < 2 ? 'opencode' : 'other', startedAt: STARTED, text: `old ${index}`,
+    }))
+    const client = {
+      runs: async () => ({ running: [{ lane: 'opencode', startedAt: STARTED, running: true }], recent: [] }),
+      runConversation: async () => ({ lane: 'opencode', startedAt: STARTED, running: true, entries: [] }),
+      sendLaneMessage: async () => ({ id: 'new' }),
+      subscribe: () => () => {},
+    }
+    function TestPage() {
+      const state = useState(initial)
+      const selection = useRef(null)
+      return createElement(LaneSentMessagesContext.Provider, { value: [...state, selection] },
+        createElement('output', { 'data-ids': state[0].map((item) => item.id).join(',') }, String(state[0].length)),
+        createElement(LaneConversation, { client, lane: 'opencode', lanes: LANES, initialStartedAt: STARTED }))
+    }
+    await withDom(async ({ container, root }) => {
+      await act(async () => root.render(createElement(TestPage)))
+      await settle(15)
+      await type(root, container.querySelector('textarea'), 'New message')
+      await act(async () => container.querySelector('.mr-composer-box').dispatchEvent({ type: 'submit', bubbles: true, cancelable: true }))
+      await settle(10)
+      const output = container.querySelector('output')
+      const ids = output.getAttribute('data-ids').split(',')
+      expect(output.textContent).toBe('200')
+      expect(ids).toContain('old-0')
+      expect(ids).toContain('old-1')
+      expect(ids).not.toContain('old-2')
+      expect(ids.at(-1)).toBe('new')
+    })
   })
 
   it.each([

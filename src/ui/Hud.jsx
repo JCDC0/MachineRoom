@@ -181,7 +181,18 @@ export default function Hud({
   const [chatTab, setChatTab] = useState('orchestrator')
   const [chatLane, setChatLane] = useState('')
   const [laneChat, setLaneChat] = useState(null)
-  const laneSentMessages = useState([])
+  const laneSentState = useState([])
+  const laneSentSelection = useRef(null)
+  const laneSentMessages = [...laneSentState, laneSentSelection]
+  const logRevision = useRef({ mode, newest: log.at(-1), value: 0 })
+  const newestLog = log.at(-1)
+  if (logRevision.current.mode !== mode) {
+    logRevision.current = { mode, newest: newestLog, value: logRevision.current.value }
+  } else if (newestLog !== logRevision.current.newest) {
+    const previous = logRevision.current.newest
+    if (newestLog && (mode !== 'replay' || !previous || newestLog.at >= previous.at)) logRevision.current.value += 1
+    logRevision.current.newest = newestLog
+  }
   const lanesData = useChatLanes(client) ?? EMPTY
   const [separateWorktree, setSeparateWorktree] = useState(true)
   const [orchestratorList, setOrchestratorList] = useState([])
@@ -770,7 +781,7 @@ export default function Hud({
         initialStartedAt={laneChat.startedAt}
         requestKey={laneChat.nonce}
         inline={inline}
-        tick={log}
+        tick={logRevision.current.value}
         recipientOptions={canStartLane ? availableLanes : null}
         recipients={canStartLane ? subs : []}
         onRecipientChange={canStartLane ? changeLaneRecipient : undefined}
@@ -1216,7 +1227,7 @@ export default function Hud({
                 lanes={lanesData}
                 agentColors={chatColors}
                 liveRuns={liveRuns ?? []}
-                tick={log}
+                tick={logRevision.current.value}
                 orchestrators={orchestratorList}
                 selected={chatTab}
                 onSelect={setChatTab}
@@ -1389,7 +1400,7 @@ export default function Hud({
           lanes={lanesData}
           agentColors={chatColors}
           liveRuns={liveRuns ?? []}
-          tick={log}
+          tick={logRevision.current.value}
           orchestrators={orchestratorList}
           selected={chatTab}
           onSelect={setChatTab}
