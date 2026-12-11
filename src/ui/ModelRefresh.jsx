@@ -6,6 +6,26 @@ import {
   modelChoiceText,
 } from './modelRefresh.js'
 
+export function useOwnerRead(client) {
+  const [state, setState] = useState(() => ({ client, pairing: client?.ownerSession && typeof client?.ownerStatus === 'function' ? null : false }))
+  const [, update] = useState(0)
+  useEffect(() => {
+    let active = true
+    setState({ client, pairing: null })
+    const unsubscribe = client?.ownerSession?.subscribe(() => update((n) => n + 1))
+    if (typeof client?.ownerStatus !== 'function' || !client?.ownerSession) {
+      setState({ client, pairing: false })
+    } else {
+      client.ownerStatus().then((status) => {
+        if (active) setState({ client, pairing: status?.pairing === true })
+      }).catch(() => { if (active) setState({ client, pairing: true }) })
+    }
+    return () => { active = false; unsubscribe?.() }
+  }, [client])
+  const pairing = state.client === client ? state.pairing : null
+  return pairing === false || (pairing === true && client?.ownerSession?.unlocked() === true)
+}
+
 function ModelRefreshIcon() {
   return (
     <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
@@ -51,6 +71,7 @@ export function useHarnessModels({
   fallback = [],
   value = '',
 }) {
+  const ownerReady = useOwnerRead(client)
   const key = typeof harness === 'string' ? harness.trim() : ''
   const available = key !== '' && typeof client?.harnessModels === 'function'
   const [live, setLive] = useState(null)
@@ -60,7 +81,7 @@ export function useHarnessModels({
 
   const read = useCallback(
     async (refresh) => {
-      if (!available) return null
+      if (!available || !ownerReady) return null
       const ticket = requestRef.current + 1
       requestRef.current = ticket
       setLoading(true)
@@ -72,7 +93,7 @@ export function useHarnessModels({
       setError(answer.error)
       return answer
     },
-    [available, client, key]
+    [available, client, key, ownerReady]
   )
 
   useEffect(() => {
@@ -81,7 +102,7 @@ export function useHarnessModels({
   }, [client, key])
 
   useEffect(() => {
-    if (!open || !available) {
+    if (!open || !available || !ownerReady) {
       requestRef.current += 1
       setLoading(false)
       return undefined
@@ -90,15 +111,15 @@ export function useHarnessModels({
     return () => {
       requestRef.current += 1
     }
-  }, [available, open, read])
+  }, [available, open, read, ownerReady])
 
   const refresh = useCallback(() => read(true), [read])
 
   return {
     choices: mergeModelChoices(live ?? fallback, value),
-    error,
+    error: ownerReady ? error : 'Unlock owner controls to see this.',
     loading,
-    canRefresh: available,
+    canRefresh: available && ownerReady,
     refresh,
     live,
   }
