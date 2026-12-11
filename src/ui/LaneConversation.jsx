@@ -19,6 +19,8 @@ import {
 } from './laneConversation.js'
 
 const STATUS_REFRESH_MS = 5000
+const FINAL_MESSAGE_STATUSES = new Set(['fetched', 'prompted'])
+const SENT_MESSAGE_LIMIT = 200
 const START_SELECT_TIMEOUT_MS = 10000
 const MAX_MESSAGE_CHARS = 8000
 const GENERIC_RESULT_TEXTS = new Set(['The run ended.', 'The run failed.'])
@@ -31,6 +33,17 @@ const STATUS_LABELS = {
 const RUN_TONES = { running: 'working', finished: 'finished', failed: 'paused', stopped: 'paused' }
 
 export const LaneSentMessagesContext = createContext(null)
+
+export function trimSentMessages(messages, selection) {
+  let remove = Math.max(0, messages.length - SENT_MESSAGE_LIMIT)
+  return messages.filter((item) => {
+    if (remove > 0 && !(item.lane === selection?.lane && item.startedAt === selection?.startedAt)) {
+      remove -= 1
+      return false
+    }
+    return true
+  })
+}
 
 function normalizeHarnessKey(value) {
   const raw = typeof value === 'string' ? value.trim().toLowerCase() : ''
@@ -206,6 +219,8 @@ export default function LaneConversation({
   const sharedSentMessages = useContext(LaneSentMessagesContext)
   const localSentMessages = useState([])
   const [sentMessages, setSentMessages] = sharedSentMessages ?? localSentMessages
+  const localSelection = useRef(null)
+  const sharedSelection = sharedSentMessages?.[2] ?? localSelection
   const [laneConfig, setLaneConfig] = useState({ lane: '', harness: '', mode: '' })
   const [planConfirmOpen, setPlanConfirmOpen] = useState(false)
   const [planDraft, setPlanDraft] = useState('')
@@ -330,6 +345,15 @@ export default function LaneConversation({
       clearStartedRun()
     }
   }, [])
+
+  useEffect(() => {
+    const selection = { lane, startedAt: selected }
+    sharedSelection.current = selection
+    setSentMessages((current) => current.length > SENT_MESSAGE_LIMIT ? trimSentMessages(current, selection) : current)
+    return () => {
+      if (sharedSelection.current === selection) sharedSelection.current = null
+    }
+  }, [lane, selected, setSentMessages, sharedSelection])
 
   useEffect(() => {
     setRuns(givenRuns)
@@ -532,7 +556,7 @@ export default function LaneConversation({
   async function refreshStatuses(targetLane, targetStartedAt) {
     if (!client || typeof client.laneMessageStatus !== 'function') return
     const items = sentRef.current.filter(
-      (item) => item.lane === targetLane && item.startedAt === targetStartedAt && !item.missing
+      (item) => item.lane === targetLane && item.startedAt === targetStartedAt && !item.missing && !FINAL_MESSAGE_STATUSES.has(item.status)
     )
     if (items.length === 0) return
     await Promise.all(
@@ -606,7 +630,7 @@ export default function LaneConversation({
       const id = typeof answer?.id === 'string' ? answer.id : ''
       if (id) {
         const entry = { id, lane, startedAt: selected, text: trimmedDraft, status: 'queued', missing: false }
-        setSentMessages((current) => [...current, entry])
+        setSentMessages((current) => trimSentMessages([...current, entry], sharedSelection.current))
         if (typeof client.laneMessageStatus === 'function') {
           try {
             const statusAnswer = await client.laneMessageStatus(id)
