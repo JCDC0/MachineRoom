@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Test held owner reads and the Settings unlock control (P986d).
+
 - Place owner unlock inside Settings and hold private discovery and previews until unlocked (P986c).
 - Add an in-memory owner unlock control to settings and the project launcher (P986).
 
