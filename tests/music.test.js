@@ -1,3 +1,4 @@
+import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { EventEmitter } from 'node:events'
 import { createReadStream, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -6,7 +7,6 @@ import {
   MUSIC_CONFIRM_PROBLEM,
   MUSIC_LIMIT,
   MUSIC_OPEN_PROBLEM,
-  MUSIC_ORIGIN_PROBLEM,
   createMusicApi,
   isSafeMusicName,
   listMusic,
@@ -315,9 +315,9 @@ function fakeOpener({ fail = false } = {}) {
   return { calls, spawn }
 }
 
-async function postOpen(url, { origin, body = { confirmed: true } } = {}) {
+async function postOpen(url, { owner = false, body = { confirmed: true } } = {}) {
   const headers = { 'content-type': 'application/json' }
-  if (origin) headers.origin = origin
+  if (owner) Object.assign(headers, await pairOwner(url))
   return fetch(`${url}/api/music/open`, { method: 'POST', headers, body: JSON.stringify(body) })
 }
 
@@ -347,19 +347,19 @@ describe('the music folder opener', () => {
   it('opens a confirmed page request and makes the folder first', async () => {
     const folder = join(tempDir(), 'music')
     const opener = fakeOpener()
-    const started = await startLaneBridge({ bridge: { musicFolder: folder, musicPlatform: 'win32', musicSpawn: opener.spawn } })
+    const started = await startLaneBridge({ bridge: { ...ownerPairing, musicFolder: folder, musicPlatform: 'win32', musicSpawn: opener.spawn } })
     cleanups.push(() => started.stop())
 
     const noOrigin = await postOpen(started.url)
-    expect(noOrigin.status).toBe(403)
-    expect(await noOrigin.json()).toEqual({ error: MUSIC_ORIGIN_PROBLEM })
+    expect(noOrigin.status).toBe(401)
+    expect(await noOrigin.json()).toEqual(ownerRefusal)
 
-    const unconfirmed = await postOpen(started.url, { origin: started.url, body: { confirmed: false } })
+    const unconfirmed = await postOpen(started.url, { owner: true, body: { confirmed: false } })
     expect(unconfirmed.status).toBe(400)
     expect(await unconfirmed.json()).toEqual({ error: MUSIC_CONFIRM_PROBLEM })
     expect(existsSync(folder)).toBe(false)
 
-    const opened = await postOpen(started.url, { origin: started.url })
+    const opened = await postOpen(started.url, { owner: true })
     expect(opened.status).toBe(204)
     expect(existsSync(folder)).toBe(true)
     expect(opener.calls).toHaveLength(1)
@@ -372,10 +372,10 @@ describe('the music folder opener', () => {
   it('answers 501 with one sentence when no file manager can be started', async () => {
     const folder = join(tempDir(), 'music')
     const opener = fakeOpener({ fail: true })
-    const started = await startLaneBridge({ bridge: { musicFolder: folder, musicPlatform: 'win32', musicSpawn: opener.spawn } })
+    const started = await startLaneBridge({ bridge: { ...ownerPairing, musicFolder: folder, musicPlatform: 'win32', musicSpawn: opener.spawn } })
     cleanups.push(() => started.stop())
 
-    const answer = await postOpen(started.url, { origin: started.url })
+    const answer = await postOpen(started.url, { owner: true })
     expect(answer.status).toBe(501)
     expect(await answer.json()).toEqual({ error: MUSIC_OPEN_PROBLEM })
     expect(existsSync(folder)).toBe(true)

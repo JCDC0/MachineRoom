@@ -1,3 +1,4 @@
+import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,7 +11,6 @@ import {
   MAX_RESULTS,
   SEARCH_CONFIRM_PROBLEM,
   SEARCH_OFF,
-  SEARCH_ORIGIN_PROBLEM,
   SEARCH_PROVIDER_PROBLEM,
   SEARCH_URL_PROBLEM,
   addressProblem,
@@ -301,13 +301,15 @@ describe('the search provider route', () => {
   let url = ''
   let runs = ''
   let project = ''
+  let ownerHeaders
 
   beforeAll(async () => {
     runs = makeTempDir('mr-search-runs-')
     project = makeTempDir('mr-search-project-')
-    bridge = createBridge({ projectRoot: project, runsFolder: runs, port: 0, env: {} })
+    bridge = createBridge({ projectRoot: project, runsFolder: runs, port: 0, env: {}, ...ownerPairing })
     const started = await bridge.start()
     url = started.url
+    ownerHeaders = await pairOwner(url)
   })
 
   afterAll(async () => {
@@ -317,12 +319,12 @@ describe('the search provider route', () => {
     removeTempDir(project)
   })
 
-  async function ask(method, body, { origin = true } = {}) {
+  async function ask(method, body, { owner = method === 'POST' } = {}) {
     const response = await fetch(`${url}/api/search-provider`, {
       method,
       headers: {
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(origin ? { origin: url } : {}),
+        ...(owner ? ownerHeaders : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
@@ -350,10 +352,10 @@ describe('the search provider route', () => {
     expect(JSON.stringify(saved.body)).not.toContain('secret')
   })
 
-  it('needs a page Origin', async () => {
-    const answer = await ask('POST', { provider: 'duckduckgo', confirmed: true }, { origin: false })
-    expect(answer.status).toBe(403)
-    expect(answer.body.error).toBe(SEARCH_ORIGIN_PROBLEM)
+  it('needs an owner credential', async () => {
+    const answer = await ask('POST', { provider: 'duckduckgo', confirmed: true }, { owner: false })
+    expect(answer.status).toBe(401)
+    expect(answer.body).toEqual(ownerRefusal)
   })
 
   it('needs a confirmation', async () => {

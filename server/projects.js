@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { stat } from 'node:fs/promises'
@@ -14,8 +15,6 @@ const MAX_FOLDERS = 200
 export const MAX_SESSIONS = 6
 export const PRUNE_INTERVAL_MS = 60000
 
-export const ORIGIN_PROBLEM = 'A request to open a project needs a page Origin.'
-export const ORIGIN_FORGET_PROBLEM = 'A request to forget a project needs a page Origin.'
 export const CONFIRM_OPEN_PROBLEM = 'Confirm opening the project first.'
 export const CONFIRM_FORGET_PROBLEM = 'Confirm forgetting the project first.'
 export const NOT_ABSOLUTE_PROBLEM = 'Provide an absolute folder path.'
@@ -313,6 +312,7 @@ export function createProjectsApi({
   lanesSource,
   sendJson,
   readJsonBody,
+  resolveOwner,
   now = Date.now,
   platform = process.platform,
   list = listProcesses,
@@ -346,11 +346,7 @@ export function createProjectsApi({
         return true
       }
 
-      const page = Boolean(req.headers.origin)
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
 
       const body = await readJsonBody(req, res)
       if (body === null) return true
@@ -441,11 +437,7 @@ export function createProjectsApi({
         return true
       }
 
-      const page = Boolean(req.headers.origin)
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_FORGET_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
 
       const body = await readJsonBody(req, res)
       if (body === null) return true

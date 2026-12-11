@@ -1,3 +1,4 @@
+import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
@@ -14,7 +15,6 @@ import {
   DESTINATION_EXISTS_REASON,
   FILES_PROBLEM,
   NOT_ELIGIBLE_REASON,
-  ORIGIN_PROBLEM,
   STAT_CONCURRENCY,
   applyStorageArchive,
   ARCHIVE_CLAIM_ORPHAN_MS,
@@ -506,11 +506,12 @@ describe('server/storage', () => {
     expect(existsSync(wtDir)).toBe(true)
   })
 
-  it('serves storage routes over the bridge and enforces Origin and confirmed checks', async () => {
+  it('serves storage routes over the bridge and enforces owner credentials, Origin and confirmation', async () => {
     const fixture = buildSyntheticFixture()
     const bytes = writeAgedFile(join(fixture.runs, 'agy-20260915-100000-001.log'), 'http-archive-me', OLD_45_MS)
 
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: fixture.project,
       runsFolder: fixture.runs,
       port: 0,
@@ -548,8 +549,8 @@ describe('server/storage', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ days: 30, confirmed: true }),
     })
-    expect(noOrigin.status).toBe(403)
-    expect(await noOrigin.json()).toEqual({ error: ORIGIN_PROBLEM })
+    expect(noOrigin.status).toBe(401)
+    expect(await noOrigin.json()).toEqual(ownerRefusal)
 
     const evilOrigin = await fetch(`${url}/api/storage/archive`, {
       method: 'POST',
@@ -560,7 +561,7 @@ describe('server/storage', () => {
 
     const unconfirmed = await fetch(`${url}/api/storage/archive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+      headers: { 'Content-Type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ days: 30, confirmed: false }),
     })
     expect(unconfirmed.status).toBe(400)
@@ -568,7 +569,7 @@ describe('server/storage', () => {
 
     const missingFiles = await fetch(`${url}/api/storage/archive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+      headers: { 'Content-Type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ days: 30, confirmed: true }),
     })
     expect(missingFiles.status).toBe(400)
@@ -576,7 +577,7 @@ describe('server/storage', () => {
 
     const emptyFiles = await fetch(`${url}/api/storage/archive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+      headers: { 'Content-Type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ days: 30, files: [], confirmed: true }),
     })
     expect(emptyFiles.status).toBe(400)
@@ -584,7 +585,7 @@ describe('server/storage', () => {
 
     const badFiles = await fetch(`${url}/api/storage/archive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+      headers: { 'Content-Type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ days: 30, files: ['../escape.log'], confirmed: true }),
     })
     expect(badFiles.status).toBe(400)
@@ -593,7 +594,7 @@ describe('server/storage', () => {
     const previewNames = previewBody.files.map((item) => item.name)
     const archiveOk = await fetch(`${url}/api/storage/archive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+      headers: { 'Content-Type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ days: 30, files: previewNames, confirmed: true }),
     })
     expect(archiveOk.status).toBe(200)
@@ -606,7 +607,7 @@ describe('server/storage', () => {
 
     const secondArchive = await fetch(`${url}/api/storage/archive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+      headers: { 'Content-Type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ days: 30, files: previewNames, confirmed: true }),
     })
     expect(secondArchive.status).toBe(200)
@@ -791,6 +792,7 @@ describe('server/storage', () => {
     expect(readdirSync(outsideDir)).toEqual([])
 
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: fixture.project,
       runsFolder: fixture.runs,
       port: 0,
@@ -801,7 +803,7 @@ describe('server/storage', () => {
 
     const response = await fetch(`${url}/api/storage/archive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+      headers: { 'Content-Type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ days: 30, files: ['agy-20260910-100000-001.log'], confirmed: true }),
     })
     expect(response.status).toBe(400)

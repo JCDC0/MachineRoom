@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { familySeatsFor } from './family.js'
@@ -7,8 +8,6 @@ export const AGENT_DEPTH_DEFAULT = 2
 const AGENT_DEPTH_MIN = 1
 const AGENT_DEPTH_MAX = 4
 
-export const ORIGIN_DEPTH_PROBLEM = 'A change to the subagent depth needs a page Origin.'
-export const TOKEN_DEPTH_PROBLEM = 'An orchestrator cannot change the subagent depth.'
 export const CONFIRM_DEPTH_PROBLEM = 'Confirm the subagent depth first.'
 export const LIMIT_DEPTH_PROBLEM = 'The subagent depth must be 1, 2, 3 or 4.'
 export const UNLOCK_DEPTH_PROBLEM = 'The subagent depth can be 3 or 4 only after an unlock.'
@@ -100,6 +99,7 @@ export function saveAgentDepth(runsFolder, value, { rename = renameSync } = {}) 
 }
 
 export function createAgentDepthApi(options = {}) {
+  const { resolveOwner } = options
   const runsDir = resolve(options.runsFolder ?? 'runs')
   const sendJson = options.sendJson
   const readJsonBody = options.readJsonBody
@@ -130,17 +130,7 @@ export function createAgentDepthApi(options = {}) {
       return true
     }
 
-    if (!req.headers.origin) {
-      sendJson(req, res, 403, { error: ORIGIN_DEPTH_PROBLEM })
-      return true
-    }
-
-    const tokenHeader = req.headers['x-machineroom-orchestrator']
-    const token = typeof tokenHeader === 'string' ? tokenHeader.trim() : Array.isArray(tokenHeader) ? String(tokenHeader[0]).trim() : ''
-    if (token) {
-      sendJson(req, res, 403, { error: TOKEN_DEPTH_PROBLEM })
-      return true
-    }
+    if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
 
     const body = await readJsonBody(req, res)
     if (body === null) return true

@@ -769,6 +769,7 @@ export function createBridge(options = {}) {
     verifyPairing: options.staticDir && port !== VITE_PORT ? options.verifyPairing : undefined,
     now,
   })
+  const { resolveOwner } = ownerAuth
   let orchestrators = null
   let activeLanes = null
 
@@ -778,6 +779,7 @@ export function createBridge(options = {}) {
     sendJson,
   })
   const runs = createRunsApi({
+    resolveOwner,
     projectRoot,
     briefsDir: options.briefsDir ?? process.env.BRIEFS_DIR,
     runnerCommand: options.runnerCommand,
@@ -833,6 +835,7 @@ export function createBridge(options = {}) {
     readJsonBody,
   })
   const assistant = createAssistantApi({
+    resolveOwner,
     sendJson,
     readJsonBody,
     runner: options.assistantRunner,
@@ -841,6 +844,7 @@ export function createBridge(options = {}) {
     env,
   })
   const decideApi = createDecideApi({
+    resolveOwner,
     sendJson,
     readJsonBody,
     env,
@@ -848,6 +852,7 @@ export function createBridge(options = {}) {
     timeoutMs: options.decideTimeoutMs,
   })
   const music = createMusicApi({
+    resolveOwner,
     folder: options.musicFolder,
     env,
     sendJson,
@@ -958,12 +963,14 @@ export function createBridge(options = {}) {
     env,
   })
   const endpoints = createEndpointsApi({
+    resolveOwner,
     runsFolder: resolve(options.runsFolder ?? options.orchestratorFolder ?? lanesSourceObject.folder ?? runsFolder()),
     sendJson,
     readJsonBody,
     notify: notifyHeard,
   })
   const modelPins = createModelPinsApi({
+    resolveOwner,
     runsFolder: resolve(options.runsFolder ?? options.orchestratorFolder ?? lanesSourceObject.folder ?? runsFolder()),
     sendJson,
     readJsonBody,
@@ -1019,6 +1026,7 @@ export function createBridge(options = {}) {
     })
   }
   const harnessModelsApi = createHarnessModelsApi({
+    resolveOwner,
     projectRoot,
     runsFolder: bridgeRunsFolder,
     lanes: () => (lanesSourceOn ? lanesConfig : readLanes()),
@@ -1026,11 +1034,13 @@ export function createBridge(options = {}) {
     env,
   })
   const search = createSearchApi({
+    resolveOwner,
     runsFolder: bridgeRunsFolder,
     sendJson,
     readJsonBody,
   })
   const mcp = createMcpApi({
+    resolveOwner,
     projectRoot: projectRootPath,
     runsFolder: bridgeRunsFolder,
     sendJson,
@@ -1038,6 +1048,7 @@ export function createBridge(options = {}) {
     notify: notifyHeard,
   })
   const projects = createProjectsApi({
+    resolveOwner,
     projectRoot,
     runsFolder: bridgeRunsFolder,
     onOpenProject: options.onOpenProject,
@@ -1077,6 +1088,7 @@ export function createBridge(options = {}) {
     env,
   })
   const teamsApi = createTeamsApi({
+    resolveOwner,
     projectRoot,
     runsFolder: bridgeRunsFolder,
     lanes: () => (lanesSourceOn ? lanesConfig : readLanes()),
@@ -1091,6 +1103,7 @@ export function createBridge(options = {}) {
     },
   })
   const agentDepthApi = createAgentDepthApi({
+    resolveOwner,
     runsFolder: bridgeRunsFolder,
     sendJson,
     readJsonBody,
@@ -1099,6 +1112,7 @@ export function createBridge(options = {}) {
     },
   })
   const gitApi = createGitApi({
+    resolveOwner,
     projectRoot,
     sendJson,
     readJsonBody,
@@ -1110,8 +1124,9 @@ export function createBridge(options = {}) {
     gitRunner: options.gitRunner ?? bridgeGitRunner,
     ttlMs: options.gitTtlMs,
   })
-  const filesApi = createFilesApi({ projectRoot, sendJson })
+  const filesApi = createFilesApi({ projectRoot, sendJson, resolveOwner })
   const storageApi = createStorageApi({
+    resolveOwner,
     runsFolder: bridgeRunsFolder,
     projectRoot,
     recordingsFolder: options.recordingsFolder,

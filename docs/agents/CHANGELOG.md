@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Require a paired owner credential for private bridge reads and settings changes (P987c).
 - Add an in-memory owner unlock control to settings and the project launcher (P986).
 
 - Bound checkout lookups and scope warnings, and discard retired conversation compaction cutoffs (P984b).

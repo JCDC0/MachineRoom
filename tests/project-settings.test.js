@@ -1,3 +1,4 @@
+import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -34,16 +35,16 @@ async function startBridge() {
   const project = tempDir('mr-project-settings-')
   const runs = tempDir('mr-project-settings-runs-')
   writeFileSync(join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node test.mjs' } }))
-  const bridge = createBridge({ projectRoot: project, port: 0, runsFolder: runs, env: {} })
+  const bridge = createBridge({ projectRoot: project, port: 0, runsFolder: runs, env: {}, ...ownerPairing })
   cleanups.push(() => bridge.stop())
   const { url } = await bridge.start()
   return { url, project, runs }
 }
 
-function postSettings(url, body) {
+async function postSettings(url, body) {
   return fetch(`${url}/api/control/project-settings`, {
     method: 'POST',
-    headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+    headers: { ...await pairOwner(url), 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
 }
@@ -155,14 +156,15 @@ describe('the project settings route', () => {
     expect(read).toEqual({ checkCommand: '', planByDefault: false, hasTestScript: true })
   })
 
-  it('refuses a page write with no Origin, a non-boolean planByDefault and a check of more than four lines', async () => {
+  it('refuses a write with no owner credential, a non-boolean planByDefault and a check of more than four lines', async () => {
     const { url } = await startBridge()
     const noOrigin = await fetch(`${url}/api/control/project-settings`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ checkCommand: 'npm test', confirmed: true }),
     })
-    expect(noOrigin.status).toBe(403)
+    expect(noOrigin.status).toBe(401)
+    expect(await noOrigin.json()).toEqual(ownerRefusal)
 
     const badPlan = await postSettings(url, { planByDefault: 'yes', confirmed: true })
     expect(badPlan.status).toBe(400)

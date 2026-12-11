@@ -1,3 +1,4 @@
+import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,8 +19,6 @@ import {
   GIT_WRITE_TIMEOUT_MS,
   LANE_RUN_OPEN_PROBLEM,
   LOG_FAILED_PROBLEM,
-  ORIGIN_BRANCH_PROBLEM,
-  ORIGIN_SWITCH_PROBLEM,
   REFS_FAILED_PROBLEM,
   STATUS_FAILED_PROBLEM,
   SWITCH_TIMEOUT_PROBLEM,
@@ -95,6 +94,7 @@ async function startBridge(options = {}) {
   const bridge = createBridge({
     port: 0,
     env: {},
+    ...ownerPairing,
     runsFolder,
     readTree: () => Promise.resolve({ root: 'repo', files: [], created: [] }),
     ...options,
@@ -103,15 +103,15 @@ async function startBridge(options = {}) {
   cleanups.push(() => bridge.stop())
   const client = createClient({
     baseUrl: url,
-    fetchImpl: (input, init) =>
-      fetch(input, { ...init, headers: { origin: 'http://localhost:5173', ...(init?.headers ?? {}) } }),
+    fetchImpl: async (input, init) =>
+      fetch(input, { ...init, headers: { ...(init?.headers ?? {}), ...(init?.method === 'POST' ? await pairOwner(url) : {}) } }),
   })
   return { bridge, url, client }
 }
 
-async function postJson(url, path, body, origin = 'http://localhost:5173') {
+async function postJson(url, path, body, owner = true) {
   const headers = { 'content-type': 'application/json' }
-  if (origin) headers.origin = origin
+  if (owner) Object.assign(headers, await pairOwner(url))
   const response = await fetch(`${url}${path}`, {
     method: 'POST',
     headers,
@@ -401,13 +401,13 @@ describe('a failed git read is not a clean repository', () => {
 })
 
 describe('switch branch refusals', () => {
-  it('refuses switch without a page Origin with 403', async () => {
+  it('refuses switch without an owner credential with 401', async () => {
     const repo = makeRepo()
     const { url } = await startBridge({ projectRoot: repo })
 
     const res = await postJson(url, '/api/git/switch', { branch: 'main', confirmed: true }, null)
-    expect(res.status).toBe(403)
-    expect(res.body.error).toBe(ORIGIN_SWITCH_PROBLEM)
+    expect(res.status).toBe(401)
+    expect(res.body).toEqual(ownerRefusal)
   })
 
   it('refuses unconfirmed switch with 400', async () => {
@@ -657,13 +657,13 @@ describe('git write limits', () => {
 })
 
 describe('create branch refusals', () => {
-  it('refuses create branch without a page Origin with 403', async () => {
+  it('refuses create branch without an owner credential with 401', async () => {
     const repo = makeRepo()
     const { url } = await startBridge({ projectRoot: repo })
 
     const res = await postJson(url, '/api/git/branch', { name: 'feat-new', from: 'main', confirmed: true }, null)
-    expect(res.status).toBe(403)
-    expect(res.body.error).toBe(ORIGIN_BRANCH_PROBLEM)
+    expect(res.status).toBe(401)
+    expect(res.body).toEqual(ownerRefusal)
   })
 
   it('refuses unconfirmed create branch with 400', async () => {

@@ -1,9 +1,9 @@
+import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   MAX_MODEL_PINS,
-  PIN_ORIGIN_PROBLEM,
   PIN_PROBLEM,
   modelPinsProblem,
   readModelPins,
@@ -21,10 +21,9 @@ afterEach(async () => {
   }
 })
 
-async function request(url, path, { method = 'GET', body, origin } = {}) {
-  const headers = {}
+async function request(url, path, { method = 'GET', body, owner = false } = {}) {
+  const headers = owner ? await pairOwner(url) : {}
   if (body !== undefined) headers['content-type'] = 'application/json'
-  if (origin) headers.origin = origin
   const response = await fetch(`${url}${path}`, {
     method,
     headers,
@@ -37,14 +36,14 @@ async function request(url, path, { method = 'GET', body, origin } = {}) {
 
 describe('/api/model-pins', () => {
   it('saves the pins, reads them back and writes them in the runs folder', async () => {
-    const bridge = await startLaneBridge()
+    const bridge = await startLaneBridge({ bridge: ownerPairing })
     cleanups.push(() => bridge.stop())
     const empty = await request(bridge.url, '/api/model-pins')
     expect(empty).toEqual({ status: 200, body: { pins: [] } })
 
     const saved = await request(bridge.url, '/api/model-pins', {
       method: 'PUT',
-      origin: bridge.url,
+      owner: true,
       body: { pins: ['openai/gpt-5', 'alpha'] },
     })
     expect(saved).toEqual({ status: 200, body: { ok: true, pins: ['openai/gpt-5', 'alpha'] } })
@@ -57,11 +56,11 @@ describe('/api/model-pins', () => {
   })
 
   it('refuses a bad list with the pin sentence and keeps the old pins', async () => {
-    const bridge = await startLaneBridge()
+    const bridge = await startLaneBridge({ bridge: ownerPairing })
     cleanups.push(() => bridge.stop())
     await request(bridge.url, '/api/model-pins', {
       method: 'PUT',
-      origin: bridge.url,
+      owner: true,
       body: { pins: ['kept'] },
     })
 
@@ -69,7 +68,7 @@ describe('/api/model-pins', () => {
     for (const pins of [tooMany, ['x'.repeat(201)], ['ok', 7], [''], 'nope']) {
       const refused = await request(bridge.url, '/api/model-pins', {
         method: 'PUT',
-        origin: bridge.url,
+        owner: true,
         body: { pins },
       })
       expect(refused).toEqual({ status: 400, body: { error: PIN_PROBLEM } })
@@ -77,7 +76,7 @@ describe('/api/model-pins', () => {
 
     const missing = await request(bridge.url, '/api/model-pins', {
       method: 'PUT',
-      origin: bridge.url,
+      owner: true,
       body: {},
     })
     expect(missing).toEqual({ status: 400, body: { error: PIN_PROBLEM } })
@@ -86,19 +85,19 @@ describe('/api/model-pins', () => {
     expect(readBack.body).toEqual({ pins: ['kept'] })
   })
 
-  it('needs a page Origin to save', async () => {
-    const bridge = await startLaneBridge()
+  it('needs an owner credential to save', async () => {
+    const bridge = await startLaneBridge({ bridge: ownerPairing })
     cleanups.push(() => bridge.stop())
     const refused = await request(bridge.url, '/api/model-pins', {
       method: 'PUT',
       body: { pins: ['alpha'] },
     })
-    expect(refused).toEqual({ status: 403, body: { error: PIN_ORIGIN_PROBLEM } })
+    expect(refused).toEqual({ status: 401, body: ownerRefusal })
     expect(readModelPins(bridge.runsDir)).toEqual([])
   })
 
   it('offers PUT in the preflight methods', async () => {
-    const bridge = await startLaneBridge()
+    const bridge = await startLaneBridge({ bridge: ownerPairing })
     cleanups.push(() => bridge.stop())
     const response = await fetch(`${bridge.url}/api/model-pins`, {
       method: 'OPTIONS',

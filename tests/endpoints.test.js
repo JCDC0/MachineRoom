@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -6,7 +7,6 @@ import * as family from '../server/family.js'
 import {
   BASE_URL_PROBLEM,
   DELETE_CONFIRM_PROBLEM,
-  DELETE_ORIGIN_PROBLEM,
   ENDPOINT_NOT_FOUND_PROBLEM,
   KEY_REQUIRED_PROBLEM,
   MAX_ENDPOINT_MODELS,
@@ -18,7 +18,6 @@ import {
   PROVIDERS,
   PROVIDER_PROBLEM,
   SAVE_CONFIRM_PROBLEM,
-  SAVE_ORIGIN_PROBLEM,
   TOO_MANY_PROBLEM,
   cleanEndpoint,
   createEndpointsApi,
@@ -31,7 +30,7 @@ import {
 import { modelsFor } from '../server/models.js'
 import { readAllLanes } from '../server/agents-config.js'
 import { readKeys, saveKeys } from '../server/family.js'
-import { startLaneBridge } from './helpers/bridge.js'
+import { startLaneBridge as startTestLaneBridge } from './helpers/bridge.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
 const cleanups = []
@@ -41,6 +40,10 @@ afterEach(async () => {
     await cleanups.pop()()
   }
 })
+
+function startLaneBridge(options = {}) {
+  return startTestLaneBridge({ ...options, bridge: ownerPairing })
+}
 
 function endpointBody(overrides = {}) {
   return {
@@ -57,7 +60,7 @@ function endpointBody(overrides = {}) {
 async function post(url, path, body, origin = url) {
   const response = await fetch(`${url}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) },
+    headers: { 'content-type': 'application/json', ...(origin ? { origin, ...await pairOwner(url) } : {}) },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(10000),
   })
@@ -66,7 +69,8 @@ async function post(url, path, body, origin = url) {
 }
 
 async function get(url, path) {
-  const response = await fetch(`${url}${path}`, { signal: AbortSignal.timeout(10000) })
+  const headers = path.endsWith('/models') ? await pairOwner(url) : {}
+  const response = await fetch(`${url}${path}`, { headers, signal: AbortSignal.timeout(10000) })
   const text = await response.text()
   return { status: response.status, body: text ? JSON.parse(text) : null, text }
 }
@@ -151,6 +155,7 @@ describe('model details', () => {
     ])
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => null,
@@ -170,7 +175,7 @@ describe('model details', () => {
       }),
     })
     await api.handle(
-      { method: 'GET', headers: {} },
+      { method: 'GET', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/endpoints/Local/models'),
     )
@@ -248,13 +253,14 @@ describe('model details', () => {
       created: 1735689600,
     }))
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: 'quick-details-value', confirmed: true }),
       fetchImpl: async () => ({ ok: true, json: async () => ({ data: models }) }),
     })
     await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/endpoints/quick'),
     )
@@ -303,22 +309,20 @@ describe('/api/endpoints', () => {
     expect(endpoints.body).toEqual({ endpoints: [], max: MAX_ENDPOINTS })
   })
 
-  it('needs a page Origin and a confirmation to save', async () => {
+  it('needs an owner credential and a confirmation to save', async () => {
     const { url } = await startLaneBridge()
     const noOrigin = await post(url, '/api/endpoints', endpointBody(), null)
-    expect(noOrigin.status).toBe(403)
-    expect(noOrigin.body).toEqual({ error: SAVE_ORIGIN_PROBLEM })
+    expect(noOrigin).toMatchObject({ status: 401, body: ownerRefusal })
     const unconfirmed = await post(url, '/api/endpoints', endpointBody({ confirmed: false }))
     expect(unconfirmed.status).toBe(400)
     expect(unconfirmed.body).toEqual({ error: SAVE_CONFIRM_PROBLEM })
   })
 
-  it('needs a page Origin and a confirmation to delete an endpoint', async () => {
+  it('needs an owner credential and a confirmation to delete an endpoint', async () => {
     const { url } = await startLaneBridge()
     await post(url, '/api/endpoints', endpointBody({ name: 'Deletable' }))
     const noOrigin = await post(url, `/api/endpoints/${encodeURIComponent('Deletable')}/delete`, { confirmed: true }, null)
-    expect(noOrigin.status).toBe(403)
-    expect(noOrigin.body).toEqual({ error: DELETE_ORIGIN_PROBLEM })
+    expect(noOrigin).toMatchObject({ status: 401, body: ownerRefusal })
 
     const unconfirmed = await post(url, `/api/endpoints/${encodeURIComponent('Deletable')}/delete`, { confirmed: false })
     expect(unconfirmed.status).toBe(400)
@@ -567,6 +571,7 @@ describe('/api/endpoints/NAME/models', () => {
     ])
     let signal = null
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => {
         expect(status).toBe(200)
@@ -584,7 +589,7 @@ describe('/api/endpoints/NAME/models', () => {
       },
     })
     await api.handle(
-      { method: 'GET', headers: {} },
+      { method: 'GET', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/endpoints/Local/models'),
     )
@@ -609,13 +614,14 @@ describe('POST /api/endpoints/quick', () => {
     })
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
       fetchImpl: async () => ({ ok: true, json: async () => ({ data: [] }) }),
     })
     try {
-      await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+      await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
     } finally {
       spy.mockRestore()
     }
@@ -644,11 +650,12 @@ describe('POST /api/endpoints/quick', () => {
     else mkdirSync(file)
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: ['new', 'credential'].join('-'), confirmed: true }),
     })
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://localhost/api/endpoints/quick'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://localhost/api/endpoints/quick'))
     expect(answers[0]).toEqual({ status: 500, body: { error: 'The endpoint list could not be read. No key was saved.' } })
     expect(readKeys(runsDir)).toEqual({})
   })
@@ -664,13 +671,14 @@ describe('POST /api/endpoints/quick', () => {
     })
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: ['new', 'credential'].join('-'), confirmed: true }),
       fetchImpl: async () => ({ ok: true, json: async () => ({ data: [{ id: 'alpha' }] }) }),
     })
     try {
-      await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://localhost/api/endpoints/quick'))
+      await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://localhost/api/endpoints/quick'))
     } finally {
       spy.mockRestore()
     }
@@ -694,12 +702,13 @@ describe('POST /api/endpoints/quick', () => {
     let body = { provider: 'OpenRouter', key: newKey, confirmed: true }
     const fetchImpl = vi.fn()
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, data) => answers.push({ status, data }),
       readJsonBody: async () => body,
       fetchImpl,
     })
-    const request = () => api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    const request = () => api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
     await request()
     body = { ...body, name: 'OpenRouter', keyName: 'openrouter' }
     await request()
@@ -726,13 +735,14 @@ describe('POST /api/endpoints/quick', () => {
     const answers = []
     const fetchImpl = vi.fn()
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
       fetchImpl,
     })
     try {
-      await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+      await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
     } finally {
       spy.mockRestore()
     }
@@ -773,6 +783,7 @@ describe('POST /api/endpoints/quick', () => {
     const answers = []
     const fetchImpl = vi.fn()
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
@@ -780,7 +791,7 @@ describe('POST /api/endpoints/quick', () => {
     })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+      await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
       expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
@@ -809,6 +820,7 @@ describe('POST /api/endpoints/quick', () => {
     const key = ['model', 'read', 'value'].join('-')
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
@@ -818,7 +830,7 @@ describe('POST /api/endpoints/quick', () => {
         return { ok: true, json: async () => ({ data: [{ id: 'alpha' }] }) }
       },
     })
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
     expect(answers).toEqual([{ status: 200, body: {
       endpoint: { name: 'OpenRouter', provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', keyName: 'OpenRouter', models: 0 },
       error: 'The endpoint was saved, but the model list was not saved.',
@@ -847,6 +859,7 @@ describe('POST /api/endpoints/quick', () => {
     const file = join(runsDir, 'endpoints.json')
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
@@ -855,17 +868,17 @@ describe('POST /api/endpoints/quick', () => {
         return { ok: true, json: async () => ({ data: [{ id: 'new-model' }] }) }
       },
     })
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
     expect(answers).toMatchObject([{ status: 200, body: { endpoint: { name: 'OpenRouter', keyName: 'OpenRouter2', models: 1 } } }])
     expect(readEndpoints(runsDir)[0].models).toEqual(['new-model'])
     expect(JSON.parse(readFileSync(file, 'utf8')).endpoints[0]).toEqual(legacy)
     expect(readKeys(runsDir)).toEqual({ OpenRouter: oldKey, OpenRouter2: newKey })
   })
 
-  it('needs a page Origin and a confirmation', async () => {
+  it('needs an owner credential and a confirmation', async () => {
     const { url, runsDir } = await startLaneBridge()
     const noOrigin = await post(url, '/api/endpoints/quick', { provider: 'OpenRouter', key: 'secret', confirmed: true }, null)
-    expect(noOrigin.status).toBe(403)
+    expect(noOrigin).toMatchObject({ status: 401, body: ownerRefusal })
     const unconfirmed = await post(url, '/api/endpoints/quick', { provider: 'OpenRouter', key: 'secret', confirmed: false })
     expect(unconfirmed.status).toBe(400)
     expect(readEndpoints(runsDir)).toEqual([])
@@ -880,6 +893,7 @@ describe('POST /api/endpoints/quick', () => {
     const seen = []
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
@@ -889,7 +903,7 @@ describe('POST /api/endpoints/quick', () => {
       },
     })
     await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/endpoints/quick'),
     )
@@ -931,6 +945,7 @@ describe('POST /api/endpoints/quick', () => {
     const key = 'quick-fail-value'
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
@@ -939,7 +954,7 @@ describe('POST /api/endpoints/quick', () => {
       },
     })
     await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/endpoints/quick'),
     )
@@ -968,13 +983,14 @@ describe('POST /api/endpoints/quick', () => {
     saveKeys(runsDir, { shared_slot: oldShared })
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: newProvider, confirmed: true }),
       fetchImpl: async () => ({ ok: true, json: async () => ({ data: [{ id: 'alpha' }] }) }),
     })
     await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/endpoints/quick'),
     )
@@ -1003,6 +1019,7 @@ describe('POST /api/endpoints/quick', () => {
     const seen = []
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status) => answers.push(status),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
@@ -1011,7 +1028,7 @@ describe('POST /api/endpoints/quick', () => {
         return { ok: true, json: async () => ({ data: [{ id: 'alpha' }] }) }
       },
     })
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
     expect(answers).toEqual([200])
     expect(readKeys(runsDir).OpenRouter === oldKey).toBe(true)
     expect(readEndpoints(runsDir).find((entry) => entry.name === 'OpenRouter').keyName).toBe('OpenRouter3')
@@ -1032,12 +1049,13 @@ describe('POST /api/endpoints/quick', () => {
     writeFileSync(join(runsDir, 'search.json'), JSON.stringify({ provider: 'tavily', keyName: 'OpenRouter2' }))
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: newKey, confirmed: true }),
       fetchImpl: async () => ({ ok: true, json: async () => ({ data: [] }) }),
     })
-    const request = () => api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    const request = () => api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
     await request()
     expect(answers[0].status).toBe(200)
     expect(answers[0].body.endpoint.keyName).toBe('OpenRouter')
@@ -1060,11 +1078,12 @@ describe('POST /api/endpoints/quick', () => {
     writeFileSync(join(runsDir, 'search.json'), JSON.stringify({ provider: 'tavily', keyName: 'shared' }))
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status) => answers.push(status),
       readJsonBody: async () => ({ name: 'Work', provider: 'OpenRouter', keyName: 'shared', key: newKey, confirmed: true }),
     })
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/endpoints/quick'))
     expect(answers).toEqual([400])
     expect(readKeys(runsDir).shared).toBe(oldKey)
   })
@@ -1078,13 +1097,14 @@ describe('POST /api/endpoints/quick', () => {
     const updatedValue = 'updated-slot-value'
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key: updatedValue, confirmed: true }),
       fetchImpl: async () => ({ ok: true, json: async () => ({ data: [{ id: 'alpha' }] }) }),
     })
     await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/endpoints/quick'),
     )
@@ -1113,6 +1133,7 @@ describe('POST /api/endpoints/quick', () => {
     const answers = []
     const fetched = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ name: 'Work', provider: 'OpenRouter', keyName: 'Work', key, confirmed: true }),
@@ -1122,7 +1143,7 @@ describe('POST /api/endpoints/quick', () => {
       },
     })
     await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/endpoints/quick'),
     )
@@ -1162,6 +1183,7 @@ describe('POST /api/endpoints/quick', () => {
     saveKeys(runsDir, { OpenRouter: 'old-open-value' })
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({
@@ -1174,7 +1196,7 @@ describe('POST /api/endpoints/quick', () => {
       fetchImpl: async () => ({ ok: true, json: async () => ({ data: [] }) }),
     })
     await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/endpoints/quick'),
     )
@@ -1195,13 +1217,14 @@ describe('POST /api/endpoints/quick', () => {
     saveKeys(runsDir, { shared: 'old-shared-value' })
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ name: 'Work', provider: 'OpenRouter', keyName: 'shared', key: 'new-shared-value', confirmed: true }),
       fetchImpl: async () => ({ ok: true, json: async () => ({ data: [] }) }),
     })
     await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/endpoints/quick'),
     )
@@ -1234,6 +1257,7 @@ describe('POST /api/endpoints/quick', () => {
 describe('model list hardening', () => {
   function modelsApi(runsDir, answers, fetchImpl) {
     return createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => null,
@@ -1252,7 +1276,7 @@ describe('model list hardening', () => {
   }
 
   const get = (api) => api.handle(
-    { method: 'GET', headers: { origin: 'http://localhost:5173' } },
+    { method: 'GET', headers: fakeOwnerHeaders },
     {},
     new URL('http://127.0.0.1/api/endpoints/Local/models'),
   )
@@ -1298,7 +1322,7 @@ describe('key slot origin approval', () => {
     expect((await post(url, '/api/endpoints', first)).status).toBe(200)
     expect((await post(url, '/api/endpoints', { ...second, approveOrigin: true })).status).toBe(200)
     const seen = []
-    const api = createEndpointsApi({ runsFolder: runsDir, readKey: async () => ['fake', 'credential'].join('-'), fetchImpl: async (address) => {
+    const api = createEndpointsApi({ resolveOwner: fakeResolveOwner, runsFolder: runsDir, readKey: async () => ['fake', 'credential'].join('-'), fetchImpl: async (address) => {
       seen.push(new URL(address).origin)
       return new Response(JSON.stringify({ data: [{ id: 'alpha' }] }), { status: 200 })
     }, sendJson: () => {} })
@@ -1335,9 +1359,9 @@ describe('key slot origin approval', () => {
     saveEndpoints(runsDir, [{ ...endpointBody({ provider: 'Custom', baseUrl: 'https://other.example/v1' }), approvedOrigin: 'https://approved.example' }])
     let calls = 0
     const answers = []
-    const api = createEndpointsApi({ runsFolder: runsDir, readKey: async () => ['fake', 'credential'].join('-'), fetchImpl: async () => { calls += 1 }, sendJson: (_req, _res, status) => answers.push(status) })
+    const api = createEndpointsApi({ resolveOwner: fakeResolveOwner, runsFolder: runsDir, readKey: async () => ['fake', 'credential'].join('-'), fetchImpl: async () => { calls += 1 }, sendJson: (_req, _res, status) => answers.push(status) })
     expect(await api.refreshMissing('Work/alpha')).toBe(false)
-    await api.handle({ method: 'GET', headers: {} }, {}, new URL('http://localhost/api/endpoints/Work/models'))
+    await api.handle({ method: 'GET', headers: fakeOwnerHeaders }, {}, new URL('http://localhost/api/endpoints/Work/models'))
     expect(answers).toEqual([400])
     expect(calls).toBe(0)
   })

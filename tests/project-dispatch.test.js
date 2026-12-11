@@ -1,3 +1,4 @@
+import { ownerPairing, pairOwner } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -122,6 +123,7 @@ async function startBridge({ projectRoot, runnerPath }) {
   mkdirSync(runs, { recursive: true })
   writeActiveLanes(activeLanesFileFor(projectRoot, runs), ['opencode', 'opencode2'])
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot,
     port: 0,
     lanesFile: join(REPO_ROOT, 'docs', 'agents', 'lanes.json'),
@@ -428,6 +430,7 @@ describe('the chat lane start with a saved check command', () => {
     const lanes = JSON.parse(readFileSync(join(REPO_ROOT, 'docs', 'agents', 'lanes.json'), 'utf8'))
     writeActiveLanes(activeLanesFileFor(project, runs), ['opencode'])
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: project,
       port: 0,
       env: {},
@@ -446,7 +449,7 @@ describe('the chat lane start with a saved check command', () => {
 
     const saved = await fetch(`${url}/api/control/project-settings`, {
       method: 'POST',
-      headers: { origin: url, 'content-type': 'application/json' },
+      headers: { ...await pairOwner(url), 'content-type': 'application/json' },
       body: JSON.stringify({ checkCommand: 'node scripts/check.mjs', confirmed: true }),
     })
     expect(saved.status).toBe(200)
@@ -531,7 +534,7 @@ describe('the runs route with a queue', () => {
     try {
       const saved = await fetch(`${url}/api/control/project-settings`, {
         method: 'POST',
-        headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+        headers: { ...await pairOwner(url), 'content-type': 'application/json' },
         body: JSON.stringify({ checkCommand: 'node scripts/check.mjs', confirmed: true }),
       })
       expect(saved.status).toBe(200)
@@ -569,7 +572,7 @@ describe('the runs route with a queue', () => {
     try {
       const saved = await fetch(`${url}/api/control/project-settings`, {
         method: 'POST',
-        headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+        headers: { ...await pairOwner(url), 'content-type': 'application/json' },
         body: JSON.stringify({ checkCommand: 'npm test\nnpm run check', confirmed: true }),
       })
       expect(saved.status).toBe(200)
@@ -1548,7 +1551,7 @@ describe('POST /api/control/runs/stop', () => {
     const allowedOrigin = await fetch(`${url}/api/control/runs/stop`, {
       method: 'POST',
       headers: {
-        Origin: 'http://localhost:5173',
+        Origin: url,
         'content-type': 'application/json',
       },
       body: JSON.stringify({

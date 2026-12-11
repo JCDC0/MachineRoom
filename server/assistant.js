@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { win32 } from 'node:path'
@@ -7,14 +8,9 @@ import { programPath } from './programPath.js'
 export const DEFAULT_ASSISTANT_MODEL = 'opencode/deepseek-v4.1-flash-free'
 const PROMPT_LIMIT = 2000
 const ASSISTANT_TIMEOUT_MS = 8000
-const OWNER_ASSISTANT_PROBLEM = 'Only the owner can run the assistant.'
 const CONFIRM_ASSISTANT_PROBLEM = 'The owner must confirm the assistant run first.'
 
 const OFF = new Set(['', 'none', 'off', 'false', 'no'])
-
-function ownerRequest(req) {
-  return Boolean(req.headers?.origin)
-}
 
 function resolveAssistantModel({ env = {}, settings = {} } = {}) {
   const raw = env.ASSISTANT_MODEL !== undefined ? env.ASSISTANT_MODEL : settings.assistantModel !== undefined ? settings.assistantModel : DEFAULT_ASSISTANT_MODEL
@@ -165,7 +161,7 @@ export function runOpencode({
 }
 
 export function createAssistantApi(options) {
-  const { sendJson, readJsonBody, runner = runOpencode, model, settingsFile, env = process.env } = options
+  const { sendJson, readJsonBody, resolveOwner, runner = runOpencode, model, settingsFile, env = process.env } = options
 
   async function handle(req, res, url) {
     if (url.pathname !== '/api/assistant') return false
@@ -173,10 +169,7 @@ export function createAssistantApi(options) {
       sendJson(req, res, 405, { error: 'Use POST for the assistant.' })
       return true
     }
-    if (!ownerRequest(req)) {
-      sendJson(req, res, 403, { error: OWNER_ASSISTANT_PROBLEM })
-      return true
-    }
+    if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
     const body = await readJsonBody(req, res)
     if (body === null) return true
     if (body.confirmed !== true) {

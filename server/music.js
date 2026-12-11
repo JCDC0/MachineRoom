@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { mkdir, readdir, realpath, stat } from 'node:fs/promises'
@@ -10,7 +11,6 @@ const INSTALL_FOLDER = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 const MUSIC_EXTENSIONS = new Set(['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.opus'])
 export const MUSIC_LIMIT = 500
-export const MUSIC_ORIGIN_PROBLEM = 'A request to open the music folder needs a page Origin.'
 export const MUSIC_CONFIRM_PROBLEM = 'Confirm opening the music folder first.'
 export const MUSIC_OPEN_PROBLEM = 'No file manager could be started.'
 const MUSIC_FOLDER_PROBLEM = 'The music folder could not be made.'
@@ -177,6 +177,7 @@ export function createMusicApi({
   env,
   sendJson,
   readJsonBody,
+  resolveOwner,
   corsHeaders = () => ({}),
   createStream = createReadStream,
   platform,
@@ -200,10 +201,7 @@ export function createMusicApi({
       sendJson(req, res, 405, { error: 'Method not allowed.' })
       return true
     }
-    if (!req.headers.origin) {
-      sendJson(req, res, 403, { error: MUSIC_ORIGIN_PROBLEM })
-      return true
-    }
+    if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
     if (typeof readJsonBody !== 'function') {
       sendJson(req, res, 501, { error: MUSIC_OPEN_PROBLEM })
       return true

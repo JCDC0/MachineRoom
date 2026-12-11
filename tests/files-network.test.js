@@ -1,3 +1,4 @@
+import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -6,7 +7,6 @@ import {
   FILE_MAX_BYTES,
   FILE_NOT_A_FILE_PROBLEM,
   FILE_NOT_FOUND_PROBLEM,
-  FILE_ORIGIN_PROBLEM,
   FILE_OUTSIDE_PROBLEM,
   FILE_REFUSED_PROBLEM,
 } from '../server/files.js'
@@ -26,8 +26,6 @@ afterEach(async () => {
   }
 })
 
-const PAGE_HEADERS = { origin: 'http://localhost:5173' }
-
 function makeRoot(prefix = 'mr-files-') {
   const root = makeTempDir(prefix)
   cleanups.push(() => removeTempDir(root))
@@ -38,22 +36,23 @@ async function startBridge(options = {}) {
   const bridge = createBridge({
     port: 0,
     env: {},
+    ...ownerPairing,
     ...options,
   })
   const { url } = await bridge.start()
   cleanups.push(() => bridge.stop())
   const client = createClient({
     baseUrl: url,
-    fetchImpl: (input, init) =>
-      fetch(input, { ...init, headers: { origin: 'http://localhost:5173', ...(init?.headers ?? {}) } }),
+    fetchImpl: async (input, init) =>
+      fetch(input, { ...init, headers: { ...(init?.headers ?? {}), ...await pairOwner(url) } }),
   })
   return { bridge, url, client }
 }
 
-async function getJson(url, path, headers = PAGE_HEADERS) {
+async function getJson(url, path, headers) {
   const response = await fetch(`${url}${path}`, {
     method: 'GET',
-    headers,
+    headers: headers ?? await pairOwner(url),
     signal: AbortSignal.timeout(10000),
   })
   const text = await response.text()
@@ -97,23 +96,23 @@ async function listenForChange(url, topic, onOpen = () => {}) {
 }
 
 describe('the file route trust boundary', () => {
-  it('refuses a request with no page Origin and no same-origin fetch', async () => {
+  it('refuses a same-origin fetch without an owner credential', async () => {
     const root = makeRoot()
     writeFileSync(join(root, 'README.md'), 'hello\n')
     const { url } = await startBridge({ projectRoot: root })
 
-    const res = await getJson(url, filePath('README.md'), {})
-    expect(res.status).toBe(403)
-    expect(res.body.error).toBe(FILE_ORIGIN_PROBLEM)
+    const res = await getJson(url, filePath('README.md'), { 'sec-fetch-site': 'same-origin' })
+    expect(res.status).toBe(401)
+    expect(res.body).toEqual(ownerRefusal)
     expect(res.body.error).not.toContain(root)
   })
 
-  it('accepts a same-origin Sec-Fetch-Site header and reads a text file', async () => {
+  it('accepts a credential without Origin or Fetch Metadata and reads a text file', async () => {
     const root = makeRoot()
     writeFileSync(join(root, 'README.md'), 'hello\n')
     const { url, client } = await startBridge({ projectRoot: root })
 
-    const res = await getJson(url, filePath('README.md'), { 'sec-fetch-site': 'same-origin' })
+    const res = await getJson(url, filePath('README.md'), await pairOwner(url))
     expect(res.status).toBe(200)
     expect(res.body.path).toBe('README.md')
     expect(res.body.size).toBe(6)

@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { EventEmitter } from 'node:events'
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -82,12 +83,13 @@ describe('assistant route prompt checks', () => {
   async function post(prompt) {
     const replies = []
     const api = createAssistantApi({
+      resolveOwner: fakeResolveOwner,
       sendJson: (req, res, status, body) => replies.push({ status, body }),
       readJsonBody: async () => ({ prompt, confirmed: true }),
       runner: async () => 'ok',
       model: 'fake/model',
     })
-    await api.handle({ method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } }, {}, new URL('http://127.0.0.1/api/assistant'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/assistant'))
     return replies[0]
   }
 

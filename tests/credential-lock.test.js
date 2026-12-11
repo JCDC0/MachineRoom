@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -217,6 +218,7 @@ it('refuses to publish an endpoint when the lock changes after staging the write
   const replacement = { ...endpoint, baseUrl: 'https://example.org/v1', approvedOrigin: 'https://example.org' }
   const sendJson = vi.fn()
   const api = createEndpointsApi({
+    resolveOwner: fakeResolveOwner,
     runsFolder: folder,
     sendJson,
     readJsonBody: async () => ({ ...endpoint, confirmed: true }),
@@ -231,7 +233,7 @@ it('refuses to publish an endpoint when the lock changes after staging the write
     }
   })
 
-  const req = { method: 'POST', headers: { origin: 'http://localhost' } }
+  const req = { method: 'POST', headers: fakeOwnerHeaders }
   const res = {}
   await api.handle(req, res, { pathname: '/api/endpoints' })
   expect(sendJson).toHaveBeenCalledExactlyOnceWith(req, res, 503, { error: 'The key store is busy. Try again.' })
