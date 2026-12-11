@@ -278,6 +278,7 @@ describe('machine-room command line', () => {
     const stub = `
       let first = true;
       export function readTree() {}
+      export const VITE_PORT = 5173;
       export function createBridge({ projectRoot, port, onOpenProject }) {
         if (first) {
           first = false;
