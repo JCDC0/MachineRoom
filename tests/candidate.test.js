@@ -373,7 +373,7 @@ describe('runCandidate', () => {
     expect(errors.filter((line) => line.startsWith('build line '))).toHaveLength(20)
   })
 
-  it('starts the worktree room with the dist, the port and the flags that pass through', async () => {
+  it('starts the worktree room with the requested flags and no terminal input', async () => {
     const { base, worktree } = makeLaneRepo()
     mkdirSync(join(worktree, 'bin'), { recursive: true })
     writeFileSync(join(worktree, 'bin', 'machine-room.mjs'), [
@@ -415,6 +415,7 @@ describe('runCandidate', () => {
     running.catch(rejectReady)
     try {
       const output = await ready
+      expect(child.stdin).toBeNull()
       const argsLine = output.split(/\r?\n/).find((line) => line.startsWith('['))
       expect(JSON.parse(argsLine)).toEqual([
         '--dist', join(worktree, 'dist'),

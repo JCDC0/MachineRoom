@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add masked owner pairing in the launcher and short-lived owner credentials in the bridge (P985).
 - Bound sent lane messages, stop polling settled statuses and refresh conversations only for new log entries (P983).
 - Open only the touched folder card when an agent touches a file or folder (P981).
 - Mask keys and home paths in live run text and keep run conversations in the room's project (P961).
