@@ -6,6 +6,7 @@ import { orchestratorEntry, orchestratorId } from './agentStrip.js'
 import { isOrchestratorAgent } from './agentList.js'
 import { chatLines, normalizeChat } from './orchestratorChat.js'
 import { modelName } from './modelRefresh.js'
+import { useOwnerRead } from './ModelRefresh.jsx'
 import { subscribeToNotices } from './panels/notices.js'
 import { OPEN_CHAT_EVENT } from './transportOrchestrators.js'
 import {
@@ -203,6 +204,7 @@ export default function Inspector({
     orchestrators: orchestrator,
   })
 
+  const ownerReady = useOwnerRead(client)
   const [preview, setPreview] = useState(null)
   const [connection, setConnection] = useState(null)
   const [chat, setChat] = useState(null)
@@ -228,6 +230,7 @@ export default function Inspector({
       setPreview(null)
       return undefined
     }
+    if (!ownerReady) { setPreview(null); return undefined }
     let active = true
     setPreview({ loading: true, info: null, error: '' })
     client
@@ -243,7 +246,7 @@ export default function Inspector({
     return () => {
       active = false
     }
-  }, [item?.kind, item?.id, bridge, client])
+  }, [item?.kind, item?.id, bridge, client, ownerReady])
 
   useEffect(() => {
     if (item?.kind !== 'internet' || !bridge || !client || typeof client.network !== 'function') {
@@ -804,9 +807,10 @@ export default function Inspector({
               </ul>
             )}
 
-            {bridge && preview?.loading && <p className="mr-inspector-note mono">Reading the file.</p>}
-            {bridge && preview?.error && <p className="mr-inspector-error mono">{preview.error}</p>}
-            {bridge && preview?.info && (
+            {bridge && !ownerReady && <p className="mr-inspector-note mono">Unlock owner controls to see this.</p>}
+            {bridge && ownerReady && preview?.loading && <p className="mr-inspector-note mono">Reading the file.</p>}
+            {bridge && ownerReady && preview?.error && <p className="mr-inspector-error mono">{preview.error}</p>}
+            {bridge && ownerReady && preview?.info && (
               <>
                 <h3 className="mr-inspector-subtitle mono">Preview</h3>
                 {previewText.notice && <p className="mr-inspector-note mono">{previewText.notice}</p>}

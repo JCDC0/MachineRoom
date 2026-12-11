@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ModelPicker from './ModelPicker.jsx'
-import ModelRefresh from './ModelRefresh.jsx'
+import ModelRefresh, { useOwnerRead } from './ModelRefresh.jsx'
 import { useDialogFocus } from './dialogFocus.js'
 
 const NAME_PATTERN = /^[A-Za-z0-9 _-]{1,40}$/
@@ -164,6 +164,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
   const [keyNames, setKeyNames] = useState(() => (Array.isArray(initialKeys) ? initialKeys : []))
   const [loading, setLoading] = useState(() => !Array.isArray(initialEndpoints))
   const [error, setError] = useState('')
+  const ownerReady = useOwnerRead(client)
   const [modelsError, setModelsError] = useState('')
   const [note, setNote] = useState('')
   const [quickProvider, setQuickProvider] = useState(
@@ -441,6 +442,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
   }
 
   async function refreshModels(endpoint) {
+    if (!ownerReady) return
     if (!client || typeof client.endpointModels !== 'function' || typeof client.saveEndpoint !== 'function') {
       setError('The bridge is not reachable.')
       return
@@ -466,6 +468,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
   }
 
   async function fetchModels(nameForFetch) {
+    if (!ownerReady) return
     if (!client || typeof client.endpointModels !== 'function') {
       setError('The bridge is not reachable.')
       return
@@ -490,6 +493,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
   return (
     <div id="settings-direct-api" className="hud-settings-section endpoints-panel">
       <h3 className="hud-settings-section-title">Direct API</h3>
+      {!ownerReady && <p className="mono">Unlock owner controls to see this.</p>}
 
       <div className="endpoints-quick">
         <div className="endpoints-field">
@@ -589,7 +593,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
               <button
                 type="button"
                 className="hud-settings-switch"
-                disabled={busy}
+                disabled={busy || !ownerReady}
                 onClick={() => refreshModels(endpoint)}
               >
                 Refresh models
@@ -690,7 +694,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
                 <ModelRefresh
                   onRefresh={() => fetchModels(name.trim())}
                   loading={modelsBusy}
-                  disabled={busy || confirm !== null}
+                  disabled={busy || confirm !== null || !ownerReady}
                 />
               ) : null}
               <button type="button" className="hud-settings-switch" disabled={busy || confirm !== null} onClick={askSave}>

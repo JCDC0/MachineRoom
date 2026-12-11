@@ -1096,7 +1096,6 @@ export default function Hud({
         <div className="hud-dock-side">
           {settingsOpen && (
             <PanelBoundary label="Settings">
-              <OwnerUnlock client={client} />
               <Settings
               effects={effects}
               onChange={onSettingsChange}
@@ -1105,7 +1104,7 @@ export default function Hud({
               project={project}
               focusDirectApi={settingsDirectApi}
               onDirectApiFocused={clearSettingsDirectApi}
-            />
+            ><OwnerUnlock client={client} /></Settings>
             </PanelBoundary>
           )}
           <div id="hud-dock-costs" className="hud-dock-costs" />
@@ -1154,7 +1153,6 @@ export default function Hud({
       {wide && settingsOpen && (
         <div className="hud-dropdown is-settings">
           <PanelBoundary label="Settings">
-            <OwnerUnlock client={client} />
             <Settings
             effects={effects}
             onChange={onSettingsChange}
@@ -1163,7 +1161,7 @@ export default function Hud({
             project={project}
             focusDirectApi={settingsDirectApi}
             onDirectApiFocused={clearSettingsDirectApi}
-          />
+          ><OwnerUnlock client={client} /></Settings>
           </PanelBoundary>
         </div>
       )}

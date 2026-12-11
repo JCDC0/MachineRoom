@@ -11763,5 +11763,5 @@ button.ui-menu-item[aria-checked='true']::after {
 .owner-unlock { padding: 8px; display: grid; gap: 8px; }
 .owner-unlock form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
 .owner-unlock label { display: grid; gap: 8px; }
-.owner-unlock input, .owner-unlock button { min-height: 28px; color: white; background: black; border: 1px solid var(--border-soft); font: inherit; }
+.owner-unlock input { height: 22px; padding: 0 4px; color: var(--white); background: #1b1b1b; border: 1px solid rgb(255 255 255 / 0.2); border-radius: 2px; font: 10px var(--mono); }
 .owner-unlock p { color: var(--red); margin: 0; }
