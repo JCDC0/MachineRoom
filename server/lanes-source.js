@@ -632,6 +632,7 @@ export function createLanesSource(options = {}) {
       if (!checkout) checkoutMisses.set(key, now())
       if (!checkout) return null
       checkoutMisses.delete(key)
+      if (sameRepo.size >= 1024) sameRepo.delete(sameRepo.keys().next().value)
       sameRepo.set(key, pathKey(checkout) === pathKey(roomCheckout))
     }
     return sameRepo.get(key)

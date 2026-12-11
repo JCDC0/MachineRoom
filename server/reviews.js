@@ -327,7 +327,7 @@ export function createReviewsApi({
   const runGit = (cwd, args, options = {}) => gitRunner(cwd, args, { timeout: GIT_TIMEOUT_MS, ...options })
   let merging = false
   const reviewCache = new Map()
-  const scopeWarned = new Set()
+  const scopeWarned = new Map()
 
   function orchestratorRegistry() {
     return typeof orchestrators === 'function' ? orchestrators() : null
@@ -362,9 +362,8 @@ export function createReviewsApi({
   }
 
   function warnOutsideScope(lane, head, sub, parent, files) {
-    const key = `${lane}:${head}`
-    if (scopeWarned.has(key)) return
-    scopeWarned.add(key)
+    if (scopeWarned.get(lane) === head) return
+    scopeWarned.set(lane, head)
     const registry = orchestratorRegistry()
     if (!registry || typeof registry.find !== 'function') return
     const target = registry.find(parent)
