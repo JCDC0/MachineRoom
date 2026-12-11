@@ -1,3 +1,4 @@
+import OwnerUnlock from './OwnerUnlock.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDialogFocus } from './dialogFocus.js'
 import {
@@ -205,6 +206,7 @@ export default function Launcher({ client = null, live = false }) {
           Close
         </button>
       </header>
+      <OwnerUnlock client={client} />
       {busy ? (
         <p className="mr-launcher-status mono" role="status">
           {openingLabel(openingName)}

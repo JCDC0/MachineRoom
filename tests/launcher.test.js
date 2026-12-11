@@ -332,3 +332,19 @@ describe('machine-room command line', () => {
     }
   }, 12000)
 })
+import { act, createElement } from 'react'
+import OwnerUnlock from '../src/ui/OwnerUnlock.jsx'
+import { withDom } from './helpers/uiDom.js'
+
+describe('owner unlock control', () => {
+  it('stays hidden when pairing is off and appears when it is on', async () => {
+    await withDom(async ({ container, root }) => {
+      const client = { ownerStatus: async () => ({ pairing: false }) }
+      await act(async () => root.render(createElement(OwnerUnlock, { client })))
+      expect(container.querySelector('.owner-unlock')).toBeNull()
+      await act(async () => root.render(createElement(OwnerUnlock, { client: { ownerStatus: async () => ({ pairing: true }) } })))
+      expect(container.querySelector('.owner-unlock')).not.toBeNull()
+      expect(container.querySelector('input').type).toBe('password')
+    })
+  })
+})

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an in-memory owner unlock control to settings and the project launcher (P986).
+
 - Bound checkout lookups and scope warnings, and discard retired conversation compaction cutoffs (P984b).
 - Add masked owner pairing in the launcher and short-lived owner credentials in the bridge (P985).
 - Bound sent lane messages, stop polling settled statuses and refresh conversations only for new log entries (P983).

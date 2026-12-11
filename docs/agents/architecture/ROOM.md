@@ -77,3 +77,5 @@ The Keys section (`KeysSettings.jsx`, U124) lists the names `client.keys()` retu
 - Settings, Harnesses: a ready, enabled harness has `Test connection`. It asks `This sends one short prompt to KEY, which may use a little quota.` with `Test` and `Cancel`, then shows `Reached in Ns`, `Failed: LINE` or `Unknown: no clear reply in Ns`. Nothing runs on page load (P487).
 
 Run-end room messages show the lane, briefs, status and first commit subject on one line, with the full message under Details. Run-end `room` notices store and restore `firstCommit` from `record.commits[0]` as structured metadata, so `roomNoticeSummary` (`src/ui/roomNotice.js`) keeps semicolons inside a commit subject instead of splitting the summary line on `; `.
+
+The owner unlock control in settings and the project launcher appears when pairing is enabled. It pairs from a password field and keeps the credential in memory for this tab. Expiry, a bridge address change, a redirect or an owner authorization failure locks it. The owner retries the action after unlocking (P986).

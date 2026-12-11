@@ -1,3 +1,4 @@
+import { createOwnerSession } from './ownerSession.js'
 import { harnessUnavailableProblem, modelUnavailableProblem, resolveContextWindow } from '../../server/model-list.js'
 import { outcomeTable } from '../../server/outcomes.js'
 import { branchFor, buildPrompt, modelFor, parseBriefs } from '../briefs/briefs.js'
@@ -19,6 +20,8 @@ function laneHasHarness(lanes, harness) {
 }
 
 export const CLIENT_METHODS = [
+  'ownerStatus',
+  'pairOwner',
   'agents',
   'issues',
   'comments',
@@ -664,7 +667,7 @@ function seed(at) {
   }
 }
 
-export function createMockClient({ latencyMs = 120, runMs = latencyMs * 50, now = Date.now } = {}) {
+export function createMockClient({ latencyMs = 120, runMs = latencyMs * 50, now = Date.now, pairing = false } = {}) {
   const state = seed(now())
   state.agents = state.agents.map((agent) => ({ ...AGENT_DEFAULTS, ...agent }))
   let briefsText = SAMPLE_BRIEFS
@@ -1240,7 +1243,19 @@ export function createMockClient({ latencyMs = 120, runMs = latencyMs * 50, now 
     emit({ topic: 'orchestrator', id: headId })
   }
 
+  const ownerSession = createOwnerSession({ now })
+  ownerSession.select('http://mock')
+  const ownerFetch = async (url, options = {}) => {
+    if (url.endsWith('/status')) return new Response(JSON.stringify({ pairing }))
+    const value = JSON.parse(options.body).value
+    if (!pairing) return new Response(JSON.stringify({ error: 'Pairing is off for this room.' }), { status: 409 })
+    if (typeof value !== 'string' || value.length < 16 || value.length > 256) return new Response(JSON.stringify({ error: 'Pairing failed.' }), { status: 401 })
+    return new Response(JSON.stringify({ credential: 'mock-owner', expiresAt: new Date(now() + 43200000).toISOString() }))
+  }
   const client = {
+    ownerSession,
+    ownerStatus: () => ownerSession.status('http://mock', ownerFetch),
+    pairOwner: (value) => ownerSession.pair('http://mock', value, ownerFetch),
     agents: () =>
       call('agents', () => {
         if (!state.chosenLanes) return state.agents
