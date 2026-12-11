@@ -2770,6 +2770,7 @@ ${modelSummary}` : modelSummary
       return { status: 409, body: { error: SESSIONS_FULL_PROBLEM } }
     }
     branchTranscript = harness === 'claude' || harness === 'opencode' ? quotedTranscript(kept.filter((m) => m.chatOnly !== true)) : ''
+    compactionCutoffs.delete(currentConversationId)
     currentConversationId = randomUUID()
     currentSessionId = null
     currentTitle = title
@@ -2791,6 +2792,7 @@ ${modelSummary}` : modelSummary
     if (archiveCurrentSession() === ARCHIVE_FULL) {
       return { status: 409, body: { error: SESSIONS_FULL_PROBLEM } }
     }
+    compactionCutoffs.delete(currentConversationId)
     currentConversationId = randomUUID()
     currentSessionId = null
     currentTitle = null
@@ -2814,6 +2816,7 @@ ${modelSummary}` : modelSummary
     if (archiveCurrentSession() === ARCHIVE_FULL) {
       return { status: 409, body: { error: SESSIONS_FULL_PROBLEM } }
     }
+    compactionCutoffs.delete(currentConversationId)
     currentConversationId = randomUUID()
     currentSessionId = target.id
     currentTitle = target.title

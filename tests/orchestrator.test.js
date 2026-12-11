@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBridge } from '../server/index.js'
 import { activeLanesFileFor, writeActiveLanes } from '../server/active-lanes.js'
 import { createLanesSource, laneAgents } from '../server/lanes-source.js'
@@ -1508,6 +1508,37 @@ describe('autocompact', () => {
     rig.send('Turn 3: next owner turn.')
     await waitFor(() => rig.calls().length === 3 && rig.answer().state === 'idle', { timeoutMs: 15000, what: 'turn after compaction' })
     expect(rig.calls()).toHaveLength(3)
+  })
+
+  it('forgets retired compaction cutoffs and keeps the current one', async () => {
+    const rig = makeRig()
+    const originalSet = Map.prototype.set
+    let cutoffs
+    const spy = vi.spyOn(Map.prototype, 'set').mockImplementation(function (key, value) {
+      if (typeof value === 'string' && value.includes('-chat-') && value.endsWith('.log')) cutoffs = this
+      return originalSet.call(this, key, value)
+    })
+    try {
+      for (let index = 0; index < 3; index += 1) {
+        rig.send('Turn ' + index)
+        await waitIdle(rig, index * 2 + 1)
+        expect(rig.orchestrator.compact({ confirmed: true }).status).toBe(200)
+        await waitIdle(rig, index * 2 + 2)
+        expect(cutoffs?.size).toBe(1)
+        if (index < 2) {
+          const result = index === 0
+            ? rig.orchestrator.newSession({ confirmed: true })
+            : rig.orchestrator.branchSession({ index: 1, confirmed: true })
+          expect(result.status).toBe(200)
+          expect(cutoffs.size).toBe(0)
+        }
+      }
+      const saved = rig.orchestrator.listSessions()[0]
+      expect(rig.orchestrator.openSession(saved.id, { confirmed: true }).status).toBe(200)
+      expect(cutoffs.size).toBe(0)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('runs compact now with keep text and refuses while running or with no session', async () => {
