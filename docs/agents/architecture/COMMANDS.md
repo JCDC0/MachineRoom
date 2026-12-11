@@ -44,4 +44,6 @@ CI runs npm test, npm run build, npm run pack-check and npm run history-audit on
 npm run fixtures -- <frames-or-raw-events.jsonl> <sandbox-folder> <ids.json> [out-name]
 ```
 
+`npm run serve` and `machineroom` ask for a masked pairing value when input and output are both terminals. Use 16 to 256 characters or press Enter to skip. The launcher keeps its verifier in memory if the room switches projects. Candidates, unattended starts and port 5173 stay view only.
+
 The lint command is the build. There is no separate linter yet.
