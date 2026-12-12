@@ -10,6 +10,7 @@ import DispatchPanel from '../src/ui/panels/DispatchPanel.jsx'
 import { clearProjectDraft, clearSplitRun } from '../src/ui/panels/runs.js'
 import { buttonWithText, click, settle, type, withDom } from './helpers/uiDom.js'
 import { makeTempDir } from './helpers/tempRoot.js'
+import { ownerPairing, pairOwner } from './helpers/owner.js'
 
 const cleanups = []
 const trackedProjects = []
@@ -36,9 +37,10 @@ async function startSettingsBridge() {
   const project = tempDir('mr-plan-default-project-')
   const runs = tempDir('mr-plan-default-runs-')
   writeFileSync(join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node test.mjs' } }))
-  const bridge = createBridge({ projectRoot: project, port: 0, runsFolder: runs, env: {} })
+  const bridge = createBridge({ projectRoot: project, port: 0, runsFolder: runs, env: {}, ...ownerPairing })
   cleanups.push(() => bridge.stop())
   const { url } = await bridge.start()
+  const owner = await pairOwner(url)
   const client = createClient({
     baseUrl: url,
     fetchImpl: (input, init = {}) =>
@@ -46,7 +48,8 @@ async function startSettingsBridge() {
         ...init,
         headers: {
           ...init?.headers,
-          Origin: 'http://localhost:5173',
+          ...owner,
+          Origin: new URL(url).origin,
         },
       }),
   })
