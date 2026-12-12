@@ -1,9 +1,12 @@
-import { rmSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CODEX_SESSION_AGENT, createCodexSessionsReader } from '../server/codex-sessions.js'
+import { SESSION_HARNESSES as SERVER_SESSION_HARNESSES, harnessByKey as serverHarnessByKey } from '../server/harnesses/index.js'
 import { createOpencodeSessionsReader } from '../server/opencode-sessions.js'
 import { createSessionsSource } from '../server/sessions-source.js'
+import { SESSION_HARNESSES as CLIENT_SESSION_HARNESSES, harnessByKey as clientHarnessByKey } from '../src/harnesses/index.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
 const cleanups = []
@@ -121,5 +124,98 @@ describe('createSessionsSource sessionWorking', () => {
 
     source.tick()
     expect(source.sessionWorking('opencode-session')).toBe(false)
+  })
+
+  it('registers codex beside the other session harnesses and exposes codex-session', () => {
+    expect(SERVER_SESSION_HARNESSES.map((harness) => harness.key)).toEqual(['claude', 'hermes', 'opencode', 'agy', 'codex'])
+    expect(CLIENT_SESSION_HARNESSES.map((harness) => harness.sessionKey)).toEqual([
+      'claude-session',
+      'hermes-session',
+      'opencode-session',
+      'antigravity-session',
+      'codex-session',
+    ])
+    expect(serverHarnessByKey.codex.createSessionsReader).toBe(createCodexSessionsReader)
+    expect(clientHarnessByKey.codex.sessionKey).toBe('codex-session')
+
+    const dir = makeTempDir('mr-ss-default-')
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+    const source = createSessionsSource({ projectRoot: dir, runsFolder: dir, home: dir })
+    cleanups.push(() => source.stop())
+    expect(source.agents.map((agent) => agent.key)).toEqual([
+      'claude-session',
+      'hermes-session',
+      'opencode-session',
+      'antigravity-session',
+      'codex-session',
+    ])
+    expect(source.agents.at(-1)).toEqual(CODEX_SESSION_AGENT)
+    expect(source.readers).toHaveLength(5)
+  })
+
+  it('reports codex-session working from a real createCodexSessionsReader', () => {
+    const dir = makeTempDir('mr-ss-codex-')
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+    const dayDir = join(dir, '.codex', 'sessions', '2026', '12', '12')
+    mkdirSync(dayDir, { recursive: true })
+    let clock = 2000
+    const reader = createCodexSessionsReader({
+      projectRoot: dir,
+      home: dir,
+      runsFolder: dir,
+      quietMs: 30000,
+      now: () => clock,
+    })
+    cleanups.push(() => reader.stop())
+    const source = createSessionsSource({ projectRoot: dir, readers: [() => reader] })
+
+    source.tick()
+    expect(source.sessionWorking('codex-session')).toBe(false)
+
+    clock = 3000
+    const file = join(dayDir, 'rollout-2026-12-12T10-00-00-thread-1.jsonl')
+    writeFileSync(
+      file,
+      `${JSON.stringify({ type: 'session_meta', payload: { id: 'thread-1', cwd: dir } })}\n${JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'task_started' },
+      })}\n`
+    )
+    source.tick()
+    expect(source.sessionWorking('codex-session')).toBe(true)
+
+    clock = 4000
+    writeFileSync(
+      file,
+      `${JSON.stringify({ type: 'session_meta', payload: { id: 'thread-1', cwd: dir } })}\n${JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'task_started' },
+      })}\n${JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'task_complete' },
+      })}\n`
+    )
+    source.tick()
+    expect(source.sessionWorking('codex-session')).toBe(false)
+  })
+
+  it('lists codex-session in Waiting and familyTree top selection', async () => {
+    const { createElement } = await import('react')
+    const { renderToString } = await import('react-dom/server')
+    const { default: Waiting } = await import('../src/ui/Waiting.jsx')
+    const { familyTree } = await import('../src/ui/family.js')
+
+    const html = renderToString(
+      createElement(Waiting, {
+        status: 'live',
+        agents: [
+          { key: 'orchestrator', name: 'Orchestrator', status: 'idle' },
+          { key: 'claude-session', name: 'Claude Code session', sessionReader: true },
+          { key: 'codex-session', name: 'Codex session', sessionReader: true },
+        ],
+      })
+    )
+    expect(html).toContain('Watching Claude Code and Codex sessions.')
+    expect(familyTree({ top: 'codex-session', nodes: [] }).top).toBe('codex-session')
   })
 })
