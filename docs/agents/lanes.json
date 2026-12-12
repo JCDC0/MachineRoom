@@ -545,7 +545,7 @@
     "modelHint": "the owner chose GPT-6.3 Astra at medium effort on 2026-12-12, superseding GPT-6.2 Sol at high",
     "cli": {
       "harness": "codex",
-      "bin": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe",
+      "bin": "codex",
       "commits": "runner",
       "model": "gpt-6.3-astra",
       "effort": "medium",
