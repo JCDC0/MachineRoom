@@ -13,9 +13,8 @@ export default function OwnerUnlock({ client }) {
     const required = () => client?.ownerSession?.ownerRequired?.() === true
     function readStatus() {
       const current = ++ticket
-      if (required()) setPairing(true)
       if (typeof client?.ownerStatus !== 'function') {
-        if (!required()) setPairing(false)
+        setPairing(required())
         return
       }
       client.ownerStatus().then((status) => {
@@ -24,7 +23,7 @@ export default function OwnerUnlock({ client }) {
         if (active && current === ticket) setPairing(required())
       })
     }
-    setPairing(required())
+    setPairing(false)
     setUnlocked(client?.ownerSession?.unlocked() === true)
     const unsubscribe = client?.ownerSession?.subscribe(() => {
       if (!active) return
