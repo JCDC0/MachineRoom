@@ -73,3 +73,7 @@ Scope: `aa894afa..02813349` (P985 to P987c) across `docs/agents/architecture/LIV
 **P991. Align docs with the owner credential (P985 to P987c).** Apply the 24 doc fixes from `docs/agents/AUDIT-2026-12-DOCS-14.md`: replace the remaining `page Origin` descriptions on P987c routes in `LIVE.md`, `ROOM.md` and `CODE.md`; add `server/owner-auth.js`, `src/control/ownerSession.js`, `src/ui/OwnerUnlock.jsx`, `tests/helpers/owner.js`, the `/api/owner/*` routes and the four `tests/owner-*.test.*` files to `CODE.md` and update the stale test lines there; update `OWNER-AUTH.md` lines `15` and `21` to reflect P985 to P987c; add the terminal pairing prompt and view-only notes (port 5173, skipped pairing, no terminal) to `ARCHITECTURE.md` and `README.md`. Leave the routes owned by P988 unchanged.
 
 Files: docs/agents/architecture/LIVE.md, docs/agents/architecture/ROOM.md, docs/agents/architecture/CODE.md, docs/agents/OWNER-AUTH.md, docs/agents/ARCHITECTURE.md, README.md
+
+## Orchestrator's grading
+
+All 24 findings checked against the code at `02813349` and accepted. Finding 1 (`LIVE.md`) waits for P988, which edits `LIVE.md`; P991 takes findings 2 to 24.
