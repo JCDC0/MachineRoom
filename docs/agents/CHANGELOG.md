@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Align `LIVE.md`, `OWNER-AUTH.md`, `ORCHESTRATOR-AGENT.md`, `FREE-HIERARCHY.md` and `HIERARCHY.md` with P988 owner credentials and actor limits (P995).
 - Align `ROOM.md`, `CODE.md`, `OWNER-AUTH.md`, `ARCHITECTURE.md` and `README.md` with owner credential pairing and view-only modes (P991).
 - Lock the owner session on a bridge replacement and recover the unlock control after a failed status read (P992).
 - Require owner credentials for the remaining controls and reserve custom checks and Bypass starts for the owner (P988).
