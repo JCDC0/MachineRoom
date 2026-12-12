@@ -48,7 +48,9 @@ Without `npm link`, run this in the MachineRoom folder:
 npm run serve -- up --root FOLDER --open
 ```
 
-The room listens on port 5174 by default (`--port <n>` picks another port). To try the demo tour without another project, start the room here with `npm run serve -- up` and open `http://127.0.0.1:5174/?replay&fixture=scenario-i&tour`.
+Starting the room in a terminal asks for a pairing value of 16 to 256 characters (press Enter to skip). On the room page, enter that value under Owner controls in Settings or the project picker to unlock owner actions and private reads. A room started with no terminal, with the prompt skipped, or on port 5173 shows the room but refuses owner controls.
+
+The room listens on port 5174 by default (`--port <n>` picks another port). To try the demo tour without another project, start the room here with `npm run serve -- up` (press Enter at the pairing prompt) and open `http://127.0.0.1:5174/?replay&fixture=scenario-i&tour`.
 
 MachineRoom keeps its records, logs and costs on this computer; the agents still send your code to their model providers.
 

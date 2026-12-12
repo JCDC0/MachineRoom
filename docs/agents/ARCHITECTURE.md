@@ -36,10 +36,10 @@ At 900 pixels and wider, the menu row, the lens and the transport fill the first
 ## Commands in short
 
 - `npm install` installs the dependencies.
-- `npm run dev` serves the page from Vite at http://localhost:5173.
+- `npm run dev` serves the page from Vite at http://localhost:5173, view only for owner controls.
 - `npm run preview` serves the built viewer through Vite on its own port, with no bridge.
-- `npm run serve` serves the built viewer and the bridge on one port, and its `doctor` and `up` subcommands check the project first.
-- `machineroom [FOLDER]` runs `up` on that folder after `npm link`, with `--no-open` to keep the browser closed.
+- `npm run serve` serves the built viewer and the bridge on one port, and its `doctor` and `up` subcommands check the project first. Starting the room in a terminal prompts for a masked pairing value (Enter to skip) to unlock owner controls; skipped, port 5173 and non-terminal starts stay view only.
+- `machineroom [FOLDER]` runs `up` on that folder after `npm link`, with `--no-open` to keep the browser closed. Terminal starts prompt for the same masked pairing value (Enter to skip); skipped, port 5173 and non-terminal starts stay view only.
 - `npm run pack-check` checks what an npm pack would hold.
 - `npm run scale-live` builds a seeded checkout, starts the bridge on it and times the large-project paths.
 - `npm run scale-probe` times the room's stages in memory against the frame budget.
