@@ -2398,7 +2398,7 @@ describe('the record of a project run on a git project', { timeout: 30000 }, () 
 
   it.each([
     { source: '--started-by', flags: ['--started-by=agy:bad/path'], fromEnv: '' },
-    { source: 'MACHINEROOM_STARTED_BY', flags: [], fromEnv: 'codex:session-a' },
+    { source: 'MACHINEROOM_STARTED_BY', flags: [], fromEnv: 'machineroom:session-a' },
   ])('refuses a bad session starter from $source', async ({ source, flags, fromEnv }) => {
     const result = await runLane(['opencode', 'P739', ...flags], { MACHINEROOM_STARTED_BY: fromEnv })
     expect(result.code).toBe(1)
