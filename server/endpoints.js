@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -29,8 +30,6 @@ export const PROVIDERS = [
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
-export const SAVE_ORIGIN_PROBLEM = 'A request to save an endpoint needs a page Origin.'
-export const DELETE_ORIGIN_PROBLEM = 'A request to delete an endpoint needs a page Origin.'
 export const SAVE_CONFIRM_PROBLEM = 'Confirm saving the endpoint first.'
 export const DELETE_CONFIRM_PROBLEM = 'Confirm deleting the endpoint first.'
 export const NAME_PROBLEM = 'The endpoint name must be 1 to 40 letters, digits, spaces, dashes or underscores.'
@@ -46,7 +45,6 @@ export const NO_KEY_PROBLEM = 'The key slot has no key.'
 export const MODELS_FAILED_PROBLEM = 'The endpoint did not answer its model list.'
 const MODELS_TIMEOUT_PROBLEM = 'The endpoint did not answer within 10 seconds.'
 const MODELS_JSON_PROBLEM = 'The endpoint model list was not JSON.'
-const QUICK_ORIGIN_PROBLEM = 'A request to save a Direct API key needs a page Origin.'
 const QUICK_CONFIRM_PROBLEM = 'Confirm saving the Direct API key first.'
 const QUICK_KEY_PROBLEM = 'The key must be 1 to 500 characters.'
 const QUICK_KEY_SAVE_PROBLEM = 'The Direct API key could not be saved.'
@@ -57,7 +55,6 @@ const REPLACE_KEY_PROVIDER_PROBLEM = 'The key can only be replaced on the endpoi
 const REPLACE_KEY_SLOT_PROBLEM = 'This endpoint has no key slot to replace.'
 const REPLACE_KEY_SHARED_PROBLEM = 'That key slot is shared with another endpoint or web search.'
 export const PIN_PROBLEM = 'A pin is a model name of at most 200 characters.'
-export const PIN_ORIGIN_PROBLEM = 'A change to the model pins needs a page Origin.'
 
 function endpointsFile(runsFolder) {
   return join(runsFolder, 'endpoints.json')
@@ -405,6 +402,7 @@ export function modelIdsFromAnswer(data) {
 }
 
 export function createEndpointsApi(options = {}) {
+  const { resolveOwner } = options
   const runsDir = options.runsFolder ?? ''
   const sendJson = options.sendJson
   const readJsonBody = options.readJsonBody
@@ -609,7 +607,6 @@ export function createEndpointsApi(options = {}) {
   async function handle(req, res, url) {
     const path = url.pathname
     const method = req.method ?? 'GET'
-    const page = Boolean(req.headers.origin)
 
     if (path === '/api/providers') {
       if (method !== 'GET') {
@@ -629,10 +626,7 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: SAVE_ORIGIN_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {
@@ -678,10 +672,7 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: QUICK_ORIGIN_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {
@@ -744,6 +735,7 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const name = decodePathPart(modelsMatch[1], req, res, sendJson)
       if (name === null) return true
       const endpoint = resolveEndpoint(runsDir, name)
@@ -778,10 +770,7 @@ export function createEndpointsApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: DELETE_ORIGIN_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const name = decodePathPart(deleteMatch[1], req, res, sendJson)
       if (name === null) return true
       const body = await readJsonBody(req, res)
@@ -820,6 +809,7 @@ export function createEndpointsApi(options = {}) {
 }
 
 export function createModelPinsApi(options = {}) {
+  const { resolveOwner } = options
   const runsDir = options.runsFolder ?? ''
   const sendJson = options.sendJson
   const readJsonBody = options.readJsonBody
@@ -838,10 +828,7 @@ export function createModelPinsApi(options = {}) {
       return true
     }
 
-    if (!req.headers.origin) {
-      sendJson(req, res, 403, { error: PIN_ORIGIN_PROBLEM })
-      return true
-    }
+    if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
 
     const body = await readJsonBody(req, res)
     if (body === null) return true

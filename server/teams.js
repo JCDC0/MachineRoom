@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import {
@@ -17,7 +18,6 @@ import { chatFileFor, ORCHESTRATOR_KEY } from './orchestrator.js'
 const MAX_TEAMS = 20
 export const TEAM_NAME_PROBLEM = 'The team name must be 1 to 40 characters.'
 export const CONFIRM_TEAM_PROBLEM = 'Confirm the team action first.'
-export const ORIGIN_TEAMS_PROBLEM = 'A request to change teams needs a page Origin.'
 export const TURN_RUNNING_PROBLEM = 'An orchestrator turn is running. Stop it or wait first.'
 export const LANE_RUN_OPEN_PROBLEM = 'A lane run is open. Stop it or wait first.'
 export const UNKNOWN_PROJECT_PROBLEM = 'The project path must be in recent projects or be the current project.'
@@ -77,6 +77,7 @@ function isKnownProject(projectPath, runsFolder, currentRoot) {
 }
 
 export function createTeamsApi(options = {}) {
+  const { resolveOwner } = options
   const projectRoot = options.projectRoot ? resolve(options.projectRoot) : process.cwd()
   const runsDir = options.runsFolder ? resolve(options.runsFolder) : defaultRunsFolder()
   const sendJson = options.sendJson
@@ -155,7 +156,6 @@ export function createTeamsApi(options = {}) {
   async function handle(req, res, url) {
     const path = url.pathname
     const method = req.method ?? 'GET'
-    const page = Boolean(req.headers.origin)
 
     if (path === '/api/teams') {
       if (method === 'GET') {
@@ -167,10 +167,7 @@ export function createTeamsApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_TEAMS_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {
@@ -223,10 +220,7 @@ export function createTeamsApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_TEAMS_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const name = decodePathPart(applyMatch[1], req, res, sendJson)
       if (name === null) return true
       const body = await readJsonBody(req, res)
@@ -316,10 +310,7 @@ export function createTeamsApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_TEAMS_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const name = decodePathPart(deleteMatch[1], req, res, sendJson)
       if (name === null) return true
       const body = await readJsonBody(req, res)
@@ -354,10 +345,7 @@ export function createTeamsApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_TEAMS_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {

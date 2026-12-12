@@ -1,3 +1,4 @@
+import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { createServer } from 'node:http'
@@ -34,7 +35,6 @@ import {
   MCP_TOOLS_PROBLEM,
   MCP_TRANSPORT_PROBLEM,
   MCP_URL_PROBLEM,
-  OWNER_MCP_PROBLEM,
   callMcpServerTool,
   callMcpTool,
   cleanMcpServer,
@@ -317,19 +317,19 @@ async function startLocalMcpServer() {
 async function startMcpBridge() {
   const runsDir = useTempDir('mr-mcp-runs-')
   const projectRoot = useTempDir('mr-mcp-project-')
-  const started = await startLaneBridge({ runsDir, projectRoot })
+  const started = await startLaneBridge({ runsDir, projectRoot, bridge: ownerPairing })
   cleanups.push(() => started.stop())
   return started
 }
 
-function pageGet(url, path, headers = {}) {
-  return getJson(`${url}${path}`, { headers: { origin: new URL(url).origin, ...headers } })
+async function pageGet(url, path, headers = {}) {
+  return getJson(`${url}${path}`, { headers: { ...await pairOwner(url), ...headers } })
 }
 
-function pagePost(url, path, body, headers = {}) {
+async function pagePost(url, path, body, headers = {}) {
   return getJson(`${url}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: new URL(url).origin, ...headers },
+    headers: { 'content-type': 'application/json', ...await pairOwner(url), ...headers },
     body: JSON.stringify(body),
   })
 }
@@ -919,7 +919,7 @@ describe('/api/mcp routes', () => {
     expect(answer.body).toEqual({ ok: true, servers: [] })
   })
 
-  it('refuses every MCP route with no Origin', async () => {
+  it('refuses every MCP route without an owner credential', async () => {
     const { url, runsDir } = await startMcpBridge()
     writeMcpServers(runsDir, [{ name: 'web', transport: 'http', url: 'http://127.0.0.1:1/mcp', enabled: true }])
     const asks = [
@@ -935,19 +935,20 @@ describe('/api/mcp routes', () => {
         headers: { 'content-type': 'application/json' },
         body: ask.body ? JSON.stringify(ask.body) : undefined,
       })
-      expect(res.status, `${ask.method} ${ask.path}`).toBe(403)
-      expect(res.body).toEqual({ error: OWNER_MCP_PROBLEM })
+      expect(res.status, `${ask.method} ${ask.path}`).toBe(401)
+      expect(res.body).toEqual(ownerRefusal)
     }
     expect(readMcpServers(runsDir)).toHaveLength(1)
   })
 
-  it('takes a same-origin page GET with no Origin header', async () => {
+  it('takes an owner GET without an Origin header', async () => {
     const { url } = await startMcpBridge()
+    const headers = await pairOwner(url)
     for (const path of ['/api/mcp/servers', '/api/mcp/tools']) {
-      const answer = await getJson(`${url}${path}`, { headers: { 'sec-fetch-site': 'same-origin' } })
+      const answer = await getJson(`${url}${path}`, { headers })
       expect(answer.status, path).toBe(200)
     }
-    const servers = await getJson(`${url}/api/mcp/servers`, { headers: { 'sec-fetch-site': 'same-origin' } })
+    const servers = await getJson(`${url}/api/mcp/servers`, { headers })
     expect(servers.body).toEqual({ ok: true, servers: [] })
   })
 

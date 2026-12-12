@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -63,8 +64,8 @@ it('masks MCP displays and responses while retaining private settings on edits',
       : { jsonrpc: '2.0', id: request.id, result })
   })
   let answer
-  const api = createMcpApi({ runsFolder: dir, sendJson: (_req, _res, _status, body) => { answer = body }, readJsonBody: async () => ({ confirmed: true, server: 'test', tool: 'echo' }) })
-  const request = { method: 'POST', headers: { origin: 'http://localhost' } }
+  const api = createMcpApi({ resolveOwner: fakeResolveOwner, runsFolder: dir, sendJson: (_req, _res, _status, body) => { answer = body }, readJsonBody: async () => ({ confirmed: true, server: 'test', tool: 'echo' }) })
+  const request = { method: 'POST', headers: fakeOwnerHeaders }
   await api.handle(request, {}, new URL('http://localhost/api/mcp/call'))
   safe(answer.result.content[0].text)
   await api.handle({ ...request, method: 'GET' }, {}, new URL('http://localhost/api/mcp/tools'))

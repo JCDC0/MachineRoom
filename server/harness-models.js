@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { readHarnessSettings } from './harness-settings.js'
 import { quietAgy } from './quiet-agy.js'
 import { spawn } from 'node:child_process'
@@ -17,16 +18,9 @@ const CACHE_TTL_MS = 6 * 60 * 60 * 1000
 const COMMAND_TIMEOUT_MS = 30000
 const MAX_OUTPUT_BYTES = 1024 * 1024
 const KNOWN_HARNESSES = ['claude', 'opencode', 'agy', 'acp', 'machineroom', 'codex', 'copilot', 'hermes']
-export const OWNER_MODELS_PROBLEM = 'Only the owner can refresh the model list.'
 export const DIRECT_API_KEY_PROBLEM = 'Add a Direct API key in Settings first.'
 
 const VARIABLE = /%([A-Za-z_][A-Za-z0-9_]*)%/g
-
-function pageRequest(req) {
-  const headers = req.headers ?? {}
-  if (headers.origin) return true
-  return headers['sec-fetch-site'] === 'same-origin'
-}
 
 export function runsFolderDefault(env = process.env) {
   return defaultRunsFolder(env)
@@ -460,6 +454,7 @@ export async function getHarnessModels(harness, {
 }
 
 export function createHarnessModelsApi(options = {}) {
+  const { resolveOwner } = options
   const runsDir = options.runsFolder ?? defaultRunsFolder()
   const lanes = options.lanes ?? (() => readLanes())
   const env = options.env ?? process.env
@@ -484,10 +479,7 @@ export function createHarnessModelsApi(options = {}) {
       sendJson(req, res, 405, { error: 'Method not allowed.' })
       return true
     }
-    if (!pageRequest(req)) {
-      sendJson(req, res, 403, { error: OWNER_MODELS_PROBLEM })
-      return true
-    }
+    if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
 
     const harness = decodePathPart(match[1], req, res, sendJson)
     if (harness === null) return true

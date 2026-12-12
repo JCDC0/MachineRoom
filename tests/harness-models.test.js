@@ -1,3 +1,4 @@
+import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -7,7 +8,7 @@ import {
   DIRECT_API_KEY_PROBLEM,
   getHarnessModels,
   modelAllowed,
-  OWNER_MODELS_PROBLEM,
+
   parseAgyModels,
   parseHelpForListCommand,
   parseOpencodeModels,
@@ -263,11 +264,11 @@ describe('modelAllowed validation helper', () => {
 describe('harness models bridge route and client', () => {
   it('answers 400 for malformed encoding in the harness models route', async () => {
     const runs = tempDir('bridge-runs-')
-    const bridge = createBridge({ port: 0, runsFolder: runs, lanesFile: null, lanesSource: { folder: runs, lanes: {}, pollMs: 50 } })
+    const bridge = createBridge({ ...ownerPairing, port: 0, runsFolder: runs, lanesFile: null, lanesSource: { folder: runs, lanes: {}, pollMs: 50 } })
     const started = await bridge.start()
     cleanups.push(() => bridge.stop())
     const baseUrl = `http://127.0.0.1:${started.port}`
-    const res = await fetch(`${baseUrl}/api/harnesses/%ZZ/models`, { headers: { origin: baseUrl } })
+    const res = await fetch(`${baseUrl}/api/harnesses/%ZZ/models`, { headers: await pairOwner(baseUrl) })
     expect(res.status).toBe(400)
     expect(await res.json()).toEqual({ error: 'The path has invalid encoding.' })
   })
@@ -289,6 +290,7 @@ describe('harness models bridge route and client', () => {
     }
 
     const bridge = createBridge({
+      ...ownerPairing,
       port: 0,
       runsFolder: runs,
       lanesFile: null,
@@ -303,9 +305,10 @@ describe('harness models bridge route and client', () => {
     cleanups.push(() => bridge.stop())
 
     const baseUrl = `http://127.0.0.1:${started.port}`
+    const headers = await pairOwner(baseUrl)
     const client = createClient({
       baseUrl,
-      fetchImpl: (url, init = {}) => fetch(url, { ...init, headers: { ...(init.headers ?? {}), origin: baseUrl } }),
+      fetchImpl: (url, init = {}) => fetch(url, { ...init, headers: { ...(init.headers ?? {}), ...headers } }),
     })
 
     const res1 = await client.harnessModels({ harness: 'agy' })
@@ -326,9 +329,10 @@ describe('harness models bridge route and client', () => {
     expect(mockRes.models.length).toBeGreaterThan(0)
   })
 
-  it('refuses the models route with no Origin and takes the page Origin', async () => {
+  it('refuses an unpaired model list and accepts a credential', async () => {
     const runs = tempDir('bridge-guard-')
     const bridge = createBridge({
+      ...ownerPairing,
       port: 0,
       runsFolder: runs,
       lanesFile: null,
@@ -342,17 +346,18 @@ describe('harness models bridge route and client', () => {
     cleanups.push(() => bridge.stop())
     const baseUrl = `http://127.0.0.1:${started.port}`
     const res = await fetch(`${baseUrl}/api/harnesses/agy/models`)
-    expect(res.status).toBe(403)
-    expect(await res.json()).toEqual({ error: OWNER_MODELS_PROBLEM })
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual(ownerRefusal)
 
-    const page = await fetch(`${baseUrl}/api/harnesses/agy/models`, { headers: { origin: baseUrl } })
+    const page = await fetch(`${baseUrl}/api/harnesses/agy/models`, { headers: await pairOwner(baseUrl) })
     expect(page.status).toBe(200)
     expect((await page.json()).harness).toBe('agy')
   })
 
-  it('takes a same-origin GET with no Origin from the page', async () => {
+  it('refuses Fetch Metadata without an owner credential', async () => {
     const runs = tempDir('bridge-guard-')
     const bridge = createBridge({
+      ...ownerPairing,
       port: 0,
       runsFolder: runs,
       lanesFile: null,
@@ -367,8 +372,8 @@ describe('harness models bridge route and client', () => {
     const res = await fetch(`http://127.0.0.1:${started.port}/api/harnesses/agy/models`, {
       headers: { 'sec-fetch-site': 'same-origin' },
     })
-    expect(res.status).toBe(200)
-    expect((await res.json()).harness).toBe('agy')
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual(ownerRefusal)
   })
 
   it('includes cached live models in GET /api/harnesses', async () => {
@@ -378,6 +383,7 @@ describe('harness models bridge route and client', () => {
     ])
 
     const bridge = createBridge({
+      ...ownerPairing,
       port: 0,
       runsFolder: runs,
       lanesFile: null,

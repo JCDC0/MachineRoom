@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,8 +17,6 @@ import {
   NOT_FOUND_PROBLEM,
   NOT_IN_LIST_PROBLEM,
   NOT_SUPPORTED_PROBLEM,
-  ORIGIN_FORGET_PROBLEM,
-  ORIGIN_PROBLEM,
   PRUNE_INTERVAL_MS,
   TURN_RUNNING_PROBLEM,
   LANES_RUNNING_PROBLEM,
@@ -116,6 +115,7 @@ describe('projects api', () => {
   it('adds current root to projects.json when bridge starts and answers GET /api/projects', async () => {
     const env = createEnvironment()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -205,6 +205,7 @@ describe('projects api', () => {
     expect(info.name).toBe('nested')
 
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: subfolder,
       runsFolder: env.runs,
       port: 0,
@@ -300,6 +301,7 @@ describe('projects api', () => {
     mkdirSync(join(tempProject, '.git'), { recursive: true })
 
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: tempProject,
       runsFolder: env.runs,
       port: 0,
@@ -363,9 +365,10 @@ describe('projects api', () => {
     expect(stored.recent.map((r) => r.path)).not.toContain(resolve(missing))
   })
 
-  it('refuses POST /api/projects/forget without a page Origin with 403', async () => {
+  it('refuses POST /api/projects/forget without an owner credential with 401', async () => {
     const env = createEnvironment()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -378,13 +381,14 @@ describe('projects api', () => {
       path: env.siblingGit,
       confirmed: true,
     })
-    expect(res.status).toBe(403)
-    expect(res.body.error).toBe(ORIGIN_FORGET_PROBLEM)
+    expect(res.status).toBe(401)
+    expect(res.body).toEqual(ownerRefusal)
   })
 
   it('refuses unconfirmed POST /api/projects/forget with 400', async () => {
     const env = createEnvironment()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -396,7 +400,7 @@ describe('projects api', () => {
     const res = await postJson(
       `${info.url}/api/projects/forget`,
       { path: env.siblingGit },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(res.status).toBe(400)
     expect(res.body.error).toBe(CONFIRM_FORGET_PROBLEM)
@@ -405,6 +409,7 @@ describe('projects api', () => {
   it('refuses POST /api/projects/forget for a path not in the list with 400', async () => {
     const env = createEnvironment()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -416,7 +421,7 @@ describe('projects api', () => {
     const res = await postJson(
       `${info.url}/api/projects/forget`,
       { path: env.siblingGit, confirmed: true },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(res.status).toBe(400)
     expect(res.body.error).toBe(NOT_IN_LIST_PROBLEM)
@@ -429,6 +434,7 @@ describe('projects api', () => {
     recordProject(file, env.outsideRepo)
 
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -440,7 +446,7 @@ describe('projects api', () => {
     const res = await postJson(
       `${info.url}/api/projects/forget`,
       { path: env.siblingGit, confirmed: true },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(res.status).toBe(200)
     expect(res.body.current).toEqual({
@@ -458,8 +464,8 @@ describe('projects api', () => {
 
     const client = createClient({
       baseUrl: info.url,
-      fetchImpl: (input, init) =>
-        fetch(input, { ...init, headers: { ...init?.headers, origin: info.url } }),
+      fetchImpl: async (input, init) =>
+        fetch(input, { ...init, headers: { ...init?.headers, ...await pairOwner(info.url) } }),
     })
     const clientRes = await client.forgetProject({ path: env.outsideRepo, confirmed: true })
     expect(clientRes.recent).toHaveLength(0)
@@ -469,9 +475,10 @@ describe('projects api', () => {
     expect(storedAfterClient.recent[0].path).toBe(resolve(env.root))
   })
 
-  it('refuses POST /api/projects/open without a page Origin with 403', async () => {
+  it('refuses POST /api/projects/open without an owner credential with 401', async () => {
     const env = createEnvironment()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -484,13 +491,14 @@ describe('projects api', () => {
       path: env.siblingGit,
       confirmed: true,
     })
-    expect(res.status).toBe(403)
-    expect(res.body.error).toBe(ORIGIN_PROBLEM)
+    expect(res.status).toBe(401)
+    expect(res.body).toEqual(ownerRefusal)
   })
 
   it('refuses unconfirmed POST /api/projects/open with 400', async () => {
     const env = createEnvironment()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -502,7 +510,7 @@ describe('projects api', () => {
     const res = await postJson(
       `${info.url}/api/projects/open`,
       { path: env.siblingGit },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(res.status).toBe(400)
     expect(res.body.error).toBe(CONFIRM_OPEN_PROBLEM)
@@ -511,6 +519,7 @@ describe('projects api', () => {
   it('refuses a non-absolute path with 400 and one sentence', async () => {
     const env = createEnvironment()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -522,7 +531,7 @@ describe('projects api', () => {
     const res = await postJson(
       `${info.url}/api/projects/open`,
       { path: 'relative/folder', confirmed: true },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(res.status).toBe(400)
     expect(res.body.error).toBe(NOT_ABSOLUTE_PROBLEM)
@@ -531,6 +540,7 @@ describe('projects api', () => {
   it('refuses a path that does not exist with 400 and one sentence', async () => {
     const env = createEnvironment()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -542,7 +552,7 @@ describe('projects api', () => {
     const res = await postJson(
       `${info.url}/api/projects/open`,
       { path: join(env.base, 'non-existent'), confirmed: true },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(res.status).toBe(400)
     expect(res.body.error).toBe(NOT_FOUND_PROBLEM)
@@ -554,6 +564,7 @@ describe('projects api', () => {
     writeFileSync(filePath, 'hello')
 
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -565,7 +576,7 @@ describe('projects api', () => {
     const res = await postJson(
       `${info.url}/api/projects/open`,
       { path: filePath, confirmed: true },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(res.status).toBe(400)
     expect(res.body.error).toBe(NOT_FOLDER_PROBLEM)
@@ -578,6 +589,7 @@ describe('projects api', () => {
     })
     const answers = []
     const api = createProjectsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: env.root,
       runsFolder: env.runs,
       orchestrators: fakeOrchestrators,
@@ -588,7 +600,7 @@ describe('projects api', () => {
       readJsonBody: async () => ({ path: env.siblingGit, confirmed: true }),
     })
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/projects/open')
     )
@@ -601,6 +613,7 @@ describe('projects api', () => {
     const env = createEnvironment()
     const answers = []
     const api = createProjectsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: env.root,
       runsFolder: env.runs,
       runs: { isRunning: () => true },
@@ -611,7 +624,7 @@ describe('projects api', () => {
       readJsonBody: async () => ({ path: env.siblingGit, confirmed: true }),
     })
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/projects/open')
     )
@@ -626,6 +639,7 @@ describe('projects api', () => {
     const answers = []
     const openedPaths = []
     const api = createProjectsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: env.root,
       runsFolder: env.runs,
       onOpenProject: (targetPath) => {
@@ -637,7 +651,7 @@ describe('projects api', () => {
       readJsonBody: async () => ({ path: env.siblingGit, confirmed: true }),
     })
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/projects/open')
     )
@@ -652,6 +666,7 @@ describe('projects api', () => {
     const answers = []
     const openedPaths = []
     const api = createProjectsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: env.root,
       runsFolder: env.runs,
       onOpenProject: (targetPath) => {
@@ -664,7 +679,7 @@ describe('projects api', () => {
       ...options,
     })
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       { writableFinished: true },
       new URL('http://127.0.0.1/api/projects/open')
     )
@@ -787,6 +802,7 @@ describe('projects api', () => {
       },
     }
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -814,7 +830,7 @@ describe('projects api', () => {
     const refused = await postJson(
       `${info.url}/api/projects/open`,
       { path: env.siblingGit, confirmed: true },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(refused.status).toBe(409)
     expect(refused.body.error).toBe(LANES_RUNNING_PROBLEM)
@@ -836,7 +852,7 @@ describe('projects api', () => {
     const opened = await postJson(
       `${info.url}/api/projects/open`,
       { path: env.siblingGit, confirmed: true },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(opened.status).toBe(200)
     await waitFor(() => (openedPaths.length > 0 ? true : null), { what: 'onOpenProject' })
@@ -847,6 +863,7 @@ describe('projects api', () => {
     const env = createEnvironment()
     const openedPaths = []
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -861,7 +878,7 @@ describe('projects api', () => {
     const res = await postJson(
       `${info.url}/api/projects/open`,
       { path: env.siblingGit, confirmed: true },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(res.status).toBe(200)
     await waitFor(() => (openedPaths.length > 0 ? true : null), { what: 'onOpenProject' })
@@ -871,6 +888,7 @@ describe('projects api', () => {
   it('answers 501 when bridge started without onOpenProject', async () => {
     const env = createEnvironment()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -882,7 +900,7 @@ describe('projects api', () => {
     const res = await postJson(
       `${info.url}/api/projects/open`,
       { path: env.siblingGit, confirmed: true },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(res.status).toBe(501)
     expect(res.body.error).toBe(NOT_SUPPORTED_PROBLEM)
@@ -896,6 +914,7 @@ describe('projects api', () => {
     }
 
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       runsFolder: env.runs,
       port: 0,
@@ -908,7 +927,7 @@ describe('projects api', () => {
     const res = await postJson(
       `${info.url}/api/projects/open`,
       { path: env.siblingGit, confirmed: true },
-      { headers: { Origin: info.url } }
+      { headers: await pairOwner(info.url) }
     )
     expect(res.status).toBe(200)
     expect(res.body).toEqual({
@@ -931,6 +950,7 @@ describe('projects api', () => {
     const opened = []
     const pending = Promise.withResolvers()
     const api = createProjectsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: env.root,
       runsFolder: env.runs,
       onOpenProject: (path) => {
@@ -941,7 +961,7 @@ describe('projects api', () => {
       readJsonBody: async (req) => ({ path: req.path, confirmed: true }),
     })
     const open = (path, res = { writableFinished: true }) => api.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' }, path },
+      { method: 'POST', headers: fakeOwnerHeaders, path },
       res,
       new URL('http://127.0.0.1/api/projects/open'),
     )
@@ -968,6 +988,7 @@ describe('projects api', () => {
   it('records projects.json under the test temp root and not under %TEMP%\\machineroom-runs when runsFolder is unset', async () => {
     const env = createEnvironment()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: env.root,
       port: 0,
       env: {},

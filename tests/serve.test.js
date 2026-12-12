@@ -1,3 +1,4 @@
+import { pairOwner } from './helpers/owner.js'
 import { spawn } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
@@ -367,17 +368,12 @@ describe('machine-room bin', () => {
     expect(output.includes(value)).toBe(false)
     expect(output).toContain('*'.repeat(value.length + 1))
 
-    const post = (path, body) => fetch(`${url}${path}`, {
-      method: 'POST', headers: { 'content-type': 'application/json', Origin: url }, body: JSON.stringify(body),
+    const post = (path, body, ownerHeaders) => fetch(`${url}${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', Origin: url, ...ownerHeaders }, body: JSON.stringify(body),
     })
-    async function pair() {
-      const response = await post('/api/owner/pair', { value })
-      expect(response.status).toBe(200)
-      return (await response.json()).credential
-    }
-    const first = await pair()
+    const first = await pairOwner(url, value)
 
-    const response = await post('/api/projects/open', { path: newProject, confirmed: true })
+    const response = await post('/api/projects/open', { path: newProject, confirmed: true }, first)
     expect(response.status).toBe(200)
     const answer = await response.json()
     expect(answer).toEqual({ ok: true, restarting: true, path: resolve(newProject) })
@@ -421,9 +417,8 @@ describe('machine-room bin', () => {
       check()
     })
 
-    const second = await pair()
-    expect(first === second).toBe(false)
-    const failed = await post('/api/projects/open', { path: failedProject, confirmed: true })
+    const second = await pairOwner(url, value)
+    const failed = await post('/api/projects/open', { path: failedProject, confirmed: true }, second)
     expect(failed.status).toBe(200)
     await failed.json()
     await new Promise((resolveWait, rejectWait) => {
@@ -435,10 +430,11 @@ describe('machine-room bin', () => {
       }
       check()
     })
-    const third = await pair()
-    expect(new Set([first, second, third]).size).toBe(3)
+    const third = await pairOwner(url, value)
+    const credentials = [first, second, third].map((headers) => Object.values(headers)[0])
+    expect(new Set(credentials).size).toBe(3)
     expect(output.split(prompt).length).toBe(2)
-    for (const secret of [value, first, second, third]) expect(output.includes(secret)).toBe(false)
+    for (const secret of [value, ...credentials]) expect(output.includes(secret)).toBe(false)
 
     child.kill()
     await waitForExit(child)

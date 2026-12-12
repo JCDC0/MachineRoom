@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, stat, unlink, utimes, writeFile } from 'node:fs/promises'
@@ -18,7 +19,6 @@ const DIR_STAT_FLUSH_SIZE = 256
 export const DAYS_PROBLEM = 'Choose 1 to 365 days.'
 export const CONFIRM_PROBLEM = 'Confirm the archive before moving files.'
 export const FILES_PROBLEM = 'Choose the files to archive from a preview first.'
-export const ORIGIN_PROBLEM = 'Archiving storage needs a page Origin.'
 const FILE_BUSY_REASON = 'Another archive request is working on this file.'
 const PUBLICATION_MISSING_REASON = 'Check the archive month and any backup folders for the earlier archive file.'
 const SOURCE_REPLACED_REASON = 'The source file was replaced. Check it and the earlier archive file before retrying.'
@@ -1283,6 +1283,7 @@ export function createStorageApi({
   recordingsFolder,
   sendJson,
   readJsonBody,
+  resolveOwner,
   lanesSource,
   runs,
   now,
@@ -1345,10 +1346,7 @@ export function createStorageApi({
         sendJson(req, res, 405, { error: METHOD_PROBLEM })
         return true
       }
-      if (!req.headers.origin) {
-        sendJson(req, res, 403, { error: ORIGIN_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (!body) return true
       if (body.confirmed !== true) {

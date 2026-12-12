@@ -11,6 +11,15 @@ export const OWNER_HEADER = 'X-MachineRoom-Owner'
 export const PAIRING_VALUE_MIN = 16
 export const PAIRING_VALUE_MAX = 256
 
+export function isOwnerRequest(req, resolveOwner) {
+  return resolveOwner?.(req) === 'owner'
+}
+
+export function sendOwnerRequired(sendJson, req, res) {
+  sendJson(req, res, 401, { error: 'Unlock the room to do this.', owner: true })
+  return true
+}
+
 function validPairingValue(value) {
   if (typeof value !== 'string' || value.length > PAIRING_VALUE_MAX * 2) return false
   const length = [...value].length

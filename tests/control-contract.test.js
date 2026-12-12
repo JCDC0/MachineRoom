@@ -1,3 +1,4 @@
+import { ownerPairing, pairOwner } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -203,6 +204,7 @@ async function makeHarness({ records = [], runnerCode = TINY_RUNNER } = {}) {
   const lanes = JSON.parse(readFileSync(join(shared.repo, 'docs', 'agents', 'lanes.json'), 'utf8'))
   writeActiveLanes(activeLanesFileFor(RUN_ROOM, runs), Object.keys(lanes).filter((k) => k !== 'orchestrator'))
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: RUN_ROOM,
     briefsDir: join(shared.repo, 'docs', 'agents'),
     port: 0,
@@ -212,6 +214,7 @@ async function makeHarness({ records = [], runnerCode = TINY_RUNNER } = {}) {
   })
   cleanups.push(() => bridge.stop())
   const { url } = await bridge.start()
+  const ownerHeaders = await pairOwner(url)
   const client = createClient({
     baseUrl: url,
     fetchImpl: (input, init = {}) =>
@@ -219,7 +222,8 @@ async function makeHarness({ records = [], runnerCode = TINY_RUNNER } = {}) {
         ...init,
         headers: {
           ...init?.headers,
-          Origin: 'http://localhost:5173',
+          Origin: url,
+          ...ownerHeaders,
         },
       }),
   })
@@ -565,7 +569,7 @@ describe('the control client contract', () => {
     const { url } = await makeHarness()
     const preflight = await fetch(`${url}/api/control/agents`, {
       method: 'OPTIONS',
-      headers: { Origin: 'http://localhost:5173', 'Access-Control-Request-Method': 'PATCH' },
+      headers: { Origin: url, 'Access-Control-Request-Method': 'PATCH' },
     })
     expect(preflight.status).toBe(204)
     expect(preflight.headers.get('access-control-allow-methods')).toContain('PATCH')
@@ -1567,6 +1571,7 @@ describe('the control client review routes', () => {
     const bridge = createBridge({
       projectRoot: repo,
       runsFolder: runs,
+      ...ownerPairing,
       readTree: () => Promise.resolve({ root: 'repo', files: [], created: [] }),
       now: () => nowMs,
       port: 0,
@@ -1574,12 +1579,13 @@ describe('the control client review routes', () => {
     })
     cleanups.push(() => bridge.stop())
     const { url } = await bridge.start()
+    const ownerHeaders = await pairOwner(url)
     const bridgeClient = createClient({
       baseUrl: url,
       fetchImpl: (input, init = {}) =>
         fetch(input, {
           ...init,
-          headers: { ...init?.headers, Origin: 'http://localhost:5173' },
+          headers: { ...init?.headers, ...ownerHeaders },
         }),
     })
     const mock = createMockClient({ latencyMs: 0, now: () => nowMs })

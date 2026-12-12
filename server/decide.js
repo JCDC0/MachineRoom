@@ -1,13 +1,9 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { decide } from '../src/decider/decide.js'
 
 const DEFAULT_DECISION_MODEL = 'typesafe/jev-1.14'
 const DECIDE_BODY_LIMIT = 32 * 1024
-const OWNER_DECIDE_PROBLEM = 'Only the owner can spend on a decision.'
 const CONFIRM_DECIDE_PROBLEM = 'The owner must confirm the decision first.'
-
-function ownerRequest(req) {
-  return Boolean(req.headers?.origin)
-}
 
 function validState(state) {
   return typeof state === 'string' || (state !== null && typeof state === 'object')
@@ -36,17 +32,14 @@ function modelFor(body, env) {
   return configured || DEFAULT_DECISION_MODEL
 }
 
-export function createDecideApi({ sendJson, readJsonBody, env = process.env, decideUrl, timeoutMs, log = (line) => console.log(line) } = {}) {
+export function createDecideApi({ sendJson, readJsonBody, resolveOwner, env = process.env, decideUrl, timeoutMs, log = (line) => console.log(line) } = {}) {
   async function handle(req, res, url) {
     if (url.pathname !== '/api/decide') return false
     if (req.method !== 'POST') {
       sendJson(req, res, 405, { error: 'Use POST for a decision.' })
       return true
     }
-    if (!ownerRequest(req)) {
-      sendJson(req, res, 403, { error: OWNER_DECIDE_PROBLEM })
-      return true
-    }
+    if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
     const body = await readJsonBody(req, res, DECIDE_BODY_LIMIT)
     if (body === null) return true
     if (body.confirmed !== true) {

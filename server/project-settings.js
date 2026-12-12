@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { checkCommandProblem as runnerCheckCommandProblem } from '../src/briefs/run.js'
@@ -6,7 +7,6 @@ import { projectHash } from './active-lanes.js'
 const CHECK_COMMAND_LIMIT = 500
 export const CHECK_COMMAND_PROBLEM = 'Write the check command as up to 4 commands, one per line, in 500 characters or fewer.'
 export const PLAN_BY_DEFAULT_PROBLEM = 'Choose whether new runs start in Plan.'
-const CHECK_ORIGIN_PROBLEM = 'A request to save the check command needs a page Origin.'
 const CHECK_CONFIRM_PROBLEM = 'Confirm the check command first.'
 const METHOD_NOT_ALLOWED_PROBLEM = 'Method not allowed.'
 
@@ -84,6 +84,7 @@ export function createProjectSettingsApi({
   runsFolder = '',
   sendJson,
   readJsonBody,
+  resolveOwner,
   notify = () => {},
 } = {}) {
   const folder = () => (typeof runsFolder === 'function' ? runsFolder() : runsFolder)
@@ -105,10 +106,7 @@ export function createProjectSettingsApi({
       sendJson(req, res, 405, { error: METHOD_NOT_ALLOWED_PROBLEM })
       return true
     }
-    if (!req.headers.origin) {
-      sendJson(req, res, 403, { error: CHECK_ORIGIN_PROBLEM })
-      return true
-    }
+    if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
     const body = await readJsonBody(req, res)
     if (body === null) return true
     if (!body || typeof body !== 'object' || Array.isArray(body) || body.confirmed !== true) {

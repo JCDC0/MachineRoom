@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { maskKeys } from '../src/briefs/audit.js'
@@ -5,7 +6,6 @@ import { maskKeys } from '../src/briefs/audit.js'
 export const FILE_MAX_BYTES = 256 * 1024
 const FILE_BINARY_BYTES = 8 * 1024
 
-export const FILE_ORIGIN_PROBLEM = 'A file request needs the page Origin or a same-origin fetch.'
 const FILE_PATH_PROBLEM = 'Send a relative file path.'
 export const FILE_OUTSIDE_PROBLEM = 'That path is outside the project.'
 export const FILE_REFUSED_PROBLEM = 'That file is not served.'
@@ -69,13 +69,8 @@ function sendProblem(sendJson, req, res, status, error) {
   sendJson(req, res, status, { error })
 }
 
-export function createFilesApi({ projectRoot, sendJson } = {}) {
+export function createFilesApi({ projectRoot, sendJson, resolveOwner } = {}) {
   const currentRoot = () => (typeof projectRoot === 'function' ? projectRoot() : projectRoot)
-
-  function pageRequest(req) {
-    if (req.headers.origin) return true
-    return lower(req.headers['sec-fetch-site'] ?? '') === 'same-origin'
-  }
 
   async function handle(req, res, url) {
     if (url.pathname !== '/api/file') return false
@@ -85,10 +80,7 @@ export function createFilesApi({ projectRoot, sendJson } = {}) {
       return true
     }
 
-    if (!pageRequest(req)) {
-      sendProblem(sendJson, req, res, 403, FILE_ORIGIN_PROBLEM)
-      return true
-    }
+    if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
 
     const requested = url.searchParams.get('path')
     if (typeof requested !== 'string' || requested === '' || requested.includes('\0')) {

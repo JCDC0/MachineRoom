@@ -1,3 +1,4 @@
+import { ownerPairing, pairOwner } from './helpers/owner.js'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -929,10 +930,10 @@ describe('frames from a lane log', () => {
   })
 
   it('sends no endpoints or mcp notice that no panel hears', async () => {
-    const loop = await laneBridge()
+    const loop = await laneBridge({ bridge: ownerPairing })
     const sse = await openSse(loop.url)
     cleanups.push(() => sse.close())
-    const headers = { 'content-type': 'application/json', origin: loop.url }
+    const headers = { 'content-type': 'application/json', ...await pairOwner(loop.url) }
     const endpoint = await getJson(`${loop.url}/api/endpoints`, {
       method: 'POST',
       headers,
@@ -962,13 +963,14 @@ describe('the assistant route', () => {
   it('runs the configured runner and returns its text', async () => {
     const { url } = await laneBridge({
       bridge: {
+        ...ownerPairing,
         assistantRunner: async ({ prompt }) => `You asked: ${prompt}`,
         assistantModel: DEFAULT_ASSISTANT_MODEL,
       },
     })
     const answer = await getJson(`${url}/api/assistant`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ prompt: 'Where is the room?', confirmed: true }),
     })
     expect(answer.status).toBe(200)

@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { randomUUID } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -7,7 +8,6 @@ import { sendCredentialSaveError, withCredentialStoreLock } from './family.js'
 
 const SEARCH_PROVIDERS = ['searxng', 'tavily', 'brave', 'duckduckgo']
 export const SEARCH_OFF = 'Web search is off. Pick a provider in Settings.'
-export const SEARCH_ORIGIN_PROBLEM = 'A request with no Origin cannot set web search.'
 export const SEARCH_CONFIRM_PROBLEM = 'Confirm web search first.'
 export const SEARCH_PROVIDER_PROBLEM = 'Pick SearXNG, Tavily, Brave, DuckDuckGo or Off.'
 export const SEARCH_URL_PROBLEM = 'The SearXNG address must be an http or https address.'
@@ -120,7 +120,7 @@ function cleanSearchChoice(body) {
   }
 }
 
-export function createSearchApi({ runsFolder = '', sendJson, readJsonBody } = {}) {
+export function createSearchApi({ runsFolder = '', sendJson, readJsonBody, resolveOwner } = {}) {
   async function handle(req, res, url) {
     if (url.pathname !== '/api/search-provider') return false
     const method = req.method ?? 'GET'
@@ -132,10 +132,7 @@ export function createSearchApi({ runsFolder = '', sendJson, readJsonBody } = {}
       sendJson(req, res, 405, { error: METHOD_PROBLEM })
       return true
     }
-    if (!req.headers.origin) {
-      sendJson(req, res, 403, { error: SEARCH_ORIGIN_PROBLEM })
-      return true
-    }
+    if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
     const body = await readJsonBody(req, res)
     if (body === null) return true
     if (body.confirmed !== true) {

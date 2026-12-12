@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync } from 'node:fs'
@@ -25,7 +26,6 @@ export const MCP_ENABLED_PROBLEM = 'The MCP server switch must be on or off.'
 export const MCP_SAVE_CONFIRM_PROBLEM = 'Confirm saving the MCP server first.'
 export const MCP_DELETE_CONFIRM_PROBLEM = 'Confirm deleting the MCP server first.'
 export const MCP_CALL_CONFIRM_PROBLEM = 'The owner must confirm the tool call first.'
-export const OWNER_MCP_PROBLEM = 'Only the owner can use the MCP servers.'
 export const MCP_NOT_FOUND_PROBLEM = 'The MCP server was not found.'
 export const MCP_SERVER_PROBLEM = 'Choose an MCP server.'
 export const MCP_OFF_PROBLEM = 'The MCP server is turned off.'
@@ -56,13 +56,6 @@ export function mcpChildEnv(extra, base = process.env) {
     if (MCP_RUNTIME_ENV.has(name.toUpperCase())) env[name] = value
   }
   return { ...env, ...extra }
-}
-
-function pageRequest(req) {
-  const headers = req.headers ?? {}
-  if (headers.origin) return true
-  if ((req.method ?? 'GET') !== 'GET') return false
-  return headers['sec-fetch-site'] === 'same-origin'
 }
 
 class McpError extends Error {}
@@ -747,6 +740,7 @@ export async function callMcpTool(runsDir, request = {}, options = {}) {
 }
 
 export function createMcpApi(options = {}) {
+  const { resolveOwner } = options
   const runsDir = options.runsFolder ?? ''
   const sendJson = options.sendJson
   const readJsonBody = options.readJsonBody
@@ -769,10 +763,7 @@ export function createMcpApi(options = {}) {
     const deleteMatch = /^\/api\/mcp\/servers\/([^/]+)\/delete$/.exec(path)
     const known = path === '/api/mcp/servers' || path === '/api/mcp/tools' || path === '/api/mcp/call' || Boolean(deleteMatch)
     if (!known) return false
-    if (!pageRequest(req)) {
-      sendJson(req, res, 403, { error: OWNER_MCP_PROBLEM })
-      return true
-    }
+    if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
 
     if (path === '/api/mcp/servers') {
       if (method === 'GET') {

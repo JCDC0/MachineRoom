@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { execFile } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -10,8 +11,6 @@ const GIT_MAX_BUFFER = 64 * 1024 * 1024
 const MAX_COMMITS = 200
 const MAX_CHANGES = 200
 
-export const ORIGIN_SWITCH_PROBLEM = 'A request to switch branches needs a page Origin.'
-export const ORIGIN_BRANCH_PROBLEM = 'A request to create a branch needs a page Origin.'
 export const CONFIRM_SWITCH_PROBLEM = 'Confirm switching the branch first.'
 export const CONFIRM_BRANCH_PROBLEM = 'Confirm creating the branch first.'
 export const BRANCH_NOT_FOUND_PROBLEM = 'That branch does not exist.'
@@ -370,6 +369,7 @@ export function createGitApi({
   projectRoot,
   sendJson,
   readJsonBody,
+  resolveOwner,
   orchestrators = null,
   lanesSource = null,
   notify = null,
@@ -443,11 +443,7 @@ export function createGitApi({
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      const page = Boolean(req.headers.origin)
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_SWITCH_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {
@@ -546,11 +542,7 @@ export function createGitApi({
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      const page = Boolean(req.headers.origin)
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_BRANCH_PROBLEM })
-        return true
-      }
+      if (!isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {

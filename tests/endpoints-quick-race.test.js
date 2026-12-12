@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,7 +15,7 @@ afterEach(() => {
   folders.splice(0).forEach(removeTempDir)
 })
 
-const request = { method: 'POST', headers: { origin: 'http://localhost' } }
+const request = { method: 'POST', headers: fakeOwnerHeaders }
 const quickUrl = new URL('http://localhost/api/endpoints/quick')
 const endpointUrl = new URL('http://localhost/api/endpoints')
 const busyAnswer = { status: 503, body: { error: 'The key store is busy. Try again.' } }
@@ -39,6 +40,7 @@ async function failQuickSave({ beforeFailure = () => {} } = {}) {
   })
   const answers = []
   const api = createEndpointsApi({
+    resolveOwner: fakeResolveOwner,
     runsFolder,
     sendJson: (_req, _res, status, body) => answers.push({ status, body }),
     readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
@@ -68,12 +70,13 @@ describe('quick connect during endpoint edits', () => {
     const answers = []
     let body = { provider: 'OpenRouter', key: 'canary', confirmed: true }
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder,
       readJsonBody: async () => body,
       sendJson: (_req, _res, status, data) => answers.push({ status, data }),
       fetchImpl: () => { started(); return response },
     })
-    const request = { method: 'POST', headers: { origin: 'http://localhost' } }
+    const request = { method: 'POST', headers: fakeOwnerHeaders }
     const quick = api.handle(request, {}, new URL('http://localhost/api/endpoints/quick'))
     await fetching
     const original = readEndpoints(runsFolder)[0]
@@ -117,14 +120,15 @@ describe('Quick setup rollback with another writer', () => {
           import { createEndpointsApi } from './server/endpoints.js'
           import { writeKey } from './server/family.js'
           import { createSearchApi } from './server/search.js'
+          import { fakeOwnerHeaders, fakeResolveOwner } from './tests/helpers/owner.js'
           const runsFolder = process.argv[1]
-          const request = { method: 'POST', headers: { origin: 'http://localhost' } }
+          const request = { method: 'POST', headers: fakeOwnerHeaders }
           const answers = []
           const sendJson = (_req, _res, status, body) => answers.push({ status, body })
-          const endpoints = createEndpointsApi({ runsFolder, sendJson, readJsonBody: async () => ({
+          const endpoints = createEndpointsApi({ resolveOwner: fakeResolveOwner, runsFolder, sendJson, readJsonBody: async () => ({
             name: 'Other', provider: 'Custom', baseUrl: 'https://other.example/v1', keyName: 'OpenRouter', models: [], confirmed: true,
           }) })
-          const search = createSearchApi({ runsFolder, sendJson, readJsonBody: async () => ({
+          const search = createSearchApi({ resolveOwner: fakeResolveOwner, runsFolder, sendJson, readJsonBody: async () => ({
             provider: 'tavily', keyName: 'OpenRouter', confirmed: true,
           }) })
           await endpoints.handle(request, {}, new URL('http://localhost/api/endpoints'))
@@ -142,6 +146,7 @@ describe('Quick setup rollback with another writer', () => {
     })
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
@@ -170,6 +175,7 @@ describe('Quick setup rollback with another writer', () => {
       return actualLock(...args)
     })
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),
@@ -209,6 +215,7 @@ describe('Quick setup rollback with another writer', () => {
     family.writeKey(runsFolder, 'Other', otherKey)
     if (use === 'endpoint') {
       const second = createEndpointsApi({
+        resolveOwner: fakeResolveOwner,
         runsFolder,
         sendJson: (_req, _res, status) => expect(status).toBe(200),
         readJsonBody: async () => ({
@@ -314,6 +321,7 @@ describe('Quick setup rollback with another writer', () => {
     family.writeKey(runsFolder, 'OpenRouter', otherKey)
     const answers = []
     const api = createEndpointsApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder,
       sendJson: (_req, _res, status, body) => answers.push({ status, body }),
       readJsonBody: async () => ({ provider: 'OpenRouter', key, confirmed: true }),

@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -5,8 +6,6 @@ import {
   AGENT_DEPTH_DEFAULT,
   CONFIRM_DEPTH_PROBLEM,
   LIMIT_DEPTH_PROBLEM,
-  ORIGIN_DEPTH_PROBLEM,
-  TOKEN_DEPTH_PROBLEM,
   UNLOCK_DEPTH_PROBLEM,
   agentDepthFileFor,
   createAgentDepthApi,
@@ -84,15 +83,19 @@ async function startBridge({ withLanes = false } = {}) {
       throw new Error('No real agent in tests.')
     }
   }
-  const bridge = createBridge({ projectRoot, runsFolder, port: 0, env: {}, ...extra })
+  const bridge = createBridge({ projectRoot, runsFolder, port: 0, env: {}, ...ownerPairing, ...extra })
   cleanups.push(() => bridge.stop())
   const { url } = await bridge.start()
   return { bridge, url, runsFolder }
 }
 
-async function request(url, { method = 'GET', origin = 'http://localhost:5173', token = '', body = null } = {}) {
+async function request(url, { method = 'GET', owner = true, token = '', body = null } = {}) {
+  const target = new URL(url)
   const headers = {}
-  if (origin) headers.Origin = origin
+  if (target.pathname !== '/api/agent-depth' || token) headers.Origin = target.origin
+  if (target.pathname === '/api/agent-depth' && owner && !token && method === 'POST') {
+    Object.assign(headers, await pairOwner(target.origin))
+  }
   if (token) headers['X-MachineRoom-Orchestrator'] = token
   if (body !== null) headers['Content-Type'] = 'application/json'
   const response = await fetch(url, {
@@ -131,20 +134,20 @@ describe('the agent depth file', () => {
 describe('GET and POST /api/agent-depth', () => {
   it('answers 2 and locked by default', async () => {
     const { url } = await startBridge()
-    const answer = await request(`${url}/api/agent-depth`, { origin: '' })
+    const answer = await request(`${url}/api/agent-depth`, {})
     expect(answer.status).toBe(200)
     expect(answer.body).toEqual({ limit: AGENT_DEPTH_DEFAULT, unlocked: false, deepest: 0, deepestAgents: 0, rings: [] })
   })
 
-  it('refuses a write without a page Origin', async () => {
+  it('refuses a write without an owner credential', async () => {
     const { url } = await startBridge()
     const answer = await request(`${url}/api/agent-depth`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       body: { limit: 1, unlocked: false, confirmed: true },
     })
-    expect(answer.status).toBe(403)
-    expect(answer.body.error).toBe(ORIGIN_DEPTH_PROBLEM)
+    expect(answer.status).toBe(401)
+    expect(answer.body).toEqual(ownerRefusal)
   })
 
   it('refuses a write from an orchestrator token', async () => {
@@ -154,8 +157,8 @@ describe('GET and POST /api/agent-depth', () => {
       token: 'a-room-token',
       body: { limit: 1, unlocked: false, confirmed: true },
     })
-    expect(answer.status).toBe(403)
-    expect(answer.body.error).toBe(TOKEN_DEPTH_PROBLEM)
+    expect(answer.status).toBe(401)
+    expect(answer.body).toEqual(ownerRefusal)
   })
 
   it('refuses a depth past 2 without an unlock and needs a confirmation', async () => {
@@ -193,7 +196,7 @@ describe('GET and POST /api/agent-depth', () => {
     expect(saved.body).toEqual({ ok: true, limit: 3, unlocked: true, deepest: 0, deepestAgents: 0, rings: [] })
     expect(JSON.parse(readFileSync(agentDepthFileFor(runsFolder), 'utf8'))).toEqual({ limit: 3, unlocked: true })
 
-    const read = await request(`${url}/api/agent-depth`, { origin: '' })
+    const read = await request(`${url}/api/agent-depth`)
     expect(read.body).toEqual({ limit: 3, unlocked: true, deepest: 0, deepestAgents: 0, rings: [] })
 
     const deeper = await request(`${url}/api/agent-depth`, {
@@ -213,7 +216,7 @@ describe('GET and POST /api/agent-depth', () => {
 
   it('answers deepest 0 when only the main orchestrator lanes exist and skips off lanes', async () => {
     const { url } = await startBridge({ withLanes: true })
-    const inactive = await request(`${url}/api/agent-depth`, { origin: '' })
+    const inactive = await request(`${url}/api/agent-depth`)
     expect(inactive.status).toBe(200)
     expect(inactive.body).toEqual({ limit: AGENT_DEPTH_DEFAULT, unlocked: false, deepest: 0, deepestAgents: 0, rings: [] })
 
@@ -223,7 +226,7 @@ describe('GET and POST /api/agent-depth', () => {
     })
     expect(turnedOn.status).toBe(200)
 
-    const answer = await request(`${url}/api/agent-depth`, { origin: '' })
+    const answer = await request(`${url}/api/agent-depth`)
     expect(answer.status).toBe(200)
     expect(answer.body).toEqual({
       limit: AGENT_DEPTH_DEFAULT,
@@ -273,7 +276,7 @@ describe('GET and POST /api/agent-depth', () => {
     )
     expect(result.status).toBe(200)
 
-    const onlySub = await request(`${url}/api/agent-depth`, { origin: '' })
+    const onlySub = await request(`${url}/api/agent-depth`)
     expect(onlySub.status).toBe(200)
     expect(onlySub.body).toEqual({
       limit: AGENT_DEPTH_DEFAULT,
@@ -301,7 +304,7 @@ describe('GET and POST /api/agent-depth', () => {
     })
     expect(active.status).toBe(200)
 
-    const before = await request(`${url}/api/agent-depth`, { origin: '' })
+    const before = await request(`${url}/api/agent-depth`)
     expect(before.status).toBe(200)
     expect(before.body).toEqual({
       limit: AGENT_DEPTH_DEFAULT,
@@ -403,7 +406,7 @@ describe('GET and POST /api/agent-depth', () => {
       { ring: 2, agents: 1 },
     ]
 
-    const before = await request(`${url}/api/agent-depth`, { origin: '' })
+    const before = await request(`${url}/api/agent-depth`)
     expect(before.status).toBe(200)
     expect(before.body).toEqual({ limit: 4, unlocked: true, deepest: 2, deepestAgents: 1, rings: expectedRings })
 
@@ -734,6 +737,7 @@ describe('GET and POST /api/agent-depth', () => {
     saveAgentDepth(runsFolder, { limit: 2, unlocked: false })
     const sent = []
     const api = createAgentDepthApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder,
       sendJson: (_req, _res, status, body) => sent.push({ status, body }),
       readJsonBody: async () => ({ limit: 1, unlocked: false, confirmed: true }),
@@ -741,7 +745,7 @@ describe('GET and POST /api/agent-depth', () => {
     })
 
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://localhost/api/agent-depth')
     )

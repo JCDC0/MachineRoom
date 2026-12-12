@@ -669,7 +669,7 @@ function writeTimedCache(map, key, value, timestamp) {
   map.set(key, { value, at: timestamp })
 }
 
-export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand, sendJson, readJsonBody, notify = () => {}, orchestrators = () => null, lanesSource = () => null, lanesFile = '', runsFolder = '', activeLanes = null, isLaneActive = null, onMessage = () => {}, onRefusal = null, platform = process.platform, list = listProcesses, listAsync = list === listProcesses ? listProcessesAsync : async (options) => list(options), stat = statSync, summarize = summarizeRun, resolvePath = realPath, bridgeUrl = '', refreshModelDetails = () => {}, now = Date.now }) {
+export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand, sendJson, readJsonBody, resolveOwner, notify = () => {}, orchestrators = () => null, lanesSource = () => null, lanesFile = '', runsFolder = '', activeLanes = null, isLaneActive = null, onMessage = () => {}, onRefusal = null, platform = process.platform, list = listProcesses, listAsync = list === listProcesses ? listProcessesAsync : async (options) => list(options), stat = statSync, summarize = summarizeRun, resolvePath = realPath, bridgeUrl = '', refreshModelDetails = () => {}, now = Date.now }) {
   let resolvedRoot = projectRoot ? resolvePath(projectRoot) : ''
   const resolvedBriefs = briefsDir ? resolve(briefsDir) : resolvedRoot ? join(resolvedRoot, 'docs', 'agents') : ''
   const laneFile = lanesFile ? resolve(lanesFile) : join(lanesFolder(), 'lanes.json')
@@ -684,6 +684,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     runsFolder: recordsDir,
     sendJson,
     readJsonBody,
+    resolveOwner,
     notify,
   })
   const running = new Map()

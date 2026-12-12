@@ -1,3 +1,4 @@
+import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { appendFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { connect } from 'node:net'
@@ -44,14 +45,14 @@ async function laneBridge(options = {}) {
 
 describe('the assistant route', () => {
   async function startAssistantBridge(options = {}) {
-    const started = await laneBridge({ projectRoot: tempDir(), bridge: options })
+    const started = await laneBridge({ projectRoot: tempDir(), bridge: { ...ownerPairing, ...options } })
     return { url: started.url }
   }
 
-  function assistantPost(url, body, headers = {}) {
+  async function assistantPost(url, body, headers = {}) {
     return fetch(`${url}/api/assistant`, {
       method: 'POST',
-      headers: { Origin: new URL(url).origin, 'Content-Type': 'application/json', ...headers },
+      headers: { ...await pairOwner(url), 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify({ confirmed: true, ...body }),
     })
   }
@@ -78,7 +79,7 @@ describe('the assistant route', () => {
     ])
   })
 
-  it('refuses a request with no Origin and with no owner confirm', async () => {
+  it('refuses a request without an owner credential or confirmation', async () => {
     const { url } = await startAssistantBridge({
       env: {},
       assistantRunner: async () => 'ok',
@@ -89,12 +90,12 @@ describe('the assistant route', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt: 'hello', confirmed: true }),
     })
-    expect(noOrigin.status).toBe(403)
-    expect(await noOrigin.json()).toEqual({ error: 'Only the owner can run the assistant.' })
+    expect(noOrigin.status).toBe(401)
+    expect(await noOrigin.json()).toEqual(ownerRefusal)
 
     const noConfirm = await fetch(`${url}/api/assistant`, {
       method: 'POST',
-      headers: { Origin: new URL(url).origin, 'Content-Type': 'application/json' },
+      headers: { ...await pairOwner(url), 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt: 'hello' }),
     })
     expect(noConfirm.status).toBe(400)
@@ -129,6 +130,7 @@ describe('the assistant route', () => {
       assistantRunner: async () => 'should not run',
     })
     const target = new URL(url)
+    const [[header, credential]] = Object.entries(await pairOwner(url))
     const body = 'x'.repeat(100 * 1024)
     const first = body.slice(0, 70 * 1024)
     const rest = body.slice(70 * 1024)
@@ -144,7 +146,7 @@ describe('the assistant route', () => {
       socket.on('connect', resolveOpen)
       socket.on('error', rejectOpen)
     })
-    socket.write(`POST /api/assistant HTTP/1.1\r\nHost: ${target.host}\r\nOrigin: ${target.origin}\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nContent-Length: ${body.length}\r\n\r\n`)
+    socket.write(`POST /api/assistant HTTP/1.1\r\nHost: ${target.host}\r\n${header}: ${credential}\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nContent-Length: ${body.length}\r\n\r\n`)
     socket.write(first)
     await closed
 
@@ -1499,16 +1501,16 @@ describe('the decide route', () => {
     return { body: { model: body.model, answers: ANSWERS, usage: RAW_USAGE } }
   }
 
-  function postDecide(url, body, headers = {}) {
+  async function postDecide(url, body, headers = {}) {
     return getJson(`${url}/api/decide`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: new URL(url).origin, ...headers },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url), ...headers },
       body: JSON.stringify({ confirmed: true, ...body }),
     })
   }
 
   async function startDecideBridge({ env = { OPENROUTER_API_KEY: DECISION_KEY }, decideUrl, decideTimeoutMs } = {}) {
-    const started = await laneBridge({ projectRoot: tempDir(), bridge: { env, decideUrl, decideTimeoutMs } })
+    const started = await laneBridge({ projectRoot: tempDir(), bridge: { ...ownerPairing, env, decideUrl, decideTimeoutMs } })
     return { url: started.url }
   }
 
@@ -1545,7 +1547,7 @@ describe('the decide route', () => {
     })
   }
 
-  it('refuses a decision with no Origin and with no owner confirm', async () => {
+  it('refuses a decision without an owner credential or confirmation', async () => {
     const { fake, url } = await startFakeDecisionBridge()
 
     const noOrigin = await getJson(`${url}/api/decide`, {
@@ -1553,12 +1555,12 @@ describe('the decide route', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ state: 'Task x', questions: QUESTIONS, confirmed: true }),
     })
-    expect(noOrigin.status).toBe(403)
-    expect(noOrigin.body).toEqual({ error: 'Only the owner can spend on a decision.' })
+    expect(noOrigin.status).toBe(401)
+    expect(noOrigin.body).toEqual(ownerRefusal)
 
     const noConfirm = await getJson(`${url}/api/decide`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ state: 'Task x', questions: QUESTIONS }),
     })
     expect(noConfirm.status).toBe(400)
@@ -1735,9 +1737,10 @@ describe('the decide route', () => {
 
   it('calls the decide route through the control client', async () => {
     const { url } = await startFakeDecisionBridge()
+    const headers = await pairOwner(url)
     const client = createClient({
       baseUrl: url,
-      fetchImpl: (target, init = {}) => fetch(target, { ...init, headers: { ...(init.headers ?? {}), origin: url } }),
+      fetchImpl: (target, init = {}) => fetch(target, { ...init, headers: { ...(init.headers ?? {}), ...headers } }),
     })
     const answer = await client.decide({ state: 'Task x', questions: QUESTIONS })
     expect(answer).toMatchObject({

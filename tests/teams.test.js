@@ -1,10 +1,10 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CONFIRM_TEAM_PROBLEM,
   LANE_RUN_OPEN_PROBLEM,
-  ORIGIN_TEAMS_PROBLEM,
   TEAM_NAME_PROBLEM,
   TURN_RUNNING_PROBLEM,
   UNKNOWN_PROJECT_PROBLEM,
@@ -87,6 +87,7 @@ async function startTestBridge({
   }
 
   const bridge = createBridge({
+    ...ownerPairing,
     port: 0,
     orchestratorHarnessAvailable: assumeInstalled,
     projectRoot,
@@ -133,7 +134,7 @@ describe('teams persistence and limits', () => {
 })
 
 describe('teams routes and validation', () => {
-  it('refuses team writes without a page Origin with 403', async () => {
+  it('refuses team writes without an owner credential with 401', async () => {
     const { url } = await startTestBridge()
 
     const saveNoOrigin = await getJson(`${url}/api/teams`, {
@@ -141,32 +142,32 @@ describe('teams routes and validation', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'Alpha', confirmed: true }),
     })
-    expect(saveNoOrigin.status).toBe(403)
-    expect(saveNoOrigin.body.error).toBe(ORIGIN_TEAMS_PROBLEM)
+    expect(saveNoOrigin.status).toBe(401)
+    expect(saveNoOrigin.body).toEqual(ownerRefusal)
 
     const applyNoOrigin = await getJson(`${url}/api/teams/Alpha/apply`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ confirmed: true }),
     })
-    expect(applyNoOrigin.status).toBe(403)
-    expect(applyNoOrigin.body.error).toBe(ORIGIN_TEAMS_PROBLEM)
+    expect(applyNoOrigin.status).toBe(401)
+    expect(applyNoOrigin.body).toEqual(ownerRefusal)
 
     const deleteNoOrigin = await getJson(`${url}/api/teams/Alpha/delete`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ confirmed: true }),
     })
-    expect(deleteNoOrigin.status).toBe(403)
-    expect(deleteNoOrigin.body.error).toBe(ORIGIN_TEAMS_PROBLEM)
+    expect(deleteNoOrigin.status).toBe(401)
+    expect(deleteNoOrigin.body).toEqual(ownerRefusal)
 
     const copyNoOrigin = await getJson(`${url}/api/teams/copy`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ path: 'C:/sample', confirmed: true }),
     })
-    expect(copyNoOrigin.status).toBe(403)
-    expect(copyNoOrigin.body.error).toBe(ORIGIN_TEAMS_PROBLEM)
+    expect(copyNoOrigin.status).toBe(401)
+    expect(copyNoOrigin.body).toEqual(ownerRefusal)
   })
 
   it('answers 400 for malformed encoding in team apply and delete routes', async () => {
@@ -174,7 +175,7 @@ describe('teams routes and validation', () => {
     for (const path of ['/api/teams/%ZZ/apply', '/api/teams/%ZZ/delete']) {
       const answer = await getJson(`${url}${path}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+        headers: { 'content-type': 'application/json', ...await pairOwner(url) },
         body: JSON.stringify({ confirmed: true }),
       })
       expect(answer.status).toBe(400)
@@ -187,7 +188,7 @@ describe('teams routes and validation', () => {
 
     const saveNotConfirmed = await getJson(`${url}/api/teams`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ name: 'Alpha', confirmed: false }),
     })
     expect(saveNotConfirmed.status).toBe(400)
@@ -195,7 +196,7 @@ describe('teams routes and validation', () => {
 
     const applyNotConfirmed = await getJson(`${url}/api/teams/Alpha/apply`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({}),
     })
     expect(applyNotConfirmed.status).toBe(400)
@@ -203,7 +204,7 @@ describe('teams routes and validation', () => {
 
     const deleteNotConfirmed = await getJson(`${url}/api/teams/Alpha/delete`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ confirmed: 'yes' }),
     })
     expect(deleteNotConfirmed.status).toBe(400)
@@ -211,7 +212,7 @@ describe('teams routes and validation', () => {
 
     const copyNotConfirmed = await getJson(`${url}/api/teams/copy`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ path: 'C:/sample' }),
     })
     expect(copyNotConfirmed.status).toBe(400)
@@ -223,7 +224,7 @@ describe('teams routes and validation', () => {
 
     const emptyName = await getJson(`${url}/api/teams`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ name: '   ', confirmed: true }),
     })
     expect(emptyName.status).toBe(400)
@@ -231,7 +232,7 @@ describe('teams routes and validation', () => {
 
     const longName = await getJson(`${url}/api/teams`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ name: 'a'.repeat(41), confirmed: true }),
     })
     expect(longName.status).toBe(400)
@@ -255,7 +256,7 @@ describe('teams routes and validation', () => {
 
     const saveRes = await getJson(`${url}/api/teams`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ name: 'Solo', confirmed: true }),
     })
     expect(saveRes.status).toBe(200)
@@ -277,7 +278,7 @@ describe('teams routes and validation', () => {
 
     const replaceRes = await getJson(`${url}/api/teams`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ name: 'Solo', confirmed: true }),
     })
     expect(replaceRes.status).toBe(200)
@@ -294,7 +295,7 @@ describe('teams routes and validation', () => {
 
     const saveRes = await getJson(`${url}/api/teams`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ name: 'Fresh', confirmed: true }),
     })
     expect(saveRes.status).toBe(200)
@@ -326,7 +327,7 @@ describe('teams routes and validation', () => {
 
     const applyRes = await getJson(`${url}/api/teams/Pair/apply`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(applyRes.status).toBe(200)
@@ -345,7 +346,7 @@ describe('teams routes and validation', () => {
 
     const deleteRes = await getJson(`${url}/api/teams/Pair/delete`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(deleteRes.status).toBe(200)
@@ -395,7 +396,7 @@ describe('teams routes and validation', () => {
 
     const applyRes = await getJson(`${url}/api/teams/Solo/apply`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(applyRes.status).toBe(200)
@@ -423,7 +424,7 @@ describe('teams routes and validation', () => {
 
     const unknownProjectRes = await getJson(`${bridgeTarget.url}/api/teams/copy`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: bridgeTarget.url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(bridgeTarget.url) },
       body: JSON.stringify({ path: tempDir('mr-unknown-'), confirmed: true }),
     })
     expect(unknownProjectRes.status).toBe(400)
@@ -431,7 +432,7 @@ describe('teams routes and validation', () => {
 
     const copyRes = await getJson(`${bridgeTarget.url}/api/teams/copy`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: bridgeTarget.url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(bridgeTarget.url) },
       body: JSON.stringify({ path: projSource, confirmed: true }),
     })
     expect(copyRes.status).toBe(200)
@@ -471,7 +472,7 @@ describe('teams routes and validation', () => {
 
     const applyRes = await getJson(`${bridge.url}/api/teams/Foreign/apply`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: bridge.url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(bridge.url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(applyRes.status).toBe(409)
@@ -482,7 +483,7 @@ describe('teams routes and validation', () => {
 
     const copyRes = await getJson(`${bridge.url}/api/teams/copy`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: bridge.url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(bridge.url) },
       body: JSON.stringify({ path: projSource, confirmed: true }),
     })
     expect(copyRes.status).toBe(409)
@@ -500,6 +501,7 @@ describe('teams routes and validation', () => {
     ])
     const answers = []
     const api = createTeamsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: root,
       runsFolder: runs,
       lanes: SAMPLE_LANES,
@@ -511,7 +513,7 @@ describe('teams routes and validation', () => {
       readJsonBody: async () => ({ confirmed: true }),
     })
     await api.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/teams/Subs/apply')
     )
@@ -531,6 +533,7 @@ describe('teams routes and validation', () => {
 
     const turnRunningAnswers = []
     const apiTurn = createTeamsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: root,
       runsFolder: runs,
       orchestrators: { list: () => [{ id: 'orchestrator', state: 'working' }] },
@@ -539,7 +542,7 @@ describe('teams routes and validation', () => {
     })
 
     const applyHandledTurn = await apiTurn.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/teams/Solo/apply')
     )
@@ -548,7 +551,7 @@ describe('teams routes and validation', () => {
     expect(turnRunningAnswers[0].body.error).toBe(TURN_RUNNING_PROBLEM)
 
     const copyHandledTurn = await apiTurn.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/teams/copy')
     )
@@ -558,6 +561,7 @@ describe('teams routes and validation', () => {
 
     const laneRunningAnswers = []
     const apiLane = createTeamsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: root,
       runsFolder: runs,
       runs: { isRunning: () => true },
@@ -566,7 +570,7 @@ describe('teams routes and validation', () => {
     })
 
     const applyHandledLane = await apiLane.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/teams/Solo/apply')
     )
@@ -575,7 +579,7 @@ describe('teams routes and validation', () => {
     expect(laneRunningAnswers[0].body.error).toBe(LANE_RUN_OPEN_PROBLEM)
 
     const copyHandledLane = await apiLane.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/teams/copy')
     )
@@ -588,10 +592,11 @@ describe('teams routes and validation', () => {
 describe('client and mock team methods', () => {
   it('manages teams through createClient and createMockClient', async () => {
     const { url, projectRoot } = await startTestBridge()
+    const ownerHeaders = await pairOwner(url)
     const client = createClient({
       baseUrl: url,
       fetchImpl: (input, init) =>
-        fetch(input, { ...init, headers: { ...init?.headers, origin: 'http://localhost:5173' } }),
+        fetch(input, { ...init, headers: { ...init?.headers, origin: url, ...ownerHeaders } }),
     })
 
     const initial = await client.teams()
