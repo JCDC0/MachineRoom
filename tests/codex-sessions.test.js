@@ -264,6 +264,25 @@ describe('codex sessions reader', () => {
     expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running', 'succeeded'])
   })
 
+  it('sees a rollout added in the same clock tick as the day folder was listed', () => {
+    const { projectRoot, home, runs, dayDir } = setup()
+    const frames = []
+    const tick = new Date(Math.floor(Date.now() / 1000) * 1000)
+    utimesSync(dayDir, tick, tick)
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    const threadId = 'thread-same-tick-1'
+    writeFileSync(rolloutPath(dayDir, threadId), jsonLines([
+      metaLine(threadId, projectRoot),
+      eventLine({ type: 'task_started' }),
+    ]))
+    utimesSync(dayDir, tick, tick)
+    reader.tick()
+
+    expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running'])
+  })
+
   it('holds a torn last line until its newline arrives', () => {
     const { projectRoot, home, runs, dayDir } = setup()
     const frames = []

@@ -17,6 +17,7 @@ const MAX_EVICTED = 200
 const MAX_FORGOTTEN = 200
 const MAX_COMPLETED_CALLS = 200
 const DEFAULT_QUIET_MS = 30000
+const RACY_LISTING_MS = 2000
 const OPEN_CALL_QUIET_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_POLL_MS = 30 * 1000
@@ -419,7 +420,7 @@ export function createCodexSessionsReader(options = {}) {
       return []
     }
     const cached = dirCache.get(dir)
-    if (cached && cached.stamp === stamp) return cached.entries
+    if (cached && cached.stamp === stamp && !cached.racy) return cached.entries
     let entries
     try {
       entries = listFolder(dir)
@@ -427,7 +428,11 @@ export function createCodexSessionsReader(options = {}) {
       dirCache.delete(dir)
       return []
     }
-    dirCache.set(dir, { stamp, entries })
+    let racy = true
+    try {
+      racy = Date.now() - Number(BigInt(stamp) / 1000000n) < RACY_LISTING_MS
+    } catch {}
+    dirCache.set(dir, { stamp, entries, racy })
     return entries
   }
 
