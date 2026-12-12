@@ -3,8 +3,9 @@ import { closeSync, lstatSync, openSync, readFileSync, readdirSync, readSync, re
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { pathInside } from '../src/briefs/run.js'
-import { laneCommandsFromShell } from './lanes-source.js'
+import { isHolderAlive, processAlive } from '../scripts/lane-lock.mjs'
+import { laneLockLog, laneLockPids, pathInside } from '../src/briefs/run.js'
+import { createRecordsCache, laneCommandsFromShell } from './lanes-source.js'
 
 const READ_CHUNK = 64 * 1024
 const LOG_HEAD_BYTES = 32 * 1024
@@ -12,10 +13,12 @@ const MAX_PARTIAL = 1024 * 1024
 const RESULT_LIMIT = 2000
 const HELD_LIMIT = 200
 const MAX_EVICTED = 200
+const MAX_FORGOTTEN = 200
 const DEFAULT_QUIET_MS = 30000
 const OPEN_CALL_QUIET_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_POLL_MS = 30 * 1000
+const DEFAULT_LANE_HOLD_MS = 10 * 1000
 
 const ALLOWED_SESSION_FILES = new Set(['workspace.yaml', 'events.jsonl'])
 
@@ -185,6 +188,73 @@ function readHeadText(path, limit) {
   }
 }
 
+function readTailText(path, size, limit) {
+  if (!Number.isFinite(size) || size <= 0) return ''
+  const length = Math.min(size, limit)
+  const offset = size - length
+  let fd
+  try {
+    fd = openSync(path, 'r')
+  } catch {
+    return ''
+  }
+  try {
+    const buffer = Buffer.alloc(length)
+    const read = readSync(fd, buffer, 0, length, offset)
+    return read > 0 ? buffer.subarray(0, read).toString('utf8') : ''
+  } catch {
+    return ''
+  } finally {
+    try {
+      closeSync(fd)
+    } catch {}
+  }
+}
+
+function pathKey(path) {
+  try {
+    const resolved = resolve(String(path ?? ''))
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  } catch {
+    return ''
+  }
+}
+
+function clipString(text, limit = RESULT_LIMIT) {
+  if (typeof text !== 'string' || text.length <= limit) return text
+  return Buffer.from(text.slice(0, limit), 'utf16le').toString('utf16le')
+}
+
+function clipValue(value, depth = 0) {
+  if (typeof value === 'string') return clipString(value)
+  if (!value || typeof value !== 'object' || depth >= 8) return value
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) value[i] = clipValue(value[i], depth + 1)
+    return value
+  }
+  for (const key of Object.keys(value)) value[key] = clipValue(value[key], depth + 1)
+  return value
+}
+
+function parseLongArgsObject(container) {
+  if (!container || typeof container !== 'object') return
+  for (const field of ['arguments', 'parameters', 'input']) {
+    if (typeof container[field] === 'string' && container[field].length > RESULT_LIMIT) {
+      const parsed = parseJsonObject(container[field])
+      if (Object.keys(parsed).length > 0) container[field] = parsed
+    }
+  }
+}
+
+function clipHeld(json) {
+  const data = json?.data && typeof json.data === 'object' ? json.data : json
+  parseLongArgsObject(data)
+  if (Array.isArray(data?.toolRequests)) {
+    for (const req of data.toolRequests) parseLongArgsObject(req)
+  }
+  return clipValue(json)
+}
+
 export function createCopilotSessionsReader(options = {}) {
   const projectRoot = resolve(options.projectRoot ?? process.cwd())
   const copilotHome = resolveCopilotHome(options)
@@ -195,16 +265,21 @@ export function createCopilotSessionsReader(options = {}) {
   const quietMs = Number.isFinite(Number(options.quietMs)) ? Number(options.quietMs) : DEFAULT_QUIET_MS
   const idleMs = Number.isFinite(Number(options.idleMs)) ? Number(options.idleMs) : DEFAULT_IDLE_MS
   const idlePollMs = Number.isFinite(Number(options.idlePollMs)) ? Number(options.idlePollMs) : Math.min(idleMs, DEFAULT_IDLE_POLL_MS)
+  const laneHoldMs = Number.isFinite(Number(options.laneHoldMs)) ? Number(options.laneHoldMs) : DEFAULT_LANE_HOLD_MS
   const emit = typeof options.emit === 'function' ? options.emit : () => {}
   const listFolder = typeof options.listFolder === 'function' ? options.listFolder : (dir) => readdirSync(dir, { withFileTypes: true })
   const statFile = typeof options.statFile === 'function' ? options.statFile : (path) => statSync(path)
+  const recordsCache = runsFolder ? createRecordsCache(join(runsFolder, 'runs.jsonl'), runsFolder) : null
   const sessions = new Map()
   const evicted = new Map()
   const forgotten = new Map()
   const metaFiles = new Map()
+  const lockVerdicts = new Map()
   let verifiedSessionIds = new Set()
   let skippedIds = new Set()
   let metaFolderStamp = null
+  let hasUnresolvedLane = false
+  let forgottenFloorMtimeMs = -1
   let primed = false
   let stopped = false
   let ticking = false
@@ -242,63 +317,140 @@ export function createCopilotSessionsReader(options = {}) {
 
   function readLogSessionId(metaName, cached) {
     const logPath = join(runsFolder, metaName.replace(/\.meta\.json$/, '.log'))
-    let logMtimeMs = null
+    let stat
     try {
-      logMtimeMs = statFile(logPath).mtimeMs
+      stat = statFile(logPath)
     } catch {
-      return { logSessionId: '', logMtimeMs: null }
+      return { logSessionId: '', logMtimeMs: null, logSize: null }
     }
-    if (cached && cached.logMtimeMs === logMtimeMs && cached.logSessionId !== undefined) {
-      return { logSessionId: cached.logSessionId, logMtimeMs }
+    const logMtimeMs = stat.mtimeMs
+    const logSize = stat.size
+    if (cached && cached.logMtimeMs === logMtimeMs && cached.logSize === logSize && cached.logSessionId !== undefined) {
+      return { logSessionId: cached.logSessionId, logMtimeMs, logSize }
     }
-    const logSessionId = copilotSessionIdFromLog(readHeadText(logPath, LOG_HEAD_BYTES))
-    return { logSessionId, logMtimeMs }
+    let logSessionId = copilotSessionIdFromLog(readHeadText(logPath, LOG_HEAD_BYTES))
+    if (!logSessionId && logSize > LOG_HEAD_BYTES) {
+      logSessionId = copilotSessionIdFromLog(readTailText(logPath, logSize, LOG_HEAD_BYTES))
+    }
+    return { logSessionId, logMtimeMs, logSize }
+  }
+
+  function laneLockActive(lane, logName, metaProject, activeLocks) {
+    if (!lane || !/^[A-Za-z0-9_-]+$/.test(lane)) {
+      return !metaProject || insideProject(metaProject)
+    }
+    const lockPath = join(runsFolder, `${lane}.lock`)
+    activeLocks.add(lockPath)
+    let stat
+    try {
+      stat = statFile(lockPath)
+    } catch {
+      lockVerdicts.delete(lockPath)
+      return !metaProject || insideProject(metaProject)
+    }
+    let verdict = lockVerdicts.get(lockPath)
+    if (!verdict || verdict.mtimeMs !== stat.mtimeMs) {
+      let log = ''
+      let pid = null
+      let child = null
+      let folder = ''
+      try {
+        const text = readFileSync(lockPath, 'utf8')
+        log = laneLockLog(text)
+        const pids = laneLockPids(text)
+        pid = pids.pid
+        child = pids.child
+        folder = pids.folder
+      } catch {}
+      const alive = isHolderAlive(pid, lockPath) || isHolderAlive(child, lockPath)
+      verdict = { mtimeMs: stat.mtimeMs, log, pid, child, folder, alive }
+      lockVerdicts.set(lockPath, verdict)
+    } else if (verdict.alive && !processAlive(verdict.pid) && !processAlive(verdict.child)) {
+      verdict.alive = false
+    }
+    if (!verdict.alive) return false
+    if (verdict.log && verdict.log !== logName) return false
+    const effectiveProject = metaProject || verdict.folder
+    return !effectiveProject || insideProject(effectiveProject)
   }
 
   function skippedSessions() {
-    if (!runsFolder) return skippedIds
+    if (!runsFolder) {
+      hasUnresolvedLane = false
+      return skippedIds
+    }
     const stamp = folderStamp(runsFolder)
-    const hasPendingCopilotLog = [...metaFiles.values()].some((entry) => entry.isCopilot && !entry.logSessionId)
-    if (stamp === metaFolderStamp && !hasPendingCopilotLog) return skippedIds
+    const hasPendingCopilotLog = [...metaFiles.values()].some((entry) => entry.isCopilot && !entry.ended && !entry.logSessionId && (!entry.sessionId || entry.logMtimeMs !== null))
+    if (stamp === metaFolderStamp && !hasPendingCopilotLog && !hasUnresolvedLane) return skippedIds
+    const records = recordsCache ? recordsCache.read() : new Map()
     const metaNames = stamp === metaFolderStamp ? [...metaFiles.keys()] : listMetaNames()
     const skipped = new Set()
     const seen = new Set(metaNames)
+    const activeLocks = new Set()
+    let unresolved = false
     for (const name of metaNames) {
       const path = join(runsFolder, name)
-      let mtimeMs
+      let stat
       try {
-        mtimeMs = statFile(path).mtimeMs
+        stat = statFile(path)
       } catch {
         metaFiles.delete(name)
         continue
       }
+      const mtimeMs = stat.mtimeMs
+      const size = stat.size
       let cached = metaFiles.get(name)
-      if (!cached || cached.mtimeMs !== mtimeMs) {
+      if (!cached || cached.mtimeMs !== mtimeMs || cached.size !== size) {
         try {
           const meta = JSON.parse(readFileSync(path, 'utf8'))
           const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
           const threadId = typeof meta?.threadId === 'string' && meta.threadId !== '' ? meta.threadId : null
-          const isCopilot = meta?.harness === 'copilot' || (!meta?.harness && typeof meta?.lane === 'string' && meta.lane.startsWith('copilot'))
-          cached = { mtimeMs, sessionId, threadId, isCopilot, logSessionId: '', logMtimeMs: null }
+          const lane = typeof meta?.lane === 'string' ? meta.lane : ''
+          const project = typeof meta?.project === 'string' ? meta.project : ''
+          const isCopilot = meta?.harness === 'copilot' || (!meta?.harness && lane.startsWith('copilot'))
+          cached = {
+            mtimeMs,
+            size,
+            sessionId,
+            threadId,
+            lane,
+            project,
+            isCopilot,
+            logSessionId: '',
+            logMtimeMs: null,
+            logSize: null,
+            ended: false,
+          }
           metaFiles.set(name, cached)
         } catch {
           metaFiles.delete(name)
           continue
         }
       }
-      if (cached.isCopilot && !cached.logSessionId) {
+      const logName = name.replace(/\.meta\.json$/, '.log')
+      const ended = records.has(pathKey(join(runsFolder, logName)))
+      if (cached.isCopilot && !cached.logSessionId && !cached.ended) {
         const logInfo = readLogSessionId(name, cached)
         cached.logSessionId = logInfo.logSessionId
         cached.logMtimeMs = logInfo.logMtimeMs
+        cached.logSize = logInfo.logSize
       }
+      if (ended) cached.ended = true
       if (cached.sessionId) skipped.add(cached.sessionId)
       if (cached.threadId) skipped.add(cached.threadId)
       if (cached.logSessionId) skipped.add(cached.logSessionId)
+      if (cached.isCopilot && !cached.ended && !cached.sessionId && !cached.threadId && !cached.logSessionId) {
+        if (laneLockActive(cached.lane, logName, cached.project, activeLocks)) unresolved = true
+      }
     }
     for (const name of metaFiles.keys()) {
       if (!seen.has(name)) metaFiles.delete(name)
     }
+    for (const lockPath of lockVerdicts.keys()) {
+      if (!activeLocks.has(lockPath)) lockVerdicts.delete(lockPath)
+    }
     metaFolderStamp = stamp
+    hasUnresolvedLane = unresolved
     skippedIds = skipped
     return skippedIds
   }
@@ -349,10 +501,12 @@ export function createCopilotSessionsReader(options = {}) {
   }
 
   function insideProject(cwd) {
-    if (typeof cwd !== 'string' || cwd.trim() === '') return false
+    if (typeof cwd !== 'string') return false
+    const trimmed = cwd.trim()
+    if (!trimmed || !isAbsolute(trimmed)) return false
     let folder
     try {
-      folder = resolve(cwd)
+      folder = resolve(trimmed)
     } catch {
       return false
     }
@@ -370,7 +524,33 @@ export function createCopilotSessionsReader(options = {}) {
   }
 
   function readEventsHeaderMeta(eventsPath) {
-    const head = readHeadText(eventsPath, READ_CHUNK)
+    let fd
+    try {
+      fd = openSync(eventsPath, 'r')
+    } catch {
+      return null
+    }
+    let head = ''
+    const decoder = new StringDecoder('utf8')
+    try {
+      const buffer = Buffer.alloc(READ_CHUNK)
+      let total = 0
+      while (total < MAX_PARTIAL) {
+        const wanted = Math.min(READ_CHUNK, MAX_PARTIAL - total)
+        const read = readSync(fd, buffer, 0, wanted, total)
+        if (read <= 0) break
+        total += read
+        head += decoder.write(buffer.subarray(0, read))
+        if (head.includes('\n')) break
+      }
+      head += decoder.end()
+    } catch {
+      return null
+    } finally {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
     const cut = head.lastIndexOf('\n')
     const block = cut === -1 ? head : head.slice(0, cut)
     let id = ''
@@ -399,6 +579,14 @@ export function createCopilotSessionsReader(options = {}) {
     }
     if (!id && !cwd) return null
     return { id, cwd }
+  }
+
+  function dropVerifiedId(id) {
+    if (!id) return
+    for (const entry of sessions.values()) {
+      if (entry.id === id && entry.decision === 'inside' && !entry.skipped && entry.released) return
+    }
+    verifiedSessionIds.delete(id)
   }
 
   function basePayload(run, session) {
@@ -616,12 +804,23 @@ export function createCopilotSessionsReader(options = {}) {
     }
   }
 
+  function releaseSession(session) {
+    session.released = true
+    session.holdSince = null
+    if (session.decision === 'inside' && !session.skipped) verifiedSessionIds.add(session.id)
+    const queued = session.held
+    session.held = []
+    for (const item of queued) apply(session, item)
+  }
+
   function resolveFromMeta(session, metaId, cwd, skipped) {
+    const prevId = session.id
     if (metaId) session.id = metaId
+    if (prevId !== session.id) dropVerifiedId(prevId)
     if (skipped.has(session.id)) {
       session.skipped = true
       session.held = []
-      verifiedSessionIds.delete(session.id)
+      dropVerifiedId(session.id)
       if (session.run?.open) endRun(session, 'succeeded', null)
       return
     }
@@ -630,14 +829,21 @@ export function createCopilotSessionsReader(options = {}) {
       session.decision = insideProject(cwd) ? 'inside' : 'outside'
       if (session.decision === 'outside') {
         session.held = []
+        dropVerifiedId(session.id)
         return
       }
-      verifiedSessionIds.add(session.id)
-      const queued = session.held
-      session.held = []
-      for (const item of queued) apply(session, item)
-    } else if (session.decision === 'inside' && !session.skipped) {
-      verifiedSessionIds.add(session.id)
+    }
+    if (session.decision === 'inside' && !session.skipped) {
+      if (session.released) {
+        verifiedSessionIds.add(session.id)
+        return
+      }
+      const at = now()
+      if (hasUnresolvedLane) {
+        session.holdSince ??= at
+        if (at - session.holdSince < laneHoldMs) return
+      }
+      releaseSession(session)
     }
   }
 
@@ -667,9 +873,9 @@ export function createCopilotSessionsReader(options = {}) {
         if (session.decision === 'outside' || session.skipped) return
       }
     }
-    if (session.decision === 'unknown') {
+    if (session.decision === 'unknown' || !session.released) {
       if (session.held.length >= HELD_LIMIT) session.held.shift()
-      session.held.push(json)
+      session.held.push(clipHeld(json))
       return
     }
     apply(session, json)
@@ -745,7 +951,6 @@ export function createCopilotSessionsReader(options = {}) {
     const workspacePath = join(dirPath, 'workspace.yaml')
     const eventsPath = join(dirPath, 'events.jsonl')
     const mark = forgotten.get(dirPath)
-    forgotten.delete(dirPath)
     if (mark) {
       let current = 0
       const confinedEvents = confinedSessionFile(eventsPath)
@@ -756,13 +961,12 @@ export function createCopilotSessionsReader(options = {}) {
           current = 0
         }
       }
-      if (current === mark.offset) {
-        forgotten.set(dirPath, mark)
-        return
-      }
+      if (current === mark.offset) return
+      forgotten.delete(dirPath)
       const offset = current < mark.offset ? 0 : mark.offset
       const id = mark.id || name
       const isSkipped = skipped.has(id)
+      const released = mark.decision === 'inside' && !isSkipped
       const entry = {
         id,
         path: dirPath,
@@ -772,13 +976,15 @@ export function createCopilotSessionsReader(options = {}) {
         decision: mark.decision ?? 'unknown',
         held: [],
         skipped: isSkipped,
+        released,
+        holdSince: null,
         stream: isSkipped ? null : newStream(eventsPath, offset),
         offset,
         number: mark.number ?? 0,
         run: null,
         lastGrowth: now(),
       }
-      if (entry.decision === 'inside' && !entry.skipped) verifiedSessionIds.add(entry.id)
+      if (released) verifiedSessionIds.add(entry.id)
       sessions.set(dirPath, entry)
       return
     }
@@ -795,28 +1001,40 @@ export function createCopilotSessionsReader(options = {}) {
         decision = insideProject(cwd) ? 'inside' : 'outside'
       }
     }
-    if (!primed) {
-      const confinedEvents = confinedSessionFile(eventsPath)
-      if (confinedEvents) {
-        try {
-          offset = statFile(confinedEvents).size
-        } catch {
-          offset = 0
-        }
-        if (decision === 'unknown') {
-          const evMeta = readEventsHeaderMeta(confinedEvents)
-          if (evMeta) {
-            if (evMeta.id) id = evMeta.id
-            if (evMeta.cwd) {
-              cwd = evMeta.cwd
-              decision = insideProject(cwd) ? 'inside' : 'outside'
-            }
+    const confinedEvents = confinedSessionFile(eventsPath)
+    let eventsStat = null
+    if (confinedEvents) {
+      try {
+        eventsStat = statFile(confinedEvents)
+      } catch {
+        eventsStat = null
+      }
+    }
+    let mtimeMs = eventsStat?.mtimeMs ?? null
+    if (mtimeMs === null) {
+      try {
+        mtimeMs = statFile(confinedDir).mtimeMs
+      } catch {
+        mtimeMs = null
+      }
+    }
+    const startAtEnd = !primed || (forgottenFloorMtimeMs >= 0 && Number.isFinite(mtimeMs) && mtimeMs <= forgottenFloorMtimeMs)
+    if (startAtEnd && confinedEvents) {
+      offset = eventsStat?.size ?? 0
+      if (decision === 'unknown') {
+        const evMeta = readEventsHeaderMeta(confinedEvents)
+        if (evMeta) {
+          if (evMeta.id) id = evMeta.id
+          if (evMeta.cwd) {
+            cwd = evMeta.cwd
+            decision = insideProject(cwd) ? 'inside' : 'outside'
           }
         }
       }
     }
 
     const isSkipped = skipped.has(id)
+    const released = startAtEnd && decision === 'inside' && !isSkipped
     const entry = {
       id,
       path: dirPath,
@@ -826,13 +1044,15 @@ export function createCopilotSessionsReader(options = {}) {
       decision,
       held: [],
       skipped: isSkipped,
+      released,
+      holdSince: primed && hasUnresolvedLane && !isSkipped ? now() : null,
       stream: isSkipped ? null : newStream(eventsPath, offset),
       offset,
       number: 0,
       run: null,
       lastGrowth: now(),
     }
-    if (entry.decision === 'inside' && !entry.skipped) verifiedSessionIds.add(entry.id)
+    if (released) verifiedSessionIds.add(entry.id)
     sessions.set(dirPath, entry)
   }
 
@@ -842,14 +1062,34 @@ export function createCopilotSessionsReader(options = {}) {
     for (const dir of found) {
       registerSession(dir, skipped)
     }
-    for (const dirPath of forgotten.keys()) {
+    for (const [dirPath, session] of [...sessions.entries()]) {
+      if (!seen.has(dirPath) && !confinedSessionFolder(dirPath)) {
+        if (session.run?.open) endRun(session, 'succeeded', null)
+        sessions.delete(dirPath)
+        dropVerifiedId(session.id)
+      }
+    }
+    for (const dirPath of [...evicted.keys()]) {
+      if (!seen.has(dirPath) && !confinedSessionFolder(dirPath)) evicted.delete(dirPath)
+    }
+    for (const dirPath of [...forgotten.keys()]) {
       if (!seen.has(dirPath) && !sessions.has(dirPath) && !evicted.has(dirPath)) forgotten.delete(dirPath)
     }
   }
 
   function evictSession(dirPath, session) {
     sessions.delete(dirPath)
+    dropVerifiedId(session.id)
     evicted.delete(dirPath)
+    let mtimeMs = null
+    try {
+      const confinedEvents = confinedSessionFile(session.eventsPath)
+      if (confinedEvents) mtimeMs = statFile(confinedEvents).mtimeMs
+      else {
+        const confinedDir = confinedSessionFolder(dirPath)
+        if (confinedDir) mtimeMs = statFile(confinedDir).mtimeMs
+      }
+    } catch {}
     evicted.set(dirPath, {
       id: session.id,
       path: dirPath,
@@ -860,12 +1100,22 @@ export function createCopilotSessionsReader(options = {}) {
       offset: session.stream ? session.stream.offset : session.offset ?? 0,
       number: session.number ?? 0,
       skipped: Boolean(session.skipped),
+      mtimeMs,
     })
     while (evicted.size > MAX_EVICTED) {
       const oldest = evicted.keys().next().value
       const dropped = evicted.get(oldest)
       evicted.delete(oldest)
+      forgotten.delete(oldest)
       forgotten.set(oldest, dropped)
+      while (forgotten.size > MAX_FORGOTTEN) {
+        const oldestForgotten = forgotten.keys().next().value
+        const droppedForgotten = forgotten.get(oldestForgotten)
+        forgotten.delete(oldestForgotten)
+        if (Number.isFinite(droppedForgotten?.mtimeMs)) {
+          forgottenFloorMtimeMs = Math.max(forgottenFloorMtimeMs, droppedForgotten.mtimeMs)
+        }
+      }
     }
   }
 
@@ -889,6 +1139,7 @@ export function createCopilotSessionsReader(options = {}) {
       if (size !== entry.offset) {
         evicted.delete(dirPath)
         forgotten.delete(dirPath)
+        const released = entry.decision === 'inside'
         sessions.set(dirPath, {
           id: entry.id,
           path: dirPath,
@@ -898,12 +1149,15 @@ export function createCopilotSessionsReader(options = {}) {
           decision: entry.decision,
           held: [],
           skipped: false,
+          released,
+          holdSince: null,
           stream: newStream(entry.eventsPath, entry.offset),
           offset: entry.offset,
           number: entry.number ?? 0,
           run: null,
           lastGrowth: at,
         })
+        if (released) verifiedSessionIds.add(entry.id)
       }
     }
   }
@@ -917,7 +1171,7 @@ export function createCopilotSessionsReader(options = {}) {
         if (!session.skipped && skipped.has(session.id)) {
           session.skipped = true
           session.held = []
-          verifiedSessionIds.delete(session.id)
+          dropVerifiedId(session.id)
           if (session.run?.open) endRun(session, 'succeeded', null)
         }
       }
@@ -929,17 +1183,29 @@ export function createCopilotSessionsReader(options = {}) {
       primed = true
       const at = now()
       for (const [dirPath, session] of [...sessions.entries()]) {
-        if (session.skipped || session.decision === 'outside' || !session.stream) continue
-        if (session.decision === 'unknown') {
-          const wsMeta = readWorkspaceMeta(session.workspacePath)
-          if (wsMeta) {
-            resolveFromMeta(session, wsMeta.id, wsMeta.cwd, skipped)
-            if (session.decision === 'outside' || session.skipped) continue
+        if (!session.skipped && session.decision !== 'outside' && session.stream) {
+          if (session.decision === 'unknown') {
+            const wsMeta = readWorkspaceMeta(session.workspacePath)
+            if (wsMeta) resolveFromMeta(session, wsMeta.id, wsMeta.cwd, skipped)
           }
-        }
-        if (readStream(session.stream, (line) => handleLine(session, line, skipped))) {
-          session.lastGrowth = now()
-          if (session.run?.open) session.run.lastGrowth = session.lastGrowth
+          if (!session.skipped && session.decision !== 'outside') {
+            if (!session.released && session.decision === 'inside') {
+              if (!hasUnresolvedLane || (session.holdSince !== null && at - session.holdSince >= laneHoldMs)) {
+                releaseSession(session)
+              } else {
+                session.holdSince ??= at
+              }
+            }
+            if (readStream(session.stream, (line) => handleLine(session, line, skipped))) {
+              session.lastGrowth = now()
+              if (session.run?.open) session.run.lastGrowth = session.lastGrowth
+            }
+            if (!session.released && session.decision === 'inside' && !session.skipped) {
+              if (!hasUnresolvedLane || (session.holdSince !== null && at - session.holdSince >= laneHoldMs)) {
+                releaseSession(session)
+              }
+            }
+          }
         }
         const run = session.run
         if (run?.open && at - run.lastGrowth >= (run.openCalls.size > 0 ? OPEN_CALL_QUIET_MS : quietMs)) {
@@ -961,9 +1227,12 @@ export function createCopilotSessionsReader(options = {}) {
     evicted.clear()
     forgotten.clear()
     metaFiles.clear()
+    lockVerdicts.clear()
     verifiedSessionIds.clear()
     skippedIds.clear()
     metaFolderStamp = null
+    hasUnresolvedLane = false
+    forgottenFloorMtimeMs = -1
   }
 
   return {
@@ -974,6 +1243,7 @@ export function createCopilotSessionsReader(options = {}) {
     projectRoot,
     sessions: () => sessions,
     evicted: () => evicted,
+    forgotten: () => forgotten,
     metaFiles: () => metaFiles,
     verifiedSessionIds: () => verifiedSessionIds,
     open: () => new Map([...sessions.values()].filter((entry) => entry.run?.open).map((entry) => [entry.id, entry.run])),

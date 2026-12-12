@@ -1,7 +1,8 @@
-import { appendFileSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { COPILOT_SESSION_AGENT, createCopilotSessionsReader } from '../server/copilot-sessions.js'
+import { laneLockText } from '../src/briefs/run.js'
 import { createPipeline } from '../src/model/pipeline.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
@@ -65,7 +66,7 @@ function jsonLines(items) {
   return items.map((item) => `${JSON.stringify(item)}\n`).join('')
 }
 
-function makeReader({ projectRoot, home, copilotHome, env, runs, frames, now, quietMs, idleMs, idlePollMs }) {
+function makeReader({ projectRoot, home, copilotHome, env, runs, frames, now, quietMs, idleMs, idlePollMs, laneHoldMs, statFile }) {
   const reader = createCopilotSessionsReader({
     projectRoot,
     home,
@@ -76,6 +77,8 @@ function makeReader({ projectRoot, home, copilotHome, env, runs, frames, now, qu
     quietMs,
     idleMs,
     idlePollMs,
+    laneHoldMs,
+    statFile,
     emit: (frame) => frames.push(frame),
   })
   cleanups.push(() => reader.stop())
@@ -375,26 +378,13 @@ describe('copilot sessions reader', () => {
     expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running', 'succeeded', 'running', 'succeeded'])
   })
 
-  it('reads from COPILOT_HOME, skips symbolic links outside session-state and ignores config or token files', () => {
+  it('reads from COPILOT_HOME and ignores config or token files without returning early', () => {
     const { base, projectRoot, runs } = setup()
     const customCopilotHome = join(base, 'custom-copilot')
     const stateRoot = join(customCopilotHome, 'session-state')
     mkdirSync(stateRoot, { recursive: true })
     writeFileSync(join(customCopilotHome, 'config.json'), '{not-valid-json-must-not-be-read')
     writeFileSync(join(customCopilotHome, 'auth-token.json'), '{not-valid-json-must-not-be-read')
-
-    const outsideDir = join(base, 'outside-session')
-    mkdirSync(outsideDir, { recursive: true })
-    writeFileSync(join(outsideDir, 'workspace.yaml'), `id: link-session\ncwd: ${projectRoot}\n`)
-    writeFileSync(join(outsideDir, 'events.jsonl'), jsonLines([
-      eventLine('session.start', { sessionId: 'link-session', context: { cwd: projectRoot } }),
-      eventLine('user.message', { content: 'Outside' }),
-    ]))
-    try {
-      symlinkSync(outsideDir, join(stateRoot, 'link-session'))
-    } catch {
-      return
-    }
 
     const frames = []
     const reader = makeReader({ projectRoot, env: { COPILOT_HOME: customCopilotHome }, runs, frames })
@@ -413,5 +403,260 @@ describe('copilot sessions reader', () => {
     utimesSync(stateRoot, later, later)
     reader.tick()
     expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running', 'succeeded'])
+    expect(reader.verifiedSessionIds().has('copilot-env-1')).toBe(true)
+  })
+
+  it('skips symbolic links pointing outside session-state', () => {
+    const { base, projectRoot, home, runs, stateRoot } = setup()
+    const outsideDir = join(base, 'outside-session')
+    mkdirSync(outsideDir, { recursive: true })
+    writeFileSync(join(outsideDir, 'workspace.yaml'), `id: link-session\ncwd: ${projectRoot}\n`)
+    writeFileSync(join(outsideDir, 'events.jsonl'), jsonLines([
+      eventLine('session.start', { sessionId: 'link-session', context: { cwd: projectRoot } }),
+      eventLine('user.message', { content: 'Outside' }),
+    ]))
+    symlinkSync(outsideDir, join(stateRoot, 'link-session'), process.platform === 'win32' ? 'junction' : 'dir')
+
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds().size).toBe(0)
+  })
+
+  it('re-probes a same-mtime log, inspects the log tail, and stops polling ended runs', () => {
+    const { projectRoot, home, runs, stateRoot } = setup()
+    const log1 = join(runs, 'copilot-P1-20261212-120000.log')
+    const meta1 = join(runs, 'copilot-P1-20261212-120000.meta.json')
+    writeFileSync(meta1, `${JSON.stringify({ lane: 'copilot', harness: 'copilot', project: projectRoot })}\n`)
+    writeFileSync(log1, '')
+
+    const log2 = join(runs, 'copilot-P2-20261212-120100.log')
+    const meta2 = join(runs, 'copilot-P2-20261212-120100.meta.json')
+    writeFileSync(meta2, `${JSON.stringify({ lane: 'copilot', harness: 'copilot', project: projectRoot })}\n`)
+    const filler = `${JSON.stringify({ type: 'assistant.message', data: { content: 'x'.repeat(2000) } })}\n`.repeat(22)
+    writeFileSync(log2, `${filler}${JSON.stringify({ type: 'result', sessionId: 'copilot-tail-id' })}\n`)
+
+    const log3 = join(runs, 'copilot-P3-20261212-120200.log')
+    const meta3 = join(runs, 'copilot-P3-20261212-120200.meta.json')
+    writeFileSync(meta3, `${JSON.stringify({ lane: 'copilot', harness: 'copilot', project: projectRoot })}\n`)
+    writeFileSync(log3, 'exited early\n')
+    writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({ lane: 'copilot', log: log3, exitCode: 1 })}\n`)
+
+    const logStats = new Map()
+    const frames = []
+    const reader = makeReader({
+      projectRoot,
+      home,
+      runs,
+      frames,
+      statFile: (target) => {
+        const real = statSync(target)
+        if (target === log1 || target === log2 || target === log3) {
+          logStats.set(target, (logStats.get(target) ?? 0) + 1)
+          return { ...real, mtimeMs: 5000 }
+        }
+        return real
+      },
+    })
+    reader.tick()
+
+    logStats.clear()
+    writeFileSync(log1, `${JSON.stringify({ type: 'session.start', data: { sessionId: 'copilot-same-tick' } })}\n`)
+    for (const id of ['copilot-same-tick', 'copilot-tail-id']) {
+      const folder = makeSessionFolder(stateRoot, id, { cwd: projectRoot })
+      writeFileSync(folder.eventsPath, jsonLines([
+        eventLine('session.start', { sessionId: id, context: { cwd: projectRoot } }),
+        eventLine('user.message', { content: 'Run check' }),
+      ]))
+    }
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds().size).toBe(0)
+    expect(logStats.get(log3) ?? 0).toBe(0)
+
+    reader.tick()
+    reader.tick()
+    expect(logStats.get(log3) ?? 0).toBe(0)
+  })
+
+  it('holds a new session while an active project copilot lane lacks an id and releases when resolved or expired', () => {
+    const { projectRoot, home, runs, stateRoot } = setup()
+    let time = 1000
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames, now: () => time, laneHoldMs: 5000 })
+    reader.tick()
+
+    const logName = 'copilot-P1-20261212-120000.log'
+    const metaPath = join(runs, 'copilot-P1-20261212-120000.meta.json')
+    writeFileSync(join(runs, 'copilot.lock'), laneLockText({ pid: process.pid, folder: join(projectRoot, '.worktrees', 'copilot'), log: logName }))
+    writeFileSync(metaPath, `${JSON.stringify({ lane: 'copilot', harness: 'copilot' })}\n`)
+
+    const laneId = 'copilot-lane-live'
+    const s1 = makeSessionFolder(stateRoot, laneId, { cwd: join(projectRoot, '.worktrees', 'copilot') })
+    writeFileSync(s1.eventsPath, jsonLines([
+      eventLine('session.start', { sessionId: laneId, context: { cwd: join(projectRoot, '.worktrees', 'copilot') } }),
+      eventLine('user.message', { content: 'Run test' }),
+      eventLine('tool.execution_start', { toolCallId: 'c1', toolName: 'bash', arguments: { command: 'npm test' } }),
+    ]))
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds().size).toBe(0)
+
+    writeFileSync(metaPath, `${JSON.stringify({ lane: 'copilot', harness: 'copilot', sessionId: laneId })}\n`)
+    time += 1000
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds().size).toBe(0)
+
+    const log2 = 'copilot-P2-20261212-120200.log'
+    writeFileSync(join(runs, 'copilot.lock'), laneLockText({ pid: process.pid, folder: projectRoot, log: log2 }))
+    writeFileSync(join(runs, 'copilot-P2-20261212-120200.meta.json'), `${JSON.stringify({ lane: 'copilot', harness: 'copilot', project: projectRoot })}\n`)
+
+    const ownerId = 'copilot-owner-held'
+    const s2 = makeSessionFolder(stateRoot, ownerId, { cwd: projectRoot })
+    writeFileSync(s2.eventsPath, jsonLines([
+      eventLine('session.start', { sessionId: ownerId, context: { cwd: projectRoot } }),
+      eventLine('user.message', { content: 'Check status' }),
+      eventLine('tool.execution_start', { toolCallId: 'c2', toolName: 'bash', arguments: { command: 'git status' } }),
+    ]))
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds().has(ownerId)).toBe(false)
+
+    time += 5000
+    reader.tick()
+    expect(reader.verifiedSessionIds().has(ownerId)).toBe(true)
+    expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running'])
+    expect(chunks(frames).some((item) => item.type === 'tool.execution_start' && item.parameters?.command === 'git status')).toBe(true)
+  })
+
+  it('evicts outside and skipped sessions after idleMs and drops their verified ids', () => {
+    const { base, projectRoot, home, runs, stateRoot } = setup()
+    writeFileSync(join(runs, 'copilot-skip.meta.json'), `${JSON.stringify({ lane: 'copilot', harness: 'copilot', sessionId: 'copilot-skip-1' })}\n`)
+    let time = 1000
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames, now: () => time, idleMs: 5000 })
+
+    const sOut = makeSessionFolder(stateRoot, 'copilot-outside-1', { cwd: join(base, 'other') })
+    writeFileSync(sOut.eventsPath, jsonLines([eventLine('session.start', { sessionId: 'copilot-outside-1', context: { cwd: join(base, 'other') } })]))
+    const sSkip = makeSessionFolder(stateRoot, 'copilot-skip-1', { cwd: projectRoot })
+    writeFileSync(sSkip.eventsPath, jsonLines([eventLine('session.start', { sessionId: 'copilot-skip-1', context: { cwd: projectRoot } })]))
+    const sIn = makeSessionFolder(stateRoot, 'copilot-inside-1', { cwd: projectRoot })
+    writeFileSync(sIn.eventsPath, jsonLines([
+      eventLine('session.start', { sessionId: 'copilot-inside-1', context: { cwd: projectRoot } }),
+      eventLine('user.message', { content: 'Done' }),
+      eventLine('session.idle'),
+    ]))
+
+    reader.tick()
+    expect(reader.sessions().size).toBe(3)
+    expect(reader.verifiedSessionIds().has('copilot-inside-1')).toBe(true)
+
+    time += 5000
+    reader.tick()
+    expect(reader.sessions().size).toBe(0)
+    expect(reader.evicted().size).toBe(3)
+    expect(reader.verifiedSessionIds().size).toBe(0)
+  })
+
+  it('caps forgotten at 200 entries and registers dropped untouched folders at EOF', () => {
+    const { projectRoot, home, runs, stateRoot } = setup()
+    const oldTime = new Date(Date.UTC(2026, 11, 12, 9, 0, 0))
+    for (let i = 1; i <= 401; i += 1) {
+      const id = `copilot-bulk-${String(i).padStart(3, '0')}`
+      const { eventsPath } = makeSessionFolder(stateRoot, id, { cwd: projectRoot })
+      writeFileSync(eventsPath, jsonLines([
+        eventLine('session.start', { sessionId: id, context: { cwd: projectRoot } }),
+        eventLine('user.message', { content: 'Old' }),
+        eventLine('tool.execution_start', { toolCallId: `cmd-${i}`, toolName: 'bash', arguments: { command: 'echo ok' } }),
+        eventLine('session.idle'),
+      ]))
+      utimesSync(eventsPath, oldTime, oldTime)
+    }
+
+    let time = 1000
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames, now: () => time, idleMs: 5000 })
+    reader.tick()
+    expect(reader.sessions().size).toBe(401)
+    expect(frames).toEqual([])
+
+    time += 5000
+    reader.tick()
+    expect(reader.evicted().size).toBe(200)
+    expect(reader.forgotten().size).toBe(200)
+
+    time += 1000
+    reader.tick()
+    expect(reader.forgotten().size).toBe(200)
+    expect(frames).toEqual([])
+  })
+
+  it('clips large strings buffered in held before session meta resolves', () => {
+    const { projectRoot, home, runs, stateRoot } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    const sessionId = 'copilot-clip-1'
+    const { folder, eventsPath } = makeSessionFolder(stateRoot, sessionId, { omitWorkspace: true })
+    const huge = 'x'.repeat(25000)
+    writeFileSync(eventsPath, jsonLines([
+      eventLine('tool.execution_start', { toolCallId: 'c1', toolName: 'bash', arguments: JSON.stringify({ command: 'npm test', pad: huge }) }),
+      eventLine('tool.execution_complete', { toolCallId: 'c1', success: true, result: { content: huge } }),
+    ]))
+    reader.tick()
+
+    const session = reader.sessions().get(folder)
+    expect(session.held).toHaveLength(2)
+    expect(session.held[0].data.arguments.pad.length).toBeLessThanOrEqual(2000)
+    expect(session.held[1].data.result.content.length).toBeLessThanOrEqual(2000)
+
+    appendFileSync(eventsPath, jsonLines([eventLine('session.start', { sessionId, context: { cwd: projectRoot } })]))
+    reader.tick()
+    expect(chunks(frames).some((item) => item.type === 'tool.execution_start' && item.parameters?.command === 'npm test')).toBe(true)
+  })
+
+  it('drops superseded folder-name ids and deleted sessions from verifiedSessionIds, and rejects relative cwd', () => {
+    const { projectRoot, home, runs, stateRoot } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    const folderId = 'folder-temp-id'
+    const realId = 'real-copilot-id'
+    const { folder, eventsPath } = makeSessionFolder(stateRoot, folderId, { omitWorkspace: true })
+    writeFileSync(join(folder, 'workspace.yaml'), `cwd: ${projectRoot}\n`)
+    writeFileSync(eventsPath, jsonLines([
+      eventLine('user.message', { content: 'Before start' }),
+    ]))
+    reader.tick()
+    expect(reader.verifiedSessionIds().has(folderId)).toBe(true)
+
+    appendFileSync(eventsPath, jsonLines([
+      eventLine('session.start', { sessionId: realId, context: { cwd: projectRoot } }),
+    ]))
+    reader.tick()
+    expect(reader.verifiedSessionIds().has(folderId)).toBe(false)
+    expect(reader.verifiedSessionIds().has(realId)).toBe(true)
+
+    rmSync(folder, { recursive: true, force: true })
+    const later = new Date(Date.now() + 60000)
+    utimesSync(stateRoot, later, later)
+    reader.tick()
+    expect(reader.verifiedSessionIds().has(realId)).toBe(false)
+
+    const cwdReader = makeReader({ projectRoot: process.cwd(), home, runs, frames: [] })
+    cwdReader.tick()
+    const relSession = makeSessionFolder(stateRoot, 'copilot-relative-cwd', { cwd: '.' })
+    writeFileSync(relSession.eventsPath, jsonLines([
+      eventLine('session.start', { sessionId: 'copilot-relative-cwd', context: { cwd: '.' } }),
+      eventLine('user.message', { content: 'Relative' }),
+    ]))
+    utimesSync(stateRoot, new Date(Date.now() + 120000), new Date(Date.now() + 120000))
+    cwdReader.tick()
+    expect(cwdReader.sessions().get(relSession.folder)?.decision).toBe('outside')
+    expect(cwdReader.verifiedSessionIds().has('copilot-relative-cwd')).toBe(false)
   })
 })

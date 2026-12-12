@@ -122,6 +122,18 @@ export const codexHarness = {
   readLine() {
     return jsonLineReader(createCodexParser)
   },
+  sessionIdFromLine(line) {
+    const text = String(line ?? '').trim()
+    if (!text.startsWith('{')) return ''
+    try {
+      const item = JSON.parse(text)
+      if (item?.type !== 'thread.started') return ''
+      const id = typeof item.thread_id === 'string' ? item.thread_id.trim() : ''
+      return /^[A-Za-z0-9_-]+$/.test(id) ? id : ''
+    } catch {
+      return ''
+    }
+  },
   quotaFrom,
   report(log) {
     return headLines(codexReply(log))
