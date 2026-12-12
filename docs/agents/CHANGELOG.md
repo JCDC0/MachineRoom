@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read the owner's Codex sessions from `CODEX_HOME/sessions` and register `codex-session` in `--sessions` (P996).
 - Align `LIVE.md`, `OWNER-AUTH.md`, `ORCHESTRATOR-AGENT.md`, `FREE-HIERARCHY.md` and `HIERARCHY.md` with P988 owner credentials and actor limits (P995).
 - Find the packaged Windows Codex CLI under `%ProgramFiles%\WindowsApps` (with AppModel registry and `CODEX_APP_DIR` fallbacks) and prefer it over older `%LOCALAPPDATA%\OpenAI\Codex\bin` copies (P994).
 - Align `ROOM.md`, `CODE.md`, `OWNER-AUTH.md`, `ARCHITECTURE.md` and `README.md` with owner credential pairing and view-only modes (P991).

@@ -5,8 +5,9 @@ import { listsOrchestrator } from './orchestratorChat.js'
 const READER_LABELS = {
   'claude-session': 'Claude Code',
   'opencode-session': 'OpenCode',
+  'codex-session': 'Codex',
 }
-const READER_ORDER = ['Claude Code', 'OpenCode']
+const READER_ORDER = ['Claude Code', 'OpenCode', 'Codex']
 
 function isSessionReader(agent) {
   const key = String(agent?.key ?? '').trim().toLowerCase()

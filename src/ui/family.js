@@ -1,3 +1,4 @@
+import { SESSION_HARNESSES } from '../harnesses/index.js'
 import { effortLevels, modelChoices } from './agentStrip.js'
 import { idFromName, ladderSubs } from './ladderForm.js'
 import { modelName } from './modelRefresh.js'
@@ -11,6 +12,7 @@ export const LANES_JSON_SAVE_PROBLEM = 'A lane from lanes.json cannot be updated
 export const MAX_SUBS = 5
 
 const KINDS = new Set(['orchestrator', 'sub', 'lane', 'session'])
+const SESSION_TOP_KEYS = new Set(SESSION_HARNESSES.map((harness) => harness.sessionKey))
 const DEFAULT_LABEL = { session: 'Session', orchestrator: 'Orchestrator', sub: 'Sub orchestrator', lane: 'Code agent' }
 
 export function labelProblem(value) {
@@ -143,7 +145,7 @@ export function familyTree(answer) {
     nodes,
     rows,
     root: ordered[0] ?? null,
-    top: source.top === 'claude-session' || source.top === 'opencode-session' ? source.top : 'orchestrator',
+    top: SESSION_TOP_KEYS.has(source.top) ? source.top : 'orchestrator',
     byId,
     keys: keyNames(source.keys),
     proposals: proposalRows(source.proposals),
