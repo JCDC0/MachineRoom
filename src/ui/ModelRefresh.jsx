@@ -7,18 +7,36 @@ import {
 } from './modelRefresh.js'
 
 export function useOwnerRead(client) {
-  const [state, setState] = useState(() => ({ client, pairing: client?.ownerSession && typeof client?.ownerStatus === 'function' ? null : false }))
+  const [state, setState] = useState(() => ({
+    client,
+    pairing: client?.ownerSession && typeof client?.ownerStatus === 'function'
+      ? (client.ownerSession.ownerRequired?.() === true ? true : null)
+      : false,
+  }))
   const [, update] = useState(0)
   useEffect(() => {
     let active = true
-    setState({ client, pairing: null })
-    const unsubscribe = client?.ownerSession?.subscribe(() => update((n) => n + 1))
-    if (typeof client?.ownerStatus !== 'function' || !client?.ownerSession) {
-      setState({ client, pairing: false })
-    } else {
+    let ticket = 0
+    const required = () => client?.ownerSession?.ownerRequired?.() === true
+    function readStatus() {
+      const current = ++ticket
+      if (required()) setState({ client, pairing: true })
       client.ownerStatus().then((status) => {
-        if (active) setState({ client, pairing: status?.pairing === true })
-      }).catch(() => { if (active) setState({ client, pairing: false }) })
+        if (active && current === ticket) setState({ client, pairing: status?.pairing === true })
+      }).catch(() => {
+        if (active && current === ticket) setState({ client, pairing: required() })
+      })
+    }
+    setState({ client, pairing: required() ? true : null })
+    const unsubscribe = client?.ownerSession?.subscribe(() => {
+      if (!active) return
+      if (required() && typeof client?.ownerStatus === 'function') readStatus()
+      update((n) => n + 1)
+    })
+    if (typeof client?.ownerStatus !== 'function' || !client?.ownerSession) {
+      setState({ client, pairing: required() })
+    } else {
+      readStatus()
     }
     return () => { active = false; unsubscribe?.() }
   }, [client])

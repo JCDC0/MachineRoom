@@ -9,14 +9,29 @@ export default function OwnerUnlock({ client }) {
 
   useEffect(() => {
     let active = true
-    setPairing(false)
+    let ticket = 0
+    const required = () => client?.ownerSession?.ownerRequired?.() === true
+    function readStatus() {
+      const current = ++ticket
+      if (required()) setPairing(true)
+      if (typeof client?.ownerStatus !== 'function') {
+        if (!required()) setPairing(false)
+        return
+      }
+      client.ownerStatus().then((status) => {
+        if (active && current === ticket) setPairing(status?.pairing === true)
+      }).catch(() => {
+        if (active && current === ticket) setPairing(required())
+      })
+    }
+    setPairing(required())
     setUnlocked(client?.ownerSession?.unlocked() === true)
     const unsubscribe = client?.ownerSession?.subscribe(() => {
-      if (active) setUnlocked(client.ownerSession.unlocked())
+      if (!active) return
+      setUnlocked(client.ownerSession.unlocked())
+      if (required()) readStatus()
     })
-    client?.ownerStatus?.().then((status) => {
-      if (active) setPairing(status?.pairing === true)
-    }).catch(() => {})
+    readStatus()
     return () => { active = false; unsubscribe?.() }
   }, [client])
 

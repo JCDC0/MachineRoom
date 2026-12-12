@@ -1,10 +1,12 @@
 import { act } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import { createOwnerSession } from '../src/control/ownerSession.js'
 import EndpointsPanel from '../src/ui/EndpointsPanel.jsx'
 import Hud from '../src/ui/Hud.jsx'
 import Inspector from '../src/ui/Inspector.jsx'
 import McpSettings from '../src/ui/McpSettings.jsx'
 import { useHarnessModels } from '../src/ui/ModelRefresh.jsx'
+import OwnerUnlock from '../src/ui/OwnerUnlock.jsx'
 import { buttonWithText, click, settle, withDom } from './helpers/uiDom.js'
 
 const message = 'Unlock owner controls to see this.'
@@ -102,5 +104,67 @@ describe('Settings owner control', () => {
       })
     })
   }
+})
+
+describe('Owner status recovery', () => {
+  it('shows the unlock form and holds reads after a rejected status read followed by an owner 401', async () => {
+    const base = 'http://bridge-recover'
+    const session = createOwnerSession({ setTimer: () => 1, clearTimer: () => {} })
+    session.select(base)
+    let failInitial = true
+    const retryResolvers = []
+    let resolveUnauthorized
+    const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+    const client = {
+      ownerSession: session,
+      ownerStatus: vi.fn(() => {
+        if (failInitial) return Promise.reject(new Error('offline'))
+        return new Promise((resolve) => { retryResolvers.push(resolve) })
+      }),
+      pairOwner: (value) => session.pair(base, value, async () => jsonResponse({
+        credential: ['fake', 'owner', 'cred'].join('-'),
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+      })),
+      harnessModels: vi.fn(async (harness) => {
+        const res = await session.request(base, `/api/harnesses/${harness}/models`, {}, () => {
+          if (session.unlocked()) return Promise.resolve(jsonResponse({ models: [{ id: 'm1', name: 'Model 1' }] }))
+          return new Promise((resolve) => { resolveUnauthorized = () => resolve(jsonResponse({ error: 'Unlock the room to do this.', owner: true }, 401)) })
+        })
+        if (!res.ok) throw new Error('Unlock the room to do this.')
+        return res.json()
+      }),
+    }
+
+    await withDom(async ({ container, root }) => {
+      await act(async () => root.render(<><OwnerUnlock client={client} /><Harness client={client} /></>))
+      await settle()
+      expect(container.querySelector('.owner-unlock')).toBeNull()
+      expect(client.ownerStatus).toHaveBeenCalledTimes(2)
+      expect(client.harnessModels).toHaveBeenCalledTimes(1)
+
+      failInitial = false
+      await act(async () => resolveUnauthorized())
+      await settle()
+      expect(client.ownerStatus).toHaveBeenCalledTimes(4)
+      expect(container.querySelector('.owner-unlock')?.querySelector('form')).not.toBeNull()
+      expect(container.textContent).toContain(message)
+      expect(client.harnessModels).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        for (const resolve of retryResolvers.splice(0)) resolve({ pairing: true })
+      })
+      await settle()
+      expect(container.querySelector('.owner-unlock')?.querySelector('form')).not.toBeNull()
+      expect(container.textContent).toContain(message)
+      expect(client.harnessModels).toHaveBeenCalledTimes(1)
+
+      await act(async () => { await client.pairOwner(['pairing', 'value', 'for', 'recovery'].join('-')) })
+      await settle()
+      expect(container.querySelector('.owner-unlock')?.querySelector('form')).toBeNull()
+      expect(container.textContent).toContain('Unlocked')
+      expect(container.textContent).not.toContain(message)
+      expect(client.harnessModels).toHaveBeenCalledTimes(2)
+    })
+  })
 })
 

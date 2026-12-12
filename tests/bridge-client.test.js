@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ownerSession } from '../src/control/ownerSession.js'
 import { REOPEN_LIMIT, REOPEN_START, discoverBridge, openBridge, probeLive } from '../src/live/bridge.js'
 import { rememberTreeVersion } from '../src/live/tree.js'
 
@@ -318,6 +319,66 @@ describe('openBridge', () => {
     timers.at(-1).fn()
     expect(sources.at(-1).url).toBe('http://bridge-reset/events?after=bbbbccccddddeeee%3A0&tree=folders&treeFetch=1')
     link.close()
+  })
+
+  it('locks the owner session on a new start and leaves it unlocked on a same-start reset', async () => {
+    const url = 'http://bridge-owner-lock'
+    const pairingValue = ['pairing', 'value', 'for', 'bridge'].join('-')
+    const pairReply = async () => ({
+      ok: true,
+      status: 200,
+      type: 'basic',
+      redirected: false,
+      json: async () => ({
+        credential: ['fake', 'cred', 'value'].join('-'),
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+      }),
+    })
+    const discoverReply = async (asked) => {
+      if (asked.endsWith('/api/agents')) return reply([])()
+      return reply({ root: 'p', files: ['a.js'], version: 1, start: 'aaaa1111bbbb2222' })()
+    }
+    try {
+      await discoverBridge({ url, fetchImpl: discoverReply })
+      await ownerSession.pair(url, pairingValue, pairReply)
+      expect(ownerSession.unlocked()).toBe(true)
+
+      const link = openBridge({
+        url,
+        EventSourceImpl: FakeSource,
+        onFrame: () => {},
+        onTree: () => {},
+        onStatus: () => {},
+      })
+      FakeSource.last.emit('reset', JSON.stringify({ start: 'aaaa1111bbbb2222' }))
+      expect(ownerSession.unlocked()).toBe(true)
+
+      FakeSource.last.emit('reset', JSON.stringify({ start: 'cccc3333dddd4444' }))
+      expect(ownerSession.unlocked()).toBe(false)
+      link.close()
+
+      const treeUrl = 'http://bridge-owner-tree-lock'
+      await discoverBridge({
+        url: treeUrl,
+        fetchImpl: async (asked) => asked.endsWith('/api/agents')
+          ? reply([])()
+          : reply({ root: 'p', files: ['a.js'], version: 1, start: 'eeee5555ffff6666' })(),
+      })
+      await ownerSession.pair(treeUrl, pairingValue, pairReply)
+      expect(ownerSession.unlocked()).toBe(true)
+      const treeLink = openBridge({
+        url: treeUrl,
+        EventSourceImpl: FakeSource,
+        onFrame: () => {},
+        onTree: () => {},
+        onStatus: () => {},
+      })
+      FakeSource.last.emit('tree', JSON.stringify({ root: 'p', files: ['a.js'], full: true, version: 1, start: '0000777788889999' }))
+      expect(ownerSession.unlocked()).toBe(false)
+      treeLink.close()
+    } finally {
+      ownerSession.lock()
+    }
   })
 
   it('does not open the stream again once closed', () => {
