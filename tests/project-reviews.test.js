@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -130,6 +131,7 @@ async function startBridge({ projectRoot, briefsDir, hideGitAtStart = false }) {
   let bridge
   try {
     bridge = createBridge({
+      ...ownerPairing,
       projectRoot,
       briefsDir,
       runsFolder: join(projectRoot, '..', 'runs'),
@@ -149,10 +151,10 @@ async function startBridge({ projectRoot, briefsDir, hideGitAtStart = false }) {
   return { url }
 }
 
-function mergeRequest(url, lane, body) {
+async function mergeRequest(url, lane, body) {
   return fetch(`${url}/api/control/reviews/${encodeURIComponent(lane)}/merge`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -739,6 +741,7 @@ describe('review routes on another project', () => {
     const answers = []
     let currentBody = { confirmed: true, head: laneHead, base: 'trunk', baseHead: trunkHead }
     const api = createReviewsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: project,
       briefsDir,
       runsFolder: join(project, '..', 'runs'),
@@ -750,7 +753,7 @@ describe('review routes on another project', () => {
     })
     const postMerge = () =>
       api.handle(
-        { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+        { method: 'POST', headers: fakeOwnerHeaders },
         {},
         new URL('http://127.0.0.1/api/control/reviews/opencode/merge')
       )
@@ -810,12 +813,13 @@ describe('review routes on another project', () => {
     const releaseStart = git(project, ['rev-parse', 'refs/heads/release']).trim()
 
     const { url } = await startBridge({ projectRoot: project, briefsDir })
+    const ownerHeaders = await ownerHeadersFor(url)
     const rawClient = createClient({
       baseUrl: url,
       fetchImpl: (input, init = {}) =>
         fetch(input, {
           ...init,
-          headers: { ...init?.headers, Origin: 'http://localhost:5173' },
+          headers: { ...init?.headers, ...ownerHeaders },
         }),
     })
     let reviewsCount = 0
@@ -904,12 +908,13 @@ describe('review routes on another project', () => {
     addRun({ lane: 'opencode', project: worktree, head: head1, tests: 'failed', exitCode: 1, startedAt: '2026-11-05T00:00:00.000Z' })
 
     const { url } = await startBridge({ projectRoot: project, briefsDir })
+    const ownerHeaders = await ownerHeadersFor(url)
     const rawClient = createClient({
       baseUrl: url,
       fetchImpl: (input, init = {}) =>
         fetch(input, {
           ...init,
-          headers: { ...init?.headers, Origin: 'http://localhost:5173' },
+          headers: { ...init?.headers, ...ownerHeaders },
         }),
     })
     let reviewsCount = 0

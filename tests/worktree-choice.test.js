@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -70,6 +71,7 @@ async function startBridge(project) {
   const lanes = JSON.parse(readFileSync(LANES_FILE, 'utf8'))
   writeActiveLanes(activeLanesFileFor(project, runs), ['opencode'])
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: project,
     port: 0,
     env: {},
@@ -88,10 +90,10 @@ async function startBridge(project) {
   return { url, callsFile }
 }
 
-function postMessage(url, body) {
+async function postMessage(url, body) {
   return getJson(`${url}/api/orchestrator/messages`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: url },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }

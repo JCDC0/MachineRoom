@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -41,6 +42,7 @@ async function startBridge({ project, runs }) {
   const lanesFile = join(project, 'lanes.json')
   writeFileSync(lanesFile, JSON.stringify(LANES, null, 2))
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: project,
     port: 0,
     env: { PATH: '' },
@@ -53,10 +55,10 @@ async function startBridge({ project, runs }) {
   return url
 }
 
-function postAsPage(url, path, body) {
+async function postAsPage(url, path, body) {
   return getJson(`${url}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', Origin: url },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }

@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +10,6 @@ import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 import { SLOW_TEST_TIMEOUT_MS } from './helpers/timeout.js'
 
 const GIT_ENV = testGitEnv({})
-const OWNER = { origin: 'http://localhost:5173' }
 const cleanups = []
 const savedGitEnv = new Map()
 let templateRoot = ''
@@ -84,6 +84,7 @@ function setup({ dirty = false, branch = 'feat/rewind', throwing = false } = {})
   const answers = []
   const messages = []
   const api = createReviewsApi({
+    resolveOwner: fakeResolveOwner,
     projectRoot: repo,
     briefsDir: agentsDir,
     runsFolder,
@@ -96,7 +97,7 @@ function setup({ dirty = false, branch = 'feat/rewind', throwing = false } = {})
     readRuns: () => [record],
   })
   const url = new URL('http://127.0.0.1/api/control/reviews/lane1/rewind')
-  const post = async (body, headers = OWNER) => {
+  const post = async (body, headers = fakeOwnerHeaders) => {
     await api.handle({ method: 'POST', headers, body }, {}, url)
     return answers.at(-1)
   }
@@ -225,9 +226,9 @@ describe('lane rewind', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
     expect(git(s.worktree, ['rev-parse', 'HEAD'])).toBe(s.head)
   })
 
-  it('refuses a cross-origin or unconfirmed request', async () => {
+  it('refuses an unauthenticated or unconfirmed request', async () => {
     const s = setup()
-    expect((await s.post({ confirmed: true, expectedHead: s.head }, {})).status).toBe(403)
+    expect((await s.post({ confirmed: true, expectedHead: s.head }, {})).status).toBe(401)
     expect((await s.post({ expectedHead: s.head })).status).toBe(400)
     expect((await s.post({ confirmed: true })).status).toBe(400)
     expect(git(s.worktree, ['rev-parse', 'HEAD'])).toBe(s.head)

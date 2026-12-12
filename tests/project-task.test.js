@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -289,6 +290,7 @@ describe('startProjectTask', () => {
     writeActiveLanes(activeLanesFileFor(project, runs), ['opencode'])
 
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: project,
       port: 0,
       env: {},
@@ -307,7 +309,7 @@ describe('startProjectTask', () => {
 
     const res = await getJson(`${url}/api/orchestrator/messages`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ to: 'opencode', text: 'Fix the typo.' }),
     })
     expect(res.status).toBe(202)

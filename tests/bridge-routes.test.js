@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBridge } from '../server/index.js'
 import { extractReplyText } from '../server/assistant.js'
 import { activeLanesFileFor, writeActiveLanes } from '../server/active-lanes.js'
-import { findRunLog, NO_TOKEN_PROBLEM, runLogInside } from '../server/runs.js'
+import { findRunLog, runLogInside } from '../server/runs.js'
 import { SINCE_PROBLEM } from '../src/briefs/run.js'
 import { createClient } from '../src/control/client.js'
 import { choice } from '../src/decider/wire.js'
@@ -479,6 +479,7 @@ describe('run routes', () => {
       projectRoot: RUN_ROOM,
       runsDir,
       bridge: {
+        ...ownerPairing,
         briefsDir: join(dir, 'docs', 'agents'),
         lanesFile: join(dir, 'docs', 'agents', 'lanes.json'),
         runnerCommand: { file: process.execPath, args: [runnerPath] },
@@ -759,16 +760,16 @@ describe('run routes', () => {
     ])
   })
 
-  it('refuses a stop with no Origin and no orchestrator token', async () => {
+  it('refuses a stop without credentials', async () => {
     useRunsTemp()
     const { url } = await startRunsBridge()
 
     const noToken = await postJson(`${url}/api/control/runs/stop`, { lane: 'opencode', startedAt: '2026-11-13T00:00:00.000Z', confirmed: true })
-    expect(noToken.status).toBe(403)
-    expect(noToken.body).toEqual({ error: 'A request with no Origin needs a valid orchestrator token.' })
+    expect(noToken.status).toBe(401)
+    expect(noToken.body).toEqual(ownerRefusal)
   })
 
-  it('refuses run start and stop with no Origin on a bridge without --lanes while allowing a page Origin', async () => {
+  it('requires owner credentials for run start and stop on a bridge without --lanes', async () => {
     useRunsTemp()
     const dir = tempDir()
     writeRunsProject(dir)
@@ -798,6 +799,7 @@ describe('run routes', () => {
       ].join('\n')
     )
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: projectDir,
       briefsDir: join(dir, 'docs', 'agents'),
       lanesFile: join(dir, 'docs', 'agents', 'lanes.json'),
@@ -811,32 +813,32 @@ describe('run routes', () => {
     const { url } = await bridge.start()
     expect(bridge.orchestrators()).toBeNull()
 
-    const noOriginStart = await postJson(`${url}/api/control/runs`, {
+    const noOwnerStart = await postJson(`${url}/api/control/runs`, {
       lane: 'opencode',
       task: 'Fix it.',
       confirmed: true,
     })
-    expect(noOriginStart.status).toBe(403)
-    expect(noOriginStart.body).toEqual({ error: NO_TOKEN_PROBLEM })
+    expect(noOwnerStart.status).toBe(401)
+    expect(noOwnerStart.body).toEqual(ownerRefusal)
 
-    const noOriginAuto = await postJson(`${url}/api/control/runs`, {
+    const noOwnerAuto = await postJson(`${url}/api/control/runs`, {
       task: 'Fix it.',
       confirmed: true,
     })
-    expect(noOriginAuto.status).toBe(403)
-    expect(noOriginAuto.body).toEqual({ error: NO_TOKEN_PROBLEM })
+    expect(noOwnerAuto.status).toBe(401)
+    expect(noOwnerAuto.body).toEqual(ownerRefusal)
 
-    const noOriginStopIdle = await postJson(`${url}/api/control/runs/stop`, {
+    const noOwnerStopIdle = await postJson(`${url}/api/control/runs/stop`, {
       lane: 'opencode',
       startedAt: '2026-11-13T00:00:00.000Z',
       confirmed: true,
     })
-    expect(noOriginStopIdle.status).toBe(403)
-    expect(noOriginStopIdle.body).toEqual({ error: NO_TOKEN_PROBLEM })
+    expect(noOwnerStopIdle.status).toBe(401)
+    expect(noOwnerStopIdle.body).toEqual(ownerRefusal)
 
     const pageStart = await getJson(`${url}/api/control/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ lane: 'opencode', task: 'Fix it.', confirmed: true }),
     })
     expect(pageStart.status).toBe(202)
@@ -846,17 +848,17 @@ describe('run routes', () => {
       { what: 'the plain bridge run to start' }
     )
 
-    const noOriginStopLive = await postJson(`${url}/api/control/runs/stop`, {
+    const noOwnerStopLive = await postJson(`${url}/api/control/runs/stop`, {
       lane: 'opencode',
       startedAt: pageStart.body.startedAt,
       confirmed: true,
     })
-    expect(noOriginStopLive.status).toBe(403)
-    expect(noOriginStopLive.body).toEqual({ error: NO_TOKEN_PROBLEM })
+    expect(noOwnerStopLive.status).toBe(401)
+    expect(noOwnerStopLive.body).toEqual(ownerRefusal)
 
     const pageStop = await getJson(`${url}/api/control/runs/stop`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ lane: 'opencode', startedAt: pageStart.body.startedAt, confirmed: true }),
     })
     expect(pageStop.status).toBe(200)
@@ -873,8 +875,8 @@ describe('run routes', () => {
     const { url, token } = await startRunsBridge()
 
     const noToken = await postJson(`${url}/api/control/runs`, { lane: 'opencode', briefs: ['C3e', 'B6'], confirmed: true })
-    expect(noToken.status).toBe(403)
-    expect(noToken.body).toEqual({ error: 'A request with no Origin needs a valid orchestrator token.' })
+    expect(noToken.status).toBe(401)
+    expect(noToken.body).toEqual(ownerRefusal)
 
     const res = await tokenPost(`${url}/api/control/runs`, { lane: 'opencode', briefs: ['C3e', 'B6'], confirmed: true }, token)
     expect(res.status).toBe(202)
@@ -1332,7 +1334,7 @@ describe('run routes', () => {
 
     const stop = await getJson(`${url}/api/control/runs/stop`, {
       method: 'POST',
-      headers: { Origin: new URL(url).origin, 'content-type': 'application/json' },
+      headers: { ...await pairOwner(url), 'content-type': 'application/json' },
       body: JSON.stringify({ lane: 'opencode', startedAt, confirmed: true }),
     })
     expect(stop.status).toBe(200)

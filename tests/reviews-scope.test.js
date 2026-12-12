@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -214,6 +215,7 @@ function makeScopeApi({
   const answers = []
   let body = null
   const api = createReviewsApi({
+    resolveOwner: fakeResolveOwner,
     projectRoot,
     briefsDir,
     runsFolder: join(dir, 'runs'),
@@ -225,7 +227,7 @@ function makeScopeApi({
   })
   const url = new URL('http://127.0.0.1/api/control/reviews/opencode/merge')
 
-  async function merge({ allowOutside = false, headers = { origin: 'http://localhost:5173' } } = {}) {
+  async function merge({ allowOutside = false, headers = fakeOwnerHeaders } = {}) {
     body = {
       confirmed: true,
       head: head ?? git(worktree, ['rev-parse', 'HEAD']).trim(),
@@ -285,6 +287,10 @@ describe('a restricted sub and an out-of-scope lane merge', { timeout: SLOW_TEST
     const own = await merge({ allowOutside: true, headers: { 'x-machineroom-orchestrator': 'sub-token' } })
     expect(own.status).toBe(409)
     expect(own.body.files).toEqual(['docs/notes.md'])
+
+    const withOrigin = await merge({ allowOutside: true, headers: { origin: 'http://localhost:5173', 'x-machineroom-orchestrator': 'sub-token' } })
+    expect(withOrigin.status).toBe(409)
+    expect(withOrigin.body.files).toEqual(['docs/notes.md'])
 
     const other = await merge({ allowOutside: true, headers: { 'x-machineroom-orchestrator': 'other-token' } })
     expect(other.status).toBe(403)

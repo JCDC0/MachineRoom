@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -227,7 +228,7 @@ function makeProject() {
 async function postAsPage(url, path, body) {
   return getJson(`${url}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', Origin: url },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -287,6 +288,7 @@ async function setupLadderRig() {
   writeActiveLanes(activeLanesFileFor(project, runs), ['codex', 'codex2', 'opencode'])
 
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: project,
     port: 0,
     env: {},

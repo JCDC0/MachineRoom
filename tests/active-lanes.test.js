@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerHeadersFor, ownerPairing, ownerRefusal } from './helpers/owner.js'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,10 +9,6 @@ import {
   CONFIRM_SHOW_PROBLEM,
   EMPTY_ACTIVE_LANES_PROBLEM,
   HIDE_ORCHESTRATOR_PROBLEM,
-  ORIGIN_ACTIVE_LANES_PROBLEM,
-  ORIGIN_HIDE_PROBLEM,
-  ORIGIN_SHOW_PROBLEM,
-  OWNER_ACTIVE_LANES_PROBLEM,
   REPEATED_ACTIVE_LANE_PROBLEM,
   activeLanesFileFor,
   createActiveLanesApi,
@@ -103,6 +100,7 @@ async function startTestBridge({
   )
 
   const bridge = createBridge({
+    ...ownerPairing,
     port: 0,
     orchestratorHarnessAvailable: assumeInstalled,
     projectRoot,
@@ -223,22 +221,22 @@ describe('active lanes route', () => {
     expect(body.lanes.map((lane) => lane.key)).toEqual(['opencode', 'agy-1'])
   })
 
-  it('refuses POST without page Origin with 403', async () => {
+  it('refuses POST without credentials with 401', async () => {
     const { url } = await startTestBridge()
     const { status, body } = await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ lanes: ['opencode'], confirmed: true }),
     })
-    expect(status).toBe(403)
-    expect(body.error).toBe(OWNER_ACTIVE_LANES_PROBLEM)
+    expect(status).toBe(401)
+    expect(body).toEqual(ownerRefusal)
   })
 
   it('refuses unconfirmed POST with 400', async () => {
     const { url } = await startTestBridge()
     const { status, body } = await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: ['opencode'] }),
     })
     expect(status).toBe(400)
@@ -249,7 +247,7 @@ describe('active lanes route', () => {
     const { url } = await startTestBridge()
     const { status, body } = await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: 'opencode', confirmed: true }),
     })
     expect(status).toBe(400)
@@ -260,14 +258,14 @@ describe('active lanes route', () => {
     const { url, projectRoot, runsFolder } = await startTestBridge()
     const before = await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: ['opencode'], confirmed: true }),
     })
     expect(before.status).toBe(200)
 
     const res = await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: [], confirmed: true }),
     })
     expect(res.status).toBe(200)
@@ -288,7 +286,7 @@ describe('active lanes route', () => {
     const { url } = await startTestBridge()
     const { status, body } = await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: ['opencode', 'opencode'], confirmed: true }),
     })
     expect(status).toBe(400)
@@ -297,10 +295,10 @@ describe('active lanes route', () => {
 
   it('refuses unknown, retired or orchestrator lane with 400', async () => {
     const { url } = await startTestBridge()
-    const post = (lanes) =>
+    const post = async (lanes) =>
       getJson(`${url}/api/lanes/active`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', origin: url },
+        headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
         body: JSON.stringify({ lanes, confirmed: true }),
       })
 
@@ -325,7 +323,7 @@ describe('active lanes route', () => {
     const { url, projectRoot, runsFolder } = await startTestBridge()
     const saveRes = await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: ['opencode', 'claude'], confirmed: true }),
     })
     expect(saveRes.status).toBe(200)
@@ -356,7 +354,7 @@ describe('agents list filtering and run refusal', () => {
 
     await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: ['opencode'], confirmed: true }),
     })
 
@@ -371,7 +369,7 @@ describe('agents list filtering and run refusal', () => {
 
     const res = await getJson(`${url}/api/control/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lane: 'opencode', task: 'Do work', allowDirty: true, confirmed: true }),
     })
     expect(res.status).toBe(400)
@@ -383,13 +381,13 @@ describe('agents list filtering and run refusal', () => {
 
     await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: ['opencode'], confirmed: true }),
     })
 
     const res = await getJson(`${url}/api/control/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lane: 'opencode2', task: 'Do work', allowDirty: true, confirmed: true }),
     })
     expect(res.status).toBe(400)
@@ -401,13 +399,13 @@ describe('agents list filtering and run refusal', () => {
 
     await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: ['opencode'], confirmed: true }),
     })
 
     const res = await getJson(`${url}/api/control/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lane: 'opencode', task: 'Do work', allowDirty: true, confirmed: true }),
     })
     expect(res.status).toBe(202)
@@ -416,24 +414,24 @@ describe('agents list filtering and run refusal', () => {
 })
 
 describe('hidden lanes per project', () => {
-  it('refuses hide and show without a page Origin with 403', async () => {
+  it('refuses hide and show without credentials with 401', async () => {
     const { url } = await startTestBridge()
 
-    const hideNoOrigin = await getJson(`${url}/api/lanes/opencode/hide`, {
+    const hideWithoutOwner = await getJson(`${url}/api/lanes/opencode/hide`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ confirmed: true }),
     })
-    expect(hideNoOrigin.status).toBe(403)
-    expect(hideNoOrigin.body.error).toBe(ORIGIN_HIDE_PROBLEM)
+    expect(hideWithoutOwner.status).toBe(401)
+    expect(hideWithoutOwner.body).toEqual(ownerRefusal)
 
-    const showNoOrigin = await getJson(`${url}/api/lanes/opencode/show`, {
+    const showWithoutOwner = await getJson(`${url}/api/lanes/opencode/show`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ confirmed: true }),
     })
-    expect(showNoOrigin.status).toBe(403)
-    expect(showNoOrigin.body.error).toBe(ORIGIN_SHOW_PROBLEM)
+    expect(showWithoutOwner.status).toBe(401)
+    expect(showWithoutOwner.body).toEqual(ownerRefusal)
   })
 
   it('refuses hide and show when confirmed is not true with 400', async () => {
@@ -441,7 +439,7 @@ describe('hidden lanes per project', () => {
 
     const hideNotConfirmed = await getJson(`${url}/api/lanes/opencode/hide`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: false }),
     })
     expect(hideNotConfirmed.status).toBe(400)
@@ -449,7 +447,7 @@ describe('hidden lanes per project', () => {
 
     const showNotConfirmed = await getJson(`${url}/api/lanes/opencode/show`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({}),
     })
     expect(showNotConfirmed.status).toBe(400)
@@ -461,7 +459,7 @@ describe('hidden lanes per project', () => {
 
     const hideOrch = await getJson(`${url}/api/lanes/orchestrator/hide`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(hideOrch.status).toBe(400)
@@ -469,7 +467,7 @@ describe('hidden lanes per project', () => {
 
     const showOrch = await getJson(`${url}/api/lanes/orchestrator/show`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(showOrch.status).toBe(400)
@@ -480,7 +478,7 @@ describe('hidden lanes per project', () => {
 
     const hideUnknown = await getJson(`${url}/api/lanes/ghost/hide`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(hideUnknown.status).toBe(400)
@@ -488,7 +486,7 @@ describe('hidden lanes per project', () => {
 
     const showUnknown = await getJson(`${url}/api/lanes/ghost/show`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(showUnknown.status).toBe(400)
@@ -500,6 +498,7 @@ describe('hidden lanes per project', () => {
     const runs = tempDir('mr-running-runs-')
     const answers = []
     const api = createActiveLanesApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: root,
       runsFolder: runs,
       lanes: SAMPLE_LANES,
@@ -509,7 +508,7 @@ describe('hidden lanes per project', () => {
     })
 
     const hideHandled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/lanes/opencode/hide')
     )
@@ -518,7 +517,7 @@ describe('hidden lanes per project', () => {
     expect(answers[0].body.error).toBe('The lane opencode is running.')
 
     const showHandled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/lanes/opencode/show')
     )
@@ -532,13 +531,13 @@ describe('hidden lanes per project', () => {
 
     await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: ['opencode', 'claude'], confirmed: true }),
     })
 
     const hideRes = await getJson(`${url}/api/lanes/opencode/hide`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(hideRes.status).toBe(200)
@@ -562,7 +561,7 @@ describe('hidden lanes per project', () => {
 
     const showRes = await getJson(`${url}/api/lanes/opencode/show`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(showRes.status).toBe(200)
@@ -578,7 +577,7 @@ describe('hidden lanes per project', () => {
 
     await getJson(`${url}/api/lanes/opencode/hide`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
 
@@ -607,7 +606,7 @@ describe('hidden lanes per project', () => {
     if (reason === 'hidden') {
       const result = await getJson(`${url}/api/lanes/opencode/hide`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', origin: url },
+        headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
         body: JSON.stringify({ confirmed: true }),
       })
       expect(result.status).toBe(200)
@@ -625,13 +624,13 @@ describe('hidden lanes per project', () => {
 
     await getJson(`${url}/api/lanes/opencode/hide`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
 
     const activeRes = await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lanes: ['opencode'], confirmed: true }),
     })
     expect(activeRes.status).toBe(400)
@@ -639,7 +638,7 @@ describe('hidden lanes per project', () => {
 
     const runRes = await getJson(`${url}/api/control/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ lane: 'opencode', task: 'Do work', allowDirty: true, confirmed: true }),
     })
     expect(runRes.status).toBe(400)
@@ -656,7 +655,7 @@ describe('hidden lanes per project', () => {
 
     await getJson(`${bridgeA.url}/api/lanes/opencode/hide`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: bridgeA.url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(bridgeA.url) },
       body: JSON.stringify({ confirmed: true }),
     })
 
@@ -672,7 +671,7 @@ describe('hidden lanes per project', () => {
 
     const ladderRes = await getJson(`${url}/api/orchestrator/ladder`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({
         confirmed: true,
         by: 'owner',
@@ -696,7 +695,7 @@ describe('hidden lanes per project', () => {
 
     await getJson(`${url}/api/lanes/claude/hide`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
 
@@ -716,8 +715,8 @@ describe('client and mock integration', () => {
     const { url } = await startTestBridge()
     const client = createClient({
       baseUrl: url,
-      fetchImpl: (input, init) =>
-        fetch(input, { ...init, headers: { ...init?.headers, origin: 'http://localhost:5173' } }),
+      fetchImpl: async (input, init) =>
+        fetch(input, { ...init, headers: { ...init?.headers, ...await ownerHeadersFor(url) } }),
     })
 
     const initial = await client.lanes()
@@ -767,8 +766,8 @@ describe('client and mock integration', () => {
     const { url } = await startTestBridge()
     const client = createClient({
       baseUrl: url,
-      fetchImpl: (input, init) =>
-        fetch(input, { ...init, headers: { ...init?.headers, origin: 'http://localhost:5173' } }),
+      fetchImpl: async (input, init) =>
+        fetch(input, { ...init, headers: { ...init?.headers, ...await ownerHeadersFor(url) } }),
     })
 
     const hideRes = await client.hideLane({ key: 'opencode', confirmed: true })
@@ -840,7 +839,7 @@ describe('seat action lines on POST /api/lanes/active', () => {
     writeActiveLanes(activeLanesFileFor(projectRoot, runsFolder), ['opencode'])
     const subRes = await getJson(`${url}/api/orchestrator/ladder`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({
         confirmed: true,
         by: 'owner',
@@ -920,7 +919,7 @@ describe('seat action lines on POST /api/lanes/active', () => {
 
     const ownerChange = await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true, lanes: ['opencode', 'opencode2', 'claude'] }),
     })
     expect(ownerChange.status).toBe(200)

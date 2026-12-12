@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerHeadersFor, ownerPairing, ownerRefusal } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -12,7 +13,6 @@ import {
   LANES_JSON_DELETE_PROBLEM,
   LANES_JSON_UPDATE_PROBLEM,
   NAME_LENGTH_PROBLEM,
-  ORIGIN_CREATE_PROBLEM,
   buildMadeLane,
   codexAppProgram,
   codexProgramFor,
@@ -147,6 +147,7 @@ async function startBridgeRig({
     : { file: process.execPath, args: ['-e', 'process.exit(0)'] }
 
   const bridge = createBridge({
+    ...ownerPairing,
     port: 0,
     projectRoot,
     runsFolder,
@@ -170,8 +171,8 @@ async function startBridgeRig({
   cleanups.push(() => bridge.stop())
   const client = createClient({
     baseUrl: url,
-    fetchImpl: (input, init) =>
-      fetch(input, { ...init, headers: { ...init?.headers, origin: 'http://localhost:5173' } }),
+    fetchImpl: async (input, init) =>
+      fetch(input, { ...init, headers: { ...init?.headers, ...await ownerHeadersFor(url) } }),
   })
   return { bridge, url, projectRoot, runsFolder, lanesFile, client }
 }
@@ -185,6 +186,7 @@ async function getJson(url, options = {}) {
 function overlapApi(runsFolder, projectRoot) {
   const held = new Map()
   const api = createAgentsConfigApi({
+    resolveOwner: fakeResolveOwner,
     runsFolder,
     projectRoot,
     lanes: SAMPLE_LANES,
@@ -206,7 +208,7 @@ function overlapApi(runsFolder, projectRoot) {
 function heldDeleteRequest(api, held, path) {
   const req = new PassThrough()
   req.method = 'POST'
-  req.headers = { origin: 'http://localhost:5173' }
+  req.headers = fakeOwnerHeaders
   let markRead
   const read = new Promise((resolve) => {
     markRead = resolve
@@ -222,7 +224,7 @@ function heldDeleteRequest(api, held, path) {
 }
 
 async function sendBody(api, path, body) {
-  const req = { method: 'POST', headers: { origin: 'http://localhost:5173' }, body }
+  const req = { method: 'POST', headers: fakeOwnerHeaders, body }
   await api.handle(req, {}, new URL(path, 'http://localhost:5173'))
   return req.reply
 }
@@ -515,22 +517,22 @@ describe('Codex app availability', () => {
 })
 
 describe('POST /api/lanes/create', () => {
-  it('refuses request without page Origin with 403', async () => {
+  it('refuses request without credentials with 401', async () => {
     const { url } = await startBridgeRig()
     const { status, body } = await getJson(`${url}/api/lanes/create`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'Test', harness: 'claude', model: 'claude-haiku-5-5', confirmed: true }),
     })
-    expect(status).toBe(403)
-    expect(body.error).toBe(ORIGIN_CREATE_PROBLEM)
+    expect(status).toBe(401)
+    expect(body).toEqual(ownerRefusal)
   })
 
   it('refuses unconfirmed create with 400', async () => {
     const { url } = await startBridgeRig()
     const { status, body } = await getJson(`${url}/api/lanes/create`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ name: 'Test', harness: 'claude', model: 'claude-haiku-5-5' }),
     })
     expect(status).toBe(400)
@@ -541,7 +543,7 @@ describe('POST /api/lanes/create', () => {
     const { url } = await startBridgeRig()
     const emptyRes = await getJson(`${url}/api/lanes/create`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ name: '   ', harness: 'claude', model: 'claude-haiku-5-5', confirmed: true }),
     })
     expect(emptyRes.status).toBe(400)
@@ -549,7 +551,7 @@ describe('POST /api/lanes/create', () => {
 
     const longRes = await getJson(`${url}/api/lanes/create`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ name: 'A'.repeat(41), harness: 'claude', model: 'claude-haiku-5-5', confirmed: true }),
     })
     expect(longRes.status).toBe(400)
@@ -561,7 +563,7 @@ describe('POST /api/lanes/create', () => {
 
     const badHarness = await getJson(`${url}/api/lanes/create`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ name: 'Test', harness: 'unknown-harness', model: 'any', confirmed: true }),
     })
     expect(badHarness.status).toBe(400)
@@ -569,7 +571,7 @@ describe('POST /api/lanes/create', () => {
 
     const badModel = await getJson(`${url}/api/lanes/create`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ name: 'Test', harness: 'claude', model: 'not-a-real-model', confirmed: true }),
     })
     expect(badModel.status).toBe(400)
@@ -577,7 +579,7 @@ describe('POST /api/lanes/create', () => {
 
     const badEffort = await getJson(`${url}/api/lanes/create`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ name: 'Test', harness: 'claude', model: 'claude-haiku-5-5', effort: 'ultra', confirmed: true }),
     })
     expect(badEffort.status).toBe(400)
@@ -681,26 +683,26 @@ describe('POST /api/lanes/create', () => {
 })
 
 describe('POST /api/lanes/:key/update', () => {
-  it('refuses update without Origin, unconfirmed, or for lanes.json lane', async () => {
+  it('refuses update without credentials, unconfirmed, or for lanes.json lane', async () => {
     const { url } = await startBridgeRig()
 
-    const noOrigin = await getJson(`${url}/api/lanes/claude/update`, {
+    const withoutOwner = await getJson(`${url}/api/lanes/claude/update`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'New Name', confirmed: true }),
     })
-    expect(noOrigin.status).toBe(403)
+    expect(withoutOwner.status).toBe(401)
 
     const unconfirmed = await getJson(`${url}/api/lanes/claude/update`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ name: 'New Name' }),
     })
     expect(unconfirmed.status).toBe(400)
 
     const laneJsonRefusal = await getJson(`${url}/api/lanes/claude/update`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ name: 'New Name', confirmed: true }),
     })
     expect(laneJsonRefusal.status).toBe(400)
@@ -766,7 +768,7 @@ describe('POST /api/lanes/:key/delete', () => {
     const { url } = await startBridgeRig()
     const res = await getJson(`${url}/api/lanes/orchestrator/delete`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(res.status).toBe(400)
@@ -779,7 +781,7 @@ describe('POST /api/lanes/:key/delete', () => {
 
     const res = await getJson(`${url}/api/lanes/claude/delete`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(res.status).toBe(200)
@@ -808,7 +810,7 @@ describe('POST /api/lanes/:key/delete', () => {
 
     const again = await getJson(`${url}/api/lanes/claude/delete`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true }),
     })
     expect(again.status).toBe(404)
@@ -907,6 +909,7 @@ describe('POST /api/lanes/:key/delete', () => {
     let statusSent = 0
     let bodySent = null
     const api = createAgentsConfigApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runs,
       isWorking: (key) => key === 'claude-2',
       sendJson: (req, res, status, body) => {
@@ -917,7 +920,7 @@ describe('POST /api/lanes/:key/delete', () => {
     })
 
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://localhost:5173/api/lanes/claude-2/delete')
     )
@@ -1307,7 +1310,7 @@ describe('seat action lines on POST /api/lanes/create', () => {
     }
     const ladderRes = await getJson(`${url}/api/orchestrator/ladder`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ confirmed: true, by: 'owner', ladder: { subs: [sub] } }),
     })
     expect(ladderRes.status).toBe(200)
@@ -1326,7 +1329,7 @@ describe('seat action lines on POST /api/lanes/create', () => {
     const mainCreate = await getJson(`${url}/api/lanes/create`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-machineroom-orchestrator': mainToken },
-      body: JSON.stringify({ name: 'Main Helper', harness: 'claude', model: 'claude-haiku-5-5', confirmed: true }),
+      body: JSON.stringify({ name: 'Main Helper', harness: 'claude', mode: 'auto', model: 'claude-haiku-5-5', confirmed: true }),
     })
     expect(mainCreate.status).toBe(200)
     expect(mainCreate.body.key).toBe('claude-2')
@@ -1343,7 +1346,7 @@ describe('seat action lines on POST /api/lanes/create', () => {
     const subCreate = await getJson(`${url}/api/lanes/create`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-machineroom-orchestrator': subToken },
-      body: JSON.stringify({ name: 'Sub Helper', harness: 'claude', model: 'claude-haiku-5-5', confirmed: true }),
+      body: JSON.stringify({ name: 'Sub Helper', harness: 'claude', mode: 'auto', model: 'claude-haiku-5-5', confirmed: true }),
     })
     expect(subCreate.status).toBe(200)
     expect(subCreate.body.key).toBe('claude-3')
@@ -1359,7 +1362,7 @@ describe('seat action lines on POST /api/lanes/create', () => {
 
     const ownerCreate = await getJson(`${url}/api/lanes/create`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({ name: 'Owner Helper', harness: 'claude', model: 'claude-haiku-5-5', confirmed: true }),
     })
     expect(ownerCreate.status).toBe(200)

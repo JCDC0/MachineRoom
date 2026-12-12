@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { writeFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -216,12 +217,12 @@ describe('the chosen top', () => {
         projectRoot,
         runsDir,
         lanes: { orchestrator: { name: 'Main', cli: { harness: 'claude' } } },
-        bridge: { sessionsSource: { readers: [{ agent: session, tick() {} }] } },
+        bridge: { ...ownerPairing, sessionsSource: { readers: [{ agent: session, tick() {} }] } },
       })
       try {
         const pin = await getJson(`${url}/api/family/top`, {
           method: 'POST',
-          headers: { Origin: url, 'Content-Type': 'application/json' },
+          headers: { ...await ownerHeadersFor(url), 'Content-Type': 'application/json' },
           body: JSON.stringify({ top: session.key, confirmed: true }),
         })
         expect(pin.status).toBe(200)

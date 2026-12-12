@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -142,10 +143,10 @@ afterEach(async () => {
   }
 })
 
-function pagePost(url, path, body) {
+async function pagePost(url, path, body) {
   return getJson(url + path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -236,6 +237,7 @@ async function makeRig({ ladder, stopRelease = '', stopBehavior = '', firstStop 
   }
 
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot,
     port: 0,
     env: {},
@@ -370,7 +372,7 @@ describe('POST /api/orchestrator/stop-tree', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ id: 'scout', confirmed: true }),
     })
-    expect(noToken.status).toBe(403)
+    expect(noToken.status).toBe(401)
 
     const sibling = await tokenPost(rig.url, '/api/orchestrator/stop-tree', { id: 'other', confirmed: true }, rig.token('scout'))
     expect(sibling.status).toBe(403)

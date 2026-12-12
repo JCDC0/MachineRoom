@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -123,6 +124,7 @@ function makeBase({ ladder = null } = {}) {
 async function makeBridge(files) {
   writeActiveLanes(activeLanesFileFor(files.projectRoot, files.runs), Object.keys(LANES).filter((key) => key !== 'orchestrator'))
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: files.projectRoot,
     port: 0,
     env: {},
@@ -137,10 +139,10 @@ async function makeBridge(files) {
   return { ...files, bridge, url, token: (id) => bridge.orchestrators().token(id) }
 }
 
-function pagePost(url, path, body) {
+async function pagePost(url, path, body) {
   return getJson(url + path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }

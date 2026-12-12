@@ -128,6 +128,7 @@ it('masks keys and home paths in a live run task and output', async () => {
   ].join('\n')
   let answer
   const api = createRunsApi({
+    resolveOwner: fakeResolveOwner,
     projectRoot: project,
     runsFolder: runs,
     lanesFile,
@@ -138,7 +139,7 @@ it('masks keys and home paths in a live run task and output', async () => {
   })
   const url = new URL('http://localhost/api/control/runs')
   try {
-    await api.handle({ method: 'POST', headers: { origin: url.origin } }, {}, url)
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, url)
     expect(answer.status).toBe(202)
     const row = await waitFor(async () => {
       await api.handle({ method: 'GET', headers: {} }, {}, url)

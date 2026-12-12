@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { userInfo } from 'node:os'
@@ -79,6 +80,7 @@ describe('probe route', () => {
   function call(headers, body) {
     return new Promise((done) => {
       const api = createAgentsConfigApi({
+        resolveOwner: fakeResolveOwner,
         runsFolder: runs,
         lanes: {},
         readJsonBody: async () => body,
@@ -88,17 +90,17 @@ describe('probe route', () => {
     })
   }
 
-  it('refuses a request with no page origin', async () => {
-    expect((await call({}, { confirmed: true })).status).toBe(403)
+  it('refuses a request without owner credentials', async () => {
+    expect((await call({}, { confirmed: true })).status).toBe(401)
   })
 
   it('refuses an unconfirmed request', async () => {
-    expect((await call({ origin: 'http://localhost' }, {})).status).toBe(400)
+    expect((await call(fakeOwnerHeaders, {})).status).toBe(400)
   })
 
   it('answers a confirmed page request', async () => {
     fakeProgram('ok2.mjs', PRINT_OK)
-    const { status, data } = await call({ origin: 'http://localhost' }, { confirmed: true })
+    const { status, data } = await call(fakeOwnerHeaders, { confirmed: true })
     expect(status).toBe(200)
     expect(data.status).toBe('reached')
   })

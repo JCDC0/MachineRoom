@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -102,6 +103,7 @@ function makeRegistry() {
   const state = { body: null, answer: null }
   const chatFile = chatFileFor(projectRoot, runs)
   const registry = createOrchestrators({
+    resolveOwner: fakeResolveOwner,
     projectRoot,
     runsFolder: runs,
     lanes: LANES,
@@ -156,7 +158,7 @@ describe('no model is filled in that the owner did not choose', () => {
       confirmed: true,
     }
     await registry.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/orchestrator/ladder')
     )
@@ -187,7 +189,7 @@ describe('no model is filled in that the owner did not choose', () => {
       confirmed: true,
     }
     await registry.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/orchestrator/ladder')
     )

@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { act, createElement } from 'react'
@@ -16,9 +17,9 @@ it('notifies after a settings write and a check', async () => {
   try {
     const notices = []
     let status
-    const api = createAgentsConfigApi({ runsFolder: runs, lanes: {}, env: { PATH: '' }, notify: (notice) => notices.push(notice), sendJson: (_req, _res, code) => { status = code }, readJsonBody: async (req) => req.body })
+    const api = createAgentsConfigApi({ resolveOwner: fakeResolveOwner, runsFolder: runs, lanes: {}, env: { PATH: '' }, notify: (notice) => notices.push(notice), sendJson: (_req, _res, code) => { status = code }, readJsonBody: async (req) => req.body })
     for (const [path, body] of [['settings', { key: 'claude', enabled: false, confirmed: true }], ['check', { confirmed: true }]]) {
-      await api.handle({ method: 'POST', headers: { origin: 'http://localhost' }, body }, {}, new URL(`http://localhost/api/harnesses/${path}`))
+      await api.handle({ method: 'POST', headers: fakeOwnerHeaders, body }, {}, new URL(`http://localhost/api/harnesses/${path}`))
       expect(status).toBe(200)
     }
     expect(notices).toEqual([{ topic: 'harnesses' }, { topic: 'harnesses' }])

@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -300,6 +301,7 @@ describe('lane lock checks in laneStatesFor', () => {
 
     let answer = null
     const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: project,
       runsFolder: runs,
       lanesFile,
@@ -314,7 +316,7 @@ describe('lane lock checks in laneStatesFor', () => {
       list: () => [{ pid: process.pid, created: 13000 }],
     })
     try {
-      const handled = await api.handle({ method: 'POST', headers: { origin: 'http://127.0.0.1:5173' } }, {}, new URL('http://127.0.0.1/api/control/runs'))
+      const handled = await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/control/runs'))
       expect(handled).toBe(true)
       expect(answer.status).toBe(202)
       expect(answer.body.lane).toBe('opencode')

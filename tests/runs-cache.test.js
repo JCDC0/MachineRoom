@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { appendFileSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -268,6 +269,7 @@ describe('live touched cache', () => {
     const summarize = vi.fn(summarizeRun)
     let answer = null
     const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: project,
       briefsDir: base,
       lanesFile,
@@ -285,7 +287,7 @@ describe('live touched cache', () => {
       api.stopAll()
     })
     const get = () => api.handle({ method: 'GET', headers: {} }, {}, new URL('http://127.0.0.1/api/control/runs'))
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/control/runs'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/control/runs'))
     await waitFor(async () => {
       await get()
       return Array.isArray(answer?.body?.running?.[0]?.touched)

@@ -1,4 +1,4 @@
-import { ownerPairing, pairOwner } from './helpers/owner.js'
+import { fakeOwnerHeaders, fakeResolveOwner, ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -29,8 +29,8 @@ import { getJson, openRunWatch, waitFor } from './helpers/bridge.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 import { buttonWithText, click, settle, type, withDom } from './helpers/uiDom.js'
 
-function postJson(url, body) {
-  return getJson(url, { method: 'POST', headers: { 'content-type': 'application/json', origin: new URL(url).origin }, body: JSON.stringify(body) })
+async function postJson(url, body) {
+  return getJson(url, { method: 'POST', headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) }, body: JSON.stringify(body) })
 }
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -169,6 +169,7 @@ describe('the runs route with a task', () => {
     mkdirSync(runs, { recursive: true })
     let answer = null
     const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: project,
       runnerCommand: { file: 'this-binary-does-not-exist-at-all-12345', args: [] },
       sendJson: (req, res, status, body) => { answer = { status, body } },
@@ -179,7 +180,7 @@ describe('the runs route with a task', () => {
     })
     cleanups.push(() => api.stopAll())
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/control/runs')
     )
@@ -389,6 +390,7 @@ describe('the runs route with a starter', () => {
     const messages = []
     let answer = null
     const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: project,
       briefsDir: join(REPO_ROOT, 'docs', 'agents'),
       runnerCommand: { file: process.execPath, args: [writeRunner(runnerDir, out)] },
@@ -406,7 +408,7 @@ describe('the runs route with a starter', () => {
     cleanups.push(() => api.stopAll())
 
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/control/runs')
     )
@@ -449,14 +451,14 @@ describe('the chat lane start with a saved check command', () => {
 
     const saved = await fetch(`${url}/api/control/project-settings`, {
       method: 'POST',
-      headers: { ...await pairOwner(url), 'content-type': 'application/json' },
+      headers: { ...await ownerHeadersFor(url), 'content-type': 'application/json' },
       body: JSON.stringify({ checkCommand: 'node scripts/check.mjs', confirmed: true }),
     })
     expect(saved.status).toBe(200)
 
     const res = await fetch(`${url}/api/orchestrator/messages`, {
       method: 'POST',
-      headers: { origin: url, 'content-type': 'application/json' },
+      headers: { ...await ownerHeadersFor(url), 'content-type': 'application/json' },
       body: JSON.stringify({ to: 'opencode', text: 'Fix the typo.' }),
     })
     expect(res.status).toBe(202)
@@ -534,7 +536,7 @@ describe('the runs route with a queue', () => {
     try {
       const saved = await fetch(`${url}/api/control/project-settings`, {
         method: 'POST',
-        headers: { ...await pairOwner(url), 'content-type': 'application/json' },
+        headers: { ...await ownerHeadersFor(url), 'content-type': 'application/json' },
         body: JSON.stringify({ checkCommand: 'node scripts/check.mjs', confirmed: true }),
       })
       expect(saved.status).toBe(200)
@@ -572,7 +574,7 @@ describe('the runs route with a queue', () => {
     try {
       const saved = await fetch(`${url}/api/control/project-settings`, {
         method: 'POST',
-        headers: { ...await pairOwner(url), 'content-type': 'application/json' },
+        headers: { ...await ownerHeadersFor(url), 'content-type': 'application/json' },
         body: JSON.stringify({ checkCommand: 'npm test\nnpm run check', confirmed: true }),
       })
       expect(saved.status).toBe(200)
@@ -1469,6 +1471,7 @@ describe('POST /api/control/runs/stop', () => {
     const startedAt = '2026-11-14T09:00:00.000Z'
     let answer = null
     const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: project,
       runnerCommand: { file: process.execPath, args: [runnerPath] },
       sendJson: (req, res, status, body) => {
@@ -1482,7 +1485,7 @@ describe('POST /api/control/runs/stop', () => {
     })
     cleanups.push(() => api.stopAll())
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/control/runs/stop')
     )
@@ -1552,6 +1555,7 @@ describe('POST /api/control/runs/stop', () => {
       method: 'POST',
       headers: {
         Origin: url,
+        ...await ownerHeadersFor(url),
         'content-type': 'application/json',
       },
       body: JSON.stringify({
@@ -1593,6 +1597,7 @@ describe('a lane ticket for a run the bridge starts', () => {
     )
     const answers = []
     const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: project,
       runnerCommand: { file: process.execPath, args: [runner] },
       bridgeUrl: 'http://127.0.0.1:5999',
@@ -1607,7 +1612,7 @@ describe('a lane ticket for a run the bridge starts', () => {
     cleanups.push(() => api.stopAll())
 
     await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/control/runs')
     )

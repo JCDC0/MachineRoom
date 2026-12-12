@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -375,7 +376,7 @@ function makeProject() {
 async function postAsPage(url, path, body) {
   return getJson(`${url}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', Origin: url },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -400,13 +401,13 @@ async function setupOwnerTreeRig() {
       name: 'AGY 1',
       harness: 'AGY',
       custom: true,
-      cli: { harness: 'agy', bin: process.execPath, model: 'gemini-4-hydrogen-xhigh' },
+      cli: { harness: 'agy', mode: 'auto', bin: process.execPath, model: 'gemini-4-hydrogen-xhigh' },
     },
     agy2: {
       name: 'AGY 2',
       harness: 'AGY',
       custom: true,
-      cli: { harness: 'agy', bin: process.execPath, model: 'gemini-4-hydrogen-xhigh' },
+      cli: { harness: 'agy', mode: 'auto', bin: process.execPath, model: 'gemini-4-hydrogen-xhigh' },
     },
     opencode1: {
       name: 'OpenCode 1',
@@ -428,6 +429,7 @@ async function setupOwnerTreeRig() {
   writeActiveLanes(activeLanesFileFor(project, runs), ['agy1', 'agy2', 'opencode1', 'opencode2', 'opencode3'])
 
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: project,
     port: 0,
     env: {},

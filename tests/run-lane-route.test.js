@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -9,10 +10,10 @@ import { gitPath } from '../server/programPath.js'
 import { getJson, waitFor } from './helpers/bridge.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
-function pagePost(url, body, origin) {
+async function pagePost(url, body, origin) {
   return getJson(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url), origin },
     body: JSON.stringify(body),
   })
 }
@@ -117,6 +118,7 @@ async function startRig({ project = false, active = ['opencode', 'opencode2', 'o
   )
   if (active !== null) writeActiveLanes(activeLanesFileFor(root, runs), active)
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: root,
     briefsDir: briefs,
     runsFolder: runs,

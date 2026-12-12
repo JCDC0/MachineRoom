@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -137,6 +138,7 @@ function makeBase({ ladder = null, restartable = false } = {}) {
 async function makeBridge(files, extra = {}) {
   writeActiveLanes(activeLanesFileFor(files.projectRoot, files.runs), Object.keys(LANES).filter((key) => key !== 'orchestrator'))
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: files.projectRoot,
     port: 0,
     env: {},
@@ -152,10 +154,10 @@ async function makeBridge(files, extra = {}) {
   return { ...files, bridge, url, token: (id) => bridge.orchestrators().token(id) }
 }
 
-function pagePost(url, path, body) {
+async function pagePost(url, path, body) {
   return getJson(url + path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -215,7 +217,7 @@ describe('a lane inbox', () => {
       expect(later.status).toBe(202)
       expect((await laneGet(rig.url, restart.ticket)).body.messages.map(({ id }) => id)).toEqual([before.body.id, later.body.id])
       const status = await getJson(`${rig.url}/api/orchestrator/messages/status?id=${sent.body.id}`, {
-        headers: { origin: 'http://localhost:5173' },
+        headers: await ownerHeadersFor(rig.url),
       })
       expect(status.body).toMatchObject({ id: sent.body.id, status: 'prompted' })
     } finally {
@@ -344,12 +346,14 @@ describe('a lane inbox', () => {
     expect(read.body).toEqual({ error: LANE_ENDED_PROBLEM })
   })
 
-  it('takes no Origin and no orchestrator token', async () => {
+  it('accepts a ticket with an allowed Origin and refuses an orchestrator token', async () => {
     const rig = await makeBridge(makeBase())
     const ticket = await startRun(rig, 'opencode')
 
-    const withOrigin = await laneGet(rig.url, ticket, { origin: 'http://localhost:5173' })
-    expect(withOrigin.status).toBe(403)
+    const withOrigin = await laneGet(rig.url, ticket, { origin: rig.url })
+    expect(withOrigin.status).toBe(200)
+    const foreign = await laneGet(rig.url, ticket, { origin: 'https://evil.example' })
+    expect(foreign.status).toBe(403)
 
     const withToken = await getJson(`${rig.url}/api/orchestrator/messages`, {
       headers: { 'X-MachineRoom-Orchestrator': rig.token('orchestrator') },

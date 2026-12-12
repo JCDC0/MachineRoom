@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -207,10 +208,10 @@ function tokenPost(url, path, body, token) {
   })
 }
 
-function pagePost(url, path, body) {
+async function pagePost(url, path, body) {
   return getJson(url + path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -312,6 +313,7 @@ async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness =
   writeActiveLanes(activeLanesFileFor(project, runs), [laneKey, ...Object.keys(extraLanes)])
 
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: project,
     port: 0,
     env: {},
@@ -605,7 +607,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(rig.stops).toEqual([])
     expect(interruptFiles(rig.runs)).toEqual([])
     const delivery = await getJson(rig.url + `/api/orchestrator/messages/status?id=${body.id}`, {
-      headers: { origin: 'http://localhost:5173' },
+      headers: await ownerHeadersFor(rig.url),
     })
     expect(delivery.body.status).toBe('queued')
     expect((await getJson(rig.url + '/api/control/runs')).body.running).toMatchObject([{ startedAt: rig.launches[1].startedAt }])
@@ -1029,7 +1031,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(rig.launches).toHaveLength(1)
     expect(interruptFiles(rig.runs)).toEqual([])
     const delivery = await getJson(rig.url + `/api/orchestrator/messages/status?id=${sent.body.id}`, {
-      headers: { origin: 'http://localhost:5173' },
+      headers: await ownerHeadersFor(rig.url),
     })
     expect(delivery.body.status).toBe('queued')
   })
@@ -1051,7 +1053,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(rig.launches).toHaveLength(1)
     expect(interruptFiles(rig.runs)).toEqual([])
     const delivery = await getJson(rig.url + `/api/orchestrator/messages/status?id=${sent.body.id}`, {
-      headers: { origin: 'http://localhost:5173' },
+      headers: await ownerHeadersFor(rig.url),
     })
     expect(delivery.body.status).toBe('queued')
   })
@@ -1083,7 +1085,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(rig.launches).toHaveLength(2)
     expect(interruptFiles(rig.runs)).toEqual([])
     const delivery = await getJson(rig.url + `/api/orchestrator/messages/status?id=${sent.body.id}`, {
-      headers: { origin: 'http://localhost:5173' },
+      headers: await ownerHeadersFor(rig.url),
     })
     expect(delivery.body.status).toBe('queued')
     expect((await getJson(rig.url + '/api/control/runs')).body.running).toMatchObject([{ startedAt: rig.launches[1].startedAt }])
@@ -2373,6 +2375,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     writeActiveLanes(activeLanesFileFor(project, runs), ['native'])
 
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: project,
       port: 0,
       env: {},

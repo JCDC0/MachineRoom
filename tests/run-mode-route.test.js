@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -63,6 +64,7 @@ function makeApi() {
   let next = null
   let answer = null
   const api = createRunsApi({
+    resolveOwner: fakeResolveOwner,
     projectRoot: project,
     runnerCommand: { file: process.execPath, args: [writeRunner(runnerDir, out)] },
     sendJson: (req, res, status, body) => {
@@ -82,7 +84,7 @@ function makeApi() {
       next = body
       answer = null
       await api.handle(
-        { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+        { method: 'POST', headers: fakeOwnerHeaders },
         {},
         new URL('http://127.0.0.1/api/control/runs')
       )

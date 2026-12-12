@@ -1,4 +1,5 @@
 ﻿import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { join } from 'node:path'
 import { act, createElement } from 'react'
 import { afterEach, expect, it } from 'vitest'
@@ -46,9 +47,9 @@ function route(mode) {
   const script = join(root, 'runner.mjs')
   writeFileSync(script, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.argv.slice(2)))`)
   let body, answer
-  const api = createRunsApi({ projectRoot: root, lanesFile, runsFolder: runs, runnerCommand: { file: process.execPath, args: [script] }, activeLanes: { isChosen: () => true, isLaneActive: () => true }, orchestrators: () => ({ idForToken: () => 'orchestrator', sectorForLane: () => null }), readJsonBody: async () => body, sendJson: (req, res, status, result) => { answer = { status, body: result } } })
+  const api = createRunsApi({ resolveOwner: fakeResolveOwner, projectRoot: root, lanesFile, runsFolder: runs, runnerCommand: { file: process.execPath, args: [script] }, activeLanes: { isChosen: () => true, isLaneActive: () => true }, orchestrators: () => ({ idForToken: () => 'orchestrator', sectorForLane: () => null }), readJsonBody: async () => body, sendJson: (req, res, status, result) => { answer = { status, body: result } } })
   apis.push(api)
-  return { api, out, async post(request, page) { body = request; await api.handle({ method: 'POST', headers: page ? { origin: 'http://localhost:5173' } : { 'x-machineroom-orchestrator': 'test' } }, {}, new URL('http://localhost/api/control/runs')); return answer } }
+  return { api, out, async post(request, page) { body = request; await api.handle({ method: 'POST', headers: page ? fakeOwnerHeaders : { 'x-machineroom-orchestrator': 'test' } }, {}, new URL('http://localhost/api/control/runs')); return answer } }
 }
 
 it.each([['choice', false, 202], ['edits', false, 400], ['edits', true, 202]])('applies run mode for saved %s and owner %s', async (saved, page, status) => {
@@ -123,6 +124,7 @@ it('lists no Ask in the Add child mode select for Claude Code', async () => {
 function agentsPost(lanes, runsFolder, body) {
   let answer = null
   const api = createAgentsConfigApi({
+    resolveOwner: fakeResolveOwner,
     runsFolder,
     lanes,
     env: {},
@@ -132,7 +134,7 @@ function agentsPost(lanes, runsFolder, body) {
     },
   })
   return async (path) => {
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL(path, 'http://localhost'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL(path, 'http://localhost'))
     return answer
   }
 }

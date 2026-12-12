@@ -1,4 +1,5 @@
-﻿import { rmSync } from 'node:fs'
+﻿import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
+import { rmSync } from 'node:fs'
 import { afterEach, expect, it } from 'vitest'
 import { createAgentLane, createAgentsConfigApi, readAgentsConfig, saveAgentsConfig } from '../server/agents-config.js'
 import { saveEndpoints } from '../server/endpoints.js'
@@ -15,8 +16,8 @@ function setup() {
   return options
 }
 async function update(options, key, model) {
-  const api = createAgentsConfigApi({ ...options, readJsonBody: async () => ({ confirmed: true, model }), sendJson: (req, res, status, body) => { req.reply = { status, body } } })
-  const req = { method: 'POST', headers: { origin: 'http://localhost' } }
+  const api = createAgentsConfigApi({ resolveOwner: fakeResolveOwner, ...options, readJsonBody: async () => ({ confirmed: true, model }), sendJson: (req, res, status, body) => { req.reply = { status, body } } })
+  const req = { method: 'POST', headers: fakeOwnerHeaders }
   await api.handle(req, {}, new URL(`/api/lanes/${key}/update`, 'http://localhost'))
   return req.reply
 }
