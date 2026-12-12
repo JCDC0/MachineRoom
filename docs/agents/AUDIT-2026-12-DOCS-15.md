@@ -65,3 +65,7 @@ Scope: `91eccfed` (P988, plus finding 1 of `docs/agents/AUDIT-2026-12-DOCS-14.md
 **P995. Align docs with P988 and the remaining `LIVE.md` quick-endpoint note (MachineRoom).** Apply the 19 doc fixes from `docs/agents/AUDIT-2026-12-DOCS-15.md`: replace the remaining `from a page` / `page` / `owner page` wording on `LIVE.md:39-41` (`POST /api/endpoints/quick`, `worktree`, `sessions/branch`, `stop-tree`, `interrupt`, `startedBy`, `messages`), add the `401` missing/mixed-credential paths on `POST /api/control/runs/stop` and `GET /api/orchestrator/messages/status` and the rule that ended lane tickets cannot read message status, and add the `403` Bypass refusals and failover restriction on `POST /api/lanes/create` and `POST /api/control/runs` (`LIVE.md:39, 45`); update `OWNER-AUTH.md:15, 58, 133` to reflect P988 (`checkCommand`, Bypass, no Origin-only routes, and the pairing-off `401` message); update `ORCHESTRATOR-AGENT.md:70` to require `X-MachineRoom-Orchestrator` instead of no-Origin; and update `FREE-HIERARCHY.md:39, 60-61` and `HIERARCHY.md:49, 52` for owner credentials, Bypass refusals and `401`/`403` actor checks.
 
 Files: docs/agents/architecture/LIVE.md, docs/agents/OWNER-AUTH.md, docs/agents/ORCHESTRATOR-AGENT.md, docs/agents/FREE-HIERARCHY.md, docs/agents/HIERARCHY.md
+
+## Orchestrator's grading
+
+All 19 findings accepted. Finding 14 matters most: `ORCHESTRATOR-AGENT.md` is what orchestrators read, and it still tells them that a page Origin is the owner. P995 fixes all 19.
