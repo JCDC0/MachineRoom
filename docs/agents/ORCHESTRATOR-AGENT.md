@@ -67,7 +67,7 @@ curl -s -X POST -H "Content-Type: application/json" -H "X-MachineRoom-Orchestrat
 
 - A 200 answer replaces the ladder, starts the new subs and stops the removed ones.
 - The owner's settings win. You cannot change the scope or the restriction of a sub whose `setBy` is `owner`, and you cannot remove it. A 403 answer names it.
-- A request from the room's page counts as the owner. Send this route from your own shell, where the request has no Origin.
+- Only a request with the owner credential counts as the owner. Send this route from your own shell with `X-MachineRoom-Orchestrator: {{TOKEN}}`. Orchestrators send their own token in `X-MachineRoom-Orchestrator`, never act as the owner, and get `403` for a custom check command or a Bypass start.
 - Give a sub a goal with a confirmed message. A page cannot send it as you, so send it from your own shell:
 
 ```
