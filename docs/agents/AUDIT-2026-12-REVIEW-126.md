@@ -42,3 +42,9 @@ Detect when `/events` reconnects to a replacement bridge with a new `start` id (
 Files: src/ui/ModelRefresh.jsx, src/ui/OwnerUnlock.jsx, tests/owner-reads.test.jsx
 
 When `ownerSession.ownerRequired()` becomes `true` after a prior `ownerStatus()` failure, have `OwnerUnlock` show the unlock form and `useOwnerRead` pause protected reads until the session unlocks. Add a test with a rejected `ownerStatus()` followed by an owner `401` notification.
+
+## Orchestrator's grading
+
+- Finding 1 is graded Low, not Medium. The old credential goes only to the same address, where the replacement bridge does not hold it, so the first owner request answers the owner 401 and `ownerSession` locks itself. What is left is an `Unlocked` label until that request. P992 fixes it in `src/live/bridge.js`, with no change to `src/Stage.jsx`.
+- Finding 2 is accepted as Low and fixed by P992.
+- The known gaps are P988's.
