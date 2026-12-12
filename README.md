@@ -56,7 +56,7 @@ MachineRoom keeps its records, logs and costs on this computer; the agents still
 
 ## What you can do
 
-- Watch your own Claude Code, Antigravity, OpenCode, Hermes and Codex sessions live on the project.
+- Watch your own Claude Code, Antigravity, OpenCode, Hermes, Codex and GitHub Copilot sessions live on the project.
 - Build a team in Agents: any harness can be an orchestrator, a sub orchestrator or a coder.
 - Ask the orchestrator for work and let it plan, start and review lane runs.
 - Run tasks on lanes, each in its own git worktree.

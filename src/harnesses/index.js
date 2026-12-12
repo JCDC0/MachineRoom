@@ -12,7 +12,7 @@ export const HARNESSES = [
   { ...hermesHarness, sessionKey: 'hermes-session' },
   { ...opencodeHarness, sessionKey: 'opencode-session' },
   { ...agyHarness, sessionKey: 'antigravity-session', sessionName: 'Antigravity session' },
-  acpHarness, machineroomHarness, { ...codexHarness, sessionKey: 'codex-session' }, copilotHarness,
+  acpHarness, machineroomHarness, { ...codexHarness, sessionKey: 'codex-session' }, { ...copilotHarness, sessionKey: 'copilot-session' },
 ]
 export const SESSION_HARNESSES = HARNESSES.filter((harness) => harness.sessionKey)
 export const AGENT_ORDER = HARNESSES.map((harness) => harness.key)

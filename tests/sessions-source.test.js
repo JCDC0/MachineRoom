@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CODEX_SESSION_AGENT, createCodexSessionsReader } from '../server/codex-sessions.js'
+import { COPILOT_SESSION_AGENT, createCopilotSessionsReader } from '../server/copilot-sessions.js'
 import { SESSION_HARNESSES as SERVER_SESSION_HARNESSES, harnessByKey as serverHarnessByKey } from '../server/harnesses/index.js'
 import { createOpencodeSessionsReader } from '../server/opencode-sessions.js'
 import { createSessionsSource } from '../server/sessions-source.js'
@@ -126,17 +127,20 @@ describe('createSessionsSource sessionWorking', () => {
     expect(source.sessionWorking('opencode-session')).toBe(false)
   })
 
-  it('registers codex beside the other session harnesses and exposes codex-session', () => {
-    expect(SERVER_SESSION_HARNESSES.map((harness) => harness.key)).toEqual(['claude', 'hermes', 'opencode', 'agy', 'codex'])
+  it('registers codex and copilot beside the other session harnesses and exposes copilot-session', () => {
+    expect(SERVER_SESSION_HARNESSES.map((harness) => harness.key)).toEqual(['claude', 'hermes', 'opencode', 'agy', 'codex', 'copilot'])
     expect(CLIENT_SESSION_HARNESSES.map((harness) => harness.sessionKey)).toEqual([
       'claude-session',
       'hermes-session',
       'opencode-session',
       'antigravity-session',
       'codex-session',
+      'copilot-session',
     ])
     expect(serverHarnessByKey.codex.createSessionsReader).toBe(createCodexSessionsReader)
     expect(clientHarnessByKey.codex.sessionKey).toBe('codex-session')
+    expect(serverHarnessByKey.copilot.createSessionsReader).toBe(createCopilotSessionsReader)
+    expect(clientHarnessByKey.copilot.sessionKey).toBe('copilot-session')
 
     const dir = makeTempDir('mr-ss-default-')
     cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
@@ -148,9 +152,11 @@ describe('createSessionsSource sessionWorking', () => {
       'opencode-session',
       'antigravity-session',
       'codex-session',
+      'copilot-session',
     ])
-    expect(source.agents.at(-1)).toEqual(CODEX_SESSION_AGENT)
-    expect(source.readers).toHaveLength(5)
+    expect(source.agents.at(-2)).toEqual(CODEX_SESSION_AGENT)
+    expect(source.agents.at(-1)).toEqual(COPILOT_SESSION_AGENT)
+    expect(source.readers).toHaveLength(6)
   })
 
   it('reports codex-session working from a real createCodexSessionsReader', () => {
@@ -217,5 +223,71 @@ describe('createSessionsSource sessionWorking', () => {
     )
     expect(html).toContain('Watching Claude Code and Codex sessions.')
     expect(familyTree({ top: 'codex-session', nodes: [] }).top).toBe('codex-session')
+  })
+
+  it('reports copilot-session working from a real createCopilotSessionsReader', () => {
+    const dir = makeTempDir('mr-ss-copilot-')
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+    const sessionDir = join(dir, '.copilot', 'session-state', 'copilot-1')
+    mkdirSync(sessionDir, { recursive: true })
+    let clock = 2000
+    const reader = createCopilotSessionsReader({
+      projectRoot: dir,
+      home: dir,
+      runsFolder: dir,
+      quietMs: 30000,
+      now: () => clock,
+    })
+    cleanups.push(() => reader.stop())
+    const source = createSessionsSource({ projectRoot: dir, readers: [() => reader] })
+
+    source.tick()
+    expect(source.sessionWorking('copilot-session')).toBe(false)
+
+    clock = 3000
+    writeFileSync(join(sessionDir, 'workspace.yaml'), `id: copilot-1\ncwd: ${dir}\n`)
+    const eventsPath = join(sessionDir, 'events.jsonl')
+    writeFileSync(
+      eventsPath,
+      `${JSON.stringify({ type: 'session.start', data: { sessionId: 'copilot-1', context: { cwd: dir } } })}\n${JSON.stringify({
+        type: 'user.message',
+        data: { content: 'Check' },
+      })}\n`
+    )
+    source.tick()
+    expect(source.sessionWorking('copilot-session')).toBe(true)
+
+    clock = 4000
+    writeFileSync(
+      eventsPath,
+      `${JSON.stringify({ type: 'session.start', data: { sessionId: 'copilot-1', context: { cwd: dir } } })}\n${JSON.stringify({
+        type: 'user.message',
+        data: { content: 'Check' },
+      })}\n${JSON.stringify({
+        type: 'session.idle',
+      })}\n`
+    )
+    source.tick()
+    expect(source.sessionWorking('copilot-session')).toBe(false)
+  })
+
+  it('lists copilot-session in Waiting and familyTree top selection', async () => {
+    const { createElement } = await import('react')
+    const { renderToString } = await import('react-dom/server')
+    const { default: Waiting } = await import('../src/ui/Waiting.jsx')
+    const { familyTree } = await import('../src/ui/family.js')
+
+    const html = renderToString(
+      createElement(Waiting, {
+        status: 'live',
+        agents: [
+          { key: 'orchestrator', name: 'Orchestrator', status: 'idle' },
+          { key: 'claude-session', name: 'Claude Code session', sessionReader: true },
+          { key: 'copilot-session', name: 'GitHub Copilot session', sessionReader: true },
+        ],
+      })
+    )
+    expect(html).toContain('Watching Claude Code and GitHub Copilot sessions.')
+    expect(familyTree({ top: 'copilot-session', nodes: [] }).top).toBe('copilot-session')
   })
 })
