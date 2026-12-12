@@ -692,17 +692,17 @@ describe('sessions source', () => {
     return { id: `agent-${key}`, key, name: key, adapterType: 'claude_local', parser: 'claude', role: null }
   }
 
-  it('builds the Claude, OpenCode, Antigravity, Hermes and Codex readers by default and exposes their agents', () => {
+  it('builds the Claude, OpenCode, Antigravity, Hermes, Codex and Copilot readers by default and exposes their agents', () => {
     const { projectRoot, runs } = setup()
     const source = createSessionsSource({ projectRoot, runsFolder: runs })
     cleanups.push(() => source.stop())
-    expect(source.agents.map((agent) => agent.key)).toEqual(['claude-session', 'hermes-session', 'opencode-session', 'antigravity-session', 'codex-session'])
+    expect(source.agents.map((agent) => agent.key)).toEqual(['claude-session', 'hermes-session', 'opencode-session', 'antigravity-session', 'codex-session', 'copilot-session'])
     expect(source.agents[0]).toEqual(AGENT)
-    expect(source.readers).toHaveLength(5)
+    expect(source.readers).toHaveLength(6)
   })
 
   it('registers one session reader per harness that has one', () => {
-    expect(SESSION_HARNESSES.map((harness) => harness.key)).toEqual(['claude', 'hermes', 'opencode', 'agy', 'codex'])
+    expect(SESSION_HARNESSES.map((harness) => harness.key)).toEqual(['claude', 'hermes', 'opencode', 'agy', 'codex', 'copilot'])
     expect(harnessByKey.claude.createSessionsReader).toBe(createClaudeSessionsReader)
     expect(typeof harnessByKey.opencode.createSessionsReader).toBe('function')
     expect(harnessByAdapter.claude_local).toBe(harnessByKey.claude)
@@ -710,6 +710,7 @@ describe('sessions source', () => {
     expect(typeof harnessByKey.hermes.createSessionsReader).toBe('function')
     expect(typeof harnessByKey.agy.createSessionsReader).toBe('function')
     expect(typeof harnessByKey.codex.createSessionsReader).toBe('function')
+    expect(typeof harnessByKey.copilot.createSessionsReader).toBe('function')
   })
 
   it('ticks one reader at a time, in order, and keeps going after an error', () => {
