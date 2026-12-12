@@ -18,6 +18,7 @@ import { getJson, readJsonLines, waitFor as waitForRaw } from './helpers/bridge.
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 import { slowMs } from './helpers/timeout.js'
 import { click, settle, type, withDom } from './helpers/uiDom.js'
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const GIT_IDENTITY = {
@@ -90,17 +91,17 @@ function makeRepo(folder, script = '') {
   gitIn(folder, ['commit', '-q', '-m', 'Start the repository'])
 }
 
-function pagePost(url, path, body) {
+async function pagePost(url, path, body) {
   return getJson(url + path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    headers: { 'content-type': 'application/json', origin: new URL(url).origin, ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
 
-function pageGet(url, path) {
+async function pageGet(url, path) {
   return getJson(url + path, {
-    headers: { origin: 'http://localhost:5173' },
+    headers: { origin: new URL(url).origin, ...await ownerHeadersFor(url) },
   })
 }
 
@@ -236,6 +237,7 @@ async function makeBridgeRig({
       briefsDir: join(REPO_ROOT, 'docs', 'agents'),
       lanesFile,
       runsFolder: runs,
+      ...ownerPairing,
       orchestratorPrompt: promptFile,
       lanesSource: { folder: runs, lanes, repoRoot: project, pollMs: 20, quietMs: 60000 },
       ...(runner ? { runnerCommand: { file: process.execPath, args: [runner] } } : {}),
@@ -535,13 +537,6 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       headers: { 'X-MachineRoom-Lane': callTwo.ticket },
     })
     expect(laneInboxTwo.body.messages.map((message) => message.text)).toEqual(['From token.'])
-
-    writeFileSync(releaseFile, 'go\n')
-    await rig.waitForEnd('both runs to end')
-    expect(rig.interrupt.mock.calls.length).toBe(0)
-    const calls = readJsonLines(callsFile)
-    expect(calls.filter((line) => line.pid).map((line) => line.pid)).toEqual([callOne.pid, callTwo.pid])
-    expect(calls.filter((line) => line.finishedPid).map((line) => line.finishedPid).sort()).toEqual([callOne.pid, callTwo.pid].sort())
     const laneStatus = await getJson(`${rig.url}/api/orchestrator/messages/status?id=${laneSent.body.id}`, {
       headers: { 'X-MachineRoom-Lane': callTwo.ticket },
     })
@@ -550,6 +545,13 @@ describe('page sends to a running lane', { timeout: slowMs(120000) }, () => {
       headers: { 'X-MachineRoom-Orchestrator': token },
     })
     expect(tokenStatus.body.status).toBe('fetched')
+
+    writeFileSync(releaseFile, 'go\n')
+    await rig.waitForEnd('both runs to end')
+    expect(rig.interrupt.mock.calls.length).toBe(0)
+    const calls = readJsonLines(callsFile)
+    expect(calls.filter((line) => line.pid).map((line) => line.pid)).toEqual([callOne.pid, callTwo.pid])
+    expect(calls.filter((line) => line.finishedPid).map((line) => line.finishedPid).sort()).toEqual([callOne.pid, callTwo.pid].sort())
   })
 })
 
