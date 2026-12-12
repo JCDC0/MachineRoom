@@ -9,7 +9,7 @@ How to read this file: `Where things stand`, `Rules`, `Session start` and `The l
 ## Where things stand
 
 Rewrite this section at every merge and before you end a session. Keep it under ten lines: what is pushed, what is unpushed, what runs, what waits on the owner, what is next.
-- 2026-12-12 evening: the orchestrator is Claude Code (Opus 5.5). Fleet (the owner's word, 2026-12-12 later): `codex3` on GPT-6.3 Astra at medium (`gpt-6.3-astra`, needs the packaged Codex CLI that P994 finds), `agy2` and `agy3` on Gemini 4 Hydrogen High; `codex2` idle; never native lanes.
+- 2026-12-12 evening: the orchestrator is Claude Code (Opus 5.5). Fleet (the owner's word, 2026-12-12 later): `agy2` and `agy3` on Gemini 4 Hydrogen High. The owner's ChatGPT trial ended, and the Codex app and its CLI were uninstalled at the owner's word on 2026-12-12, so no Codex lane can run; never native lanes.
 - Pushed: main at `aa894afa`. Unpushed on main: the whole owner credential (P982 to P988, P991, P992, docs audits 14 and 15 with P995), review 126, P994 and small fixes. The full gate on `1590246b` passed (442 files, 10,809 tests), the build, pack-check and history audit are clean, and the browser check passed for a paired and an unpaired room. Waiting on the owner's yes to push.
 - The owner chose Design A for Security Finding 1 and answered its four decisions; they are in `OWNER-AUTH.md` ("The owner's decisions") with the pairing contract. Owner rights now need the `X-MachineRoom-Owner` credential on every owner route; orchestrators and lanes keep their own tokens and cannot pass a check command or start a lane in Bypass.
 - Low left open: `projectSessionIds` in `server/index.js` (review 123); pruning needs each session reader to say what it still lists.
