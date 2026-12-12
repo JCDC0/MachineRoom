@@ -3,9 +3,10 @@ import { closeSync, lstatSync, openSync, readFileSync, readdirSync, readSync, re
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { pathInside } from '../src/briefs/run.js'
+import { isHolderAlive, processAlive } from '../scripts/lane-lock.mjs'
+import { laneLockLog, laneLockPids, pathInside } from '../src/briefs/run.js'
 import { codexThreadId } from './codex-rollout.js'
-import { laneCommandsFromShell } from './lanes-source.js'
+import { createRecordsCache, laneCommandsFromShell } from './lanes-source.js'
 
 const READ_CHUNK = 64 * 1024
 const LOG_HEAD_BYTES = 32 * 1024
@@ -13,10 +14,13 @@ const MAX_PARTIAL = 1024 * 1024
 const RESULT_LIMIT = 2000
 const HELD_LIMIT = 200
 const MAX_EVICTED = 200
+const MAX_FORGOTTEN = 200
+const MAX_COMPLETED_CALLS = 200
 const DEFAULT_QUIET_MS = 30000
 const OPEN_CALL_QUIET_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_POLL_MS = 30 * 1000
+const DEFAULT_LANE_HOLD_MS = 10 * 1000
 
 export const CODEX_SESSION_AGENT = {
   id: 'agent-codex-session',
@@ -41,10 +45,55 @@ function resolveCodexHome(options) {
 }
 
 function threadIdFromName(name) {
-  const match = String(name ?? '').match(/^rollout-\d{4}-\d{2}-\d{2}T[\d-]+-(.+)\.jsonl$/)
+  const text = String(name ?? '')
+  const uuid = text.match(/^rollout-\d{4}-\d{2}-\d{2}T[\d-]+-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i)
+  if (uuid) return uuid[1]
+  const dated = text.match(/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:\.\d+)?-(.+)\.jsonl$/)
+  if (dated && /^[A-Za-z0-9-]+$/.test(dated[1])) return dated[1]
+  const match = text.match(/^rollout-\d{4}-\d{2}-\d{2}T[\d-]+?-(.+)\.jsonl$/)
   if (match && /^[A-Za-z0-9-]+$/.test(match[1])) return match[1]
-  const stem = String(name ?? '').replace(/^rollout-/, '').replace(/\.jsonl$/, '')
+  const stem = text.replace(/^rollout-/, '').replace(/\.jsonl$/, '')
   return /^[A-Za-z0-9-]+$/.test(stem) ? stem : ''
+}
+
+function pathKey(path) {
+  try {
+    const resolved = resolve(String(path ?? ''))
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  } catch {
+    return ''
+  }
+}
+
+function clipString(text, limit = RESULT_LIMIT) {
+  if (typeof text !== 'string' || text.length <= limit) return text
+  return Buffer.from(text.slice(0, limit), 'utf16le').toString('utf16le')
+}
+
+function clipValue(value, depth = 0) {
+  if (typeof value === 'string') return clipString(value)
+  if (!value || typeof value !== 'object' || depth >= 8) return value
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) value[i] = clipValue(value[i], depth + 1)
+    return value
+  }
+  for (const key of Object.keys(value)) value[key] = clipValue(value[key], depth + 1)
+  return value
+}
+
+function clipHeld(json) {
+  if (json?.type === 'response_item' && json.payload && typeof json.payload === 'object') {
+    const payload = json.payload
+    if (typeof payload.arguments === 'string' && payload.arguments.length > RESULT_LIMIT) {
+      const parsed = parseJsonObject(payload.arguments)
+      if (Object.keys(parsed).length > 0) payload.arguments = parsed
+    }
+    if (payload.type === 'custom_tool_call' && payload.name === 'apply_patch' && typeof payload.input === 'string' && payload.input.length > RESULT_LIMIT) {
+      const patchHeaders = payload.input.split(/\r?\n/).filter((line) => /^\*\*\*\s+(Add|Update|Delete)\s+File:/i.test(line)).join('\n')
+      payload.input = clipString(patchHeaders)
+    }
+  }
+  return clipValue(json)
 }
 
 function parseJsonObject(raw) {
@@ -175,17 +224,22 @@ export function createCodexSessionsReader(options = {}) {
   const quietMs = Number.isFinite(Number(options.quietMs)) ? Number(options.quietMs) : DEFAULT_QUIET_MS
   const idleMs = Number.isFinite(Number(options.idleMs)) ? Number(options.idleMs) : DEFAULT_IDLE_MS
   const idlePollMs = Number.isFinite(Number(options.idlePollMs)) ? Number(options.idlePollMs) : Math.min(idleMs, DEFAULT_IDLE_POLL_MS)
+  const laneHoldMs = Number.isFinite(Number(options.laneHoldMs)) ? Number(options.laneHoldMs) : DEFAULT_LANE_HOLD_MS
   const emit = typeof options.emit === 'function' ? options.emit : () => {}
   const listFolder = typeof options.listFolder === 'function' ? options.listFolder : (dir) => readdirSync(dir, { withFileTypes: true })
   const statFile = typeof options.statFile === 'function' ? options.statFile : (path) => statSync(path)
+  const recordsCache = runsFolder ? createRecordsCache(join(runsFolder, 'runs.jsonl'), runsFolder) : null
   const sessions = new Map()
   const evicted = new Map()
   const forgotten = new Map()
   const metaFiles = new Map()
+  const lockVerdicts = new Map()
   const dirCache = new Map()
   let verifiedSessionIds = new Set()
   let skippedIds = new Set()
   let metaFolderStamp = null
+  let hasUnresolvedLane = false
+  let forgottenFloorMtimeMs = -1
   let primed = false
   let stopped = false
   let ticking = false
@@ -223,66 +277,137 @@ export function createCodexSessionsReader(options = {}) {
 
   function readLogThreadId(metaName, cached) {
     const logPath = join(runsFolder, metaName.replace(/\.meta\.json$/, '.log'))
-    let logMtimeMs = null
+    let stat
     try {
-      logMtimeMs = statFile(logPath).mtimeMs
+      stat = statFile(logPath)
     } catch {
-      return { logThreadId: '', logMtimeMs: null }
+      return { logThreadId: '', logMtimeMs: null, logSize: null }
     }
-    if (cached && cached.logMtimeMs === logMtimeMs && cached.logThreadId) {
-      return { logThreadId: cached.logThreadId, logMtimeMs }
-    }
-    if (cached && cached.logMtimeMs === logMtimeMs && cached.logThreadId !== undefined) {
-      return { logThreadId: cached.logThreadId, logMtimeMs }
+    const logMtimeMs = stat.mtimeMs
+    const logSize = stat.size
+    if (cached && cached.logMtimeMs === logMtimeMs && cached.logSize === logSize && cached.logThreadId !== undefined) {
+      return { logThreadId: cached.logThreadId, logMtimeMs, logSize }
     }
     const threadId = codexThreadId(readHeadText(logPath, LOG_HEAD_BYTES))
-    return { logThreadId: threadId, logMtimeMs }
+    return { logThreadId: threadId, logMtimeMs, logSize }
+  }
+
+  function laneLockActive(lane, logName, metaProject, activeLocks) {
+    if (!lane || !/^[A-Za-z0-9_-]+$/.test(lane)) {
+      return !metaProject || insideProject(metaProject)
+    }
+    const lockPath = join(runsFolder, `${lane}.lock`)
+    activeLocks.add(lockPath)
+    let stat
+    try {
+      stat = statFile(lockPath)
+    } catch {
+      lockVerdicts.delete(lockPath)
+      return !metaProject || insideProject(metaProject)
+    }
+    let verdict = lockVerdicts.get(lockPath)
+    if (!verdict || verdict.mtimeMs !== stat.mtimeMs) {
+      let log = ''
+      let pid = null
+      let child = null
+      let folder = ''
+      try {
+        const text = readFileSync(lockPath, 'utf8')
+        log = laneLockLog(text)
+        const pids = laneLockPids(text)
+        pid = pids.pid
+        child = pids.child
+        folder = pids.folder
+      } catch {}
+      const alive = isHolderAlive(pid, lockPath) || isHolderAlive(child, lockPath)
+      verdict = { mtimeMs: stat.mtimeMs, log, pid, child, folder, alive }
+      lockVerdicts.set(lockPath, verdict)
+    } else if (verdict.alive && !processAlive(verdict.pid) && !processAlive(verdict.child)) {
+      verdict.alive = false
+    }
+    if (!verdict.alive) return false
+    if (verdict.log && verdict.log !== logName) return false
+    const effectiveProject = metaProject || verdict.folder
+    return !effectiveProject || insideProject(effectiveProject)
   }
 
   function skippedSessions() {
-    if (!runsFolder) return skippedIds
+    if (!runsFolder) {
+      hasUnresolvedLane = false
+      return skippedIds
+    }
     const stamp = folderStamp(runsFolder)
-    const hasPendingCodexLog = [...metaFiles.values()].some((entry) => entry.isCodex && !entry.logThreadId)
-    if (stamp === metaFolderStamp && !hasPendingCodexLog) return skippedIds
+    const hasPendingCodexLog = [...metaFiles.values()].some((entry) => entry.isCodex && !entry.ended && !entry.logThreadId && (!entry.sessionId || entry.logMtimeMs !== null))
+    if (stamp === metaFolderStamp && !hasPendingCodexLog && !hasUnresolvedLane) return skippedIds
+    const records = recordsCache ? recordsCache.read() : new Map()
     const metaNames = stamp === metaFolderStamp ? [...metaFiles.keys()] : listMetaNames()
     const skipped = new Set()
     const seen = new Set(metaNames)
+    const activeLocks = new Set()
+    let unresolved = false
     for (const name of metaNames) {
       const path = join(runsFolder, name)
-      let mtimeMs
+      let stat
       try {
-        mtimeMs = statFile(path).mtimeMs
+        stat = statFile(path)
       } catch {
         metaFiles.delete(name)
         continue
       }
+      const mtimeMs = stat.mtimeMs
+      const size = stat.size
       let cached = metaFiles.get(name)
-      if (!cached || cached.mtimeMs !== mtimeMs) {
+      if (!cached || cached.mtimeMs !== mtimeMs || cached.size !== size) {
         try {
           const meta = JSON.parse(readFileSync(path, 'utf8'))
           const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
           const threadId = typeof meta?.threadId === 'string' && meta.threadId !== '' ? meta.threadId : null
-          const isCodex = meta?.harness === 'codex' || (!meta?.harness && typeof meta?.lane === 'string' && meta.lane.startsWith('codex'))
-          cached = { mtimeMs, sessionId, threadId, isCodex, logThreadId: '', logMtimeMs: null }
+          const lane = typeof meta?.lane === 'string' ? meta.lane : ''
+          const project = typeof meta?.project === 'string' ? meta.project : ''
+          const isCodex = meta?.harness === 'codex' || (!meta?.harness && lane.startsWith('codex'))
+          cached = {
+            mtimeMs,
+            size,
+            sessionId,
+            threadId,
+            lane,
+            project,
+            isCodex,
+            logThreadId: '',
+            logMtimeMs: null,
+            logSize: null,
+            ended: false,
+          }
           metaFiles.set(name, cached)
         } catch {
           metaFiles.delete(name)
           continue
         }
       }
-      if (cached.isCodex && !cached.logThreadId) {
+      const logName = name.replace(/\.meta\.json$/, '.log')
+      const ended = records.has(pathKey(join(runsFolder, logName)))
+      if (cached.isCodex && !cached.logThreadId && !cached.ended) {
         const logInfo = readLogThreadId(name, cached)
         cached.logThreadId = logInfo.logThreadId
         cached.logMtimeMs = logInfo.logMtimeMs
+        cached.logSize = logInfo.logSize
       }
+      if (ended) cached.ended = true
       if (cached.sessionId) skipped.add(cached.sessionId)
       if (cached.threadId) skipped.add(cached.threadId)
       if (cached.logThreadId) skipped.add(cached.logThreadId)
+      if (cached.isCodex && !cached.ended && !cached.sessionId && !cached.threadId && !cached.logThreadId) {
+        if (laneLockActive(cached.lane, logName, cached.project, activeLocks)) unresolved = true
+      }
     }
     for (const name of metaFiles.keys()) {
       if (!seen.has(name)) metaFiles.delete(name)
     }
+    for (const lockPath of lockVerdicts.keys()) {
+      if (!activeLocks.has(lockPath)) lockVerdicts.delete(lockPath)
+    }
     metaFolderStamp = stamp
+    hasUnresolvedLane = unresolved
     skippedIds = skipped
     return skippedIds
   }
@@ -320,15 +445,19 @@ export function createCodexSessionsReader(options = {}) {
 
   function discoverRollouts() {
     const found = []
+    const visitedDirs = new Set([sessionsRoot])
     for (const year of cachedEntries(sessionsRoot)) {
       if (!year.isDirectory() || !/^\d{4}$/.test(year.name)) continue
       const yearDir = join(sessionsRoot, year.name)
+      visitedDirs.add(yearDir)
       for (const month of cachedEntries(yearDir)) {
         if (!month.isDirectory() || !/^\d{2}$/.test(month.name)) continue
         const monthDir = join(yearDir, month.name)
+        visitedDirs.add(monthDir)
         for (const day of cachedEntries(monthDir)) {
           if (!day.isDirectory() || !/^\d{2}$/.test(day.name)) continue
           const dayDir = join(monthDir, day.name)
+          visitedDirs.add(dayDir)
           for (const entry of cachedEntries(dayDir)) {
             if (!entry.isFile()) continue
             if (!entry.name.startsWith('rollout-') || !entry.name.endsWith('.jsonl')) continue
@@ -337,14 +466,19 @@ export function createCodexSessionsReader(options = {}) {
         }
       }
     }
+    for (const dir of dirCache.keys()) {
+      if (!visitedDirs.has(dir)) dirCache.delete(dir)
+    }
     return found
   }
 
   function insideProject(cwd) {
-    if (typeof cwd !== 'string' || cwd.trim() === '') return false
+    if (typeof cwd !== 'string') return false
+    const trimmed = cwd.trim()
+    if (!trimmed || !isAbsolute(trimmed)) return false
     let folder
     try {
-      folder = resolve(cwd)
+      folder = resolve(trimmed)
     } catch {
       return false
     }
@@ -352,7 +486,33 @@ export function createCodexSessionsReader(options = {}) {
   }
 
   function readHeaderMeta(path) {
-    const head = readHeadText(path, READ_CHUNK)
+    let fd
+    try {
+      fd = openSync(path, 'r')
+    } catch {
+      return null
+    }
+    let head = ''
+    const decoder = new StringDecoder('utf8')
+    try {
+      const buffer = Buffer.alloc(READ_CHUNK)
+      let total = 0
+      while (total < MAX_PARTIAL) {
+        const wanted = Math.min(READ_CHUNK, MAX_PARTIAL - total)
+        const read = readSync(fd, buffer, 0, wanted, total)
+        if (read <= 0) break
+        total += read
+        head += decoder.write(buffer.subarray(0, read))
+        if (head.includes('\n')) break
+      }
+      head += decoder.end()
+    } catch {
+      return null
+    } finally {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
     const cut = head.indexOf('\n')
     if (cut === -1) return null
     for (const raw of head.slice(0, cut).split(/\r?\n/)) {
@@ -368,6 +528,14 @@ export function createCodexSessionsReader(options = {}) {
       }
     }
     return null
+  }
+
+  function dropVerifiedId(id) {
+    if (!id) return
+    for (const entry of sessions.values()) {
+      if (entry.id === id && entry.decision === 'inside' && !entry.skipped && entry.released) return
+    }
+    verifiedSessionIds.delete(id)
   }
 
   function basePayload(run, session) {
@@ -392,6 +560,7 @@ export function createCodexSessionsReader(options = {}) {
       open: true,
       openCalls: new Set(),
       pendingCalls: new Map(),
+      completedCalls: new Set(),
     }
     session.run = run
     send('heartbeat.run.queued', session, basePayload(run, session))
@@ -416,6 +585,7 @@ export function createCodexSessionsReader(options = {}) {
     run.open = false
     run.openCalls.clear()
     run.pendingCalls.clear()
+    run.completedCalls.clear()
     const at = now()
     send('heartbeat.run.status', session, {
       ...basePayload(run, session),
@@ -468,9 +638,19 @@ export function createCodexSessionsReader(options = {}) {
   function findPendingByKind(run, kind) {
     let found = null
     for (const entry of run.pendingCalls.values()) {
-      if (entry.kind === kind && !entry.completed) found = entry
+      if (entry.kind === kind) found = entry
     }
     return found
+  }
+
+  function markPendingCompleted(run, pending) {
+    run.pendingCalls.delete(pending.id)
+    run.openCalls.delete(pending.id)
+    run.completedCalls.delete(pending.id)
+    run.completedCalls.add(pending.id)
+    while (run.completedCalls.size > MAX_COMPLETED_CALLS) {
+      run.completedCalls.delete(run.completedCalls.values().next().value)
+    }
   }
 
   function completeCommandItem(session, run, item, isStart, isFailed, at) {
@@ -484,8 +664,7 @@ export function createCodexSessionsReader(options = {}) {
     const pending = !isStart ? findPendingByKind(run, 'command') : null
     const id = pending ? pending.id : (typeof item.id === 'string' && item.id ? item.id : nextCallId('cmd'))
     if (pending) {
-      pending.completed = true
-      run.openCalls.delete(pending.id)
+      markPendingCompleted(run, pending)
     } else if (isStart) {
       run.openCalls.add(id)
     } else {
@@ -515,8 +694,7 @@ export function createCodexSessionsReader(options = {}) {
     const failed = isFailed || item.status === 'failed' || item.status === 'error'
     const id = pending ? pending.id : (typeof item.id === 'string' && item.id ? item.id : nextCallId('file'))
     if (pending) {
-      pending.completed = true
-      run.openCalls.delete(pending.id)
+      markPendingCompleted(run, pending)
     } else if (isStart) {
       run.openCalls.add(id)
     } else {
@@ -538,8 +716,7 @@ export function createCodexSessionsReader(options = {}) {
     const pending = !isStart ? findPendingByKind(run, 'web_search') : null
     const id = pending ? pending.id : (typeof item.id === 'string' && item.id ? item.id : nextCallId('web'))
     if (pending) {
-      pending.completed = true
-      run.openCalls.delete(pending.id)
+      markPendingCompleted(run, pending)
     } else if (isStart) {
       run.openCalls.add(id)
     } else {
@@ -557,8 +734,7 @@ export function createCodexSessionsReader(options = {}) {
     const pending = !isStart ? findPendingByKind(run, 'mcp_tool_call') : null
     const id = pending ? pending.id : (typeof item.id === 'string' && item.id ? item.id : nextCallId('mcp'))
     if (pending) {
-      pending.completed = true
-      run.openCalls.delete(pending.id)
+      markPendingCompleted(run, pending)
     } else if (isStart) {
       run.openCalls.add(id)
     } else {
@@ -717,10 +893,10 @@ export function createCodexSessionsReader(options = {}) {
       const callId = typeof payload.call_id === 'string' && payload.call_id ? payload.call_id : ''
       if (!run?.open || !callId) return
       run.openCalls.delete(callId)
+      if (run.completedCalls.delete(callId)) return
       const pending = run.pendingCalls.get(callId)
       if (!pending) return
       run.pendingCalls.delete(callId)
-      if (pending.completed) return
       const failed = outputFailed(payload.output, payload.metadata)
       const eventType = failed ? 'item.failed' : 'item.completed'
       if (pending.kind === 'command') {
@@ -780,6 +956,15 @@ export function createCodexSessionsReader(options = {}) {
     }
   }
 
+  function releaseSession(session) {
+    session.released = true
+    session.holdSince = null
+    if (session.decision === 'inside' && !session.skipped) verifiedSessionIds.add(session.id)
+    const queued = session.held
+    session.held = []
+    for (const item of queued) apply(session, item)
+  }
+
   function handleLine(session, line, skipped) {
     if (session.decision === 'outside' || session.skipped) return
     let json
@@ -790,12 +975,15 @@ export function createCodexSessionsReader(options = {}) {
     }
     if (!json || typeof json !== 'object') return
     if (json.type === 'session_meta') {
+      const prevId = session.id
       const payload = json.payload
       const metaId = typeof payload?.id === 'string' && payload.id ? payload.id : (typeof payload?.session_id === 'string' ? payload.session_id : '')
       if (metaId) session.id = metaId
+      if (prevId !== session.id) dropVerifiedId(prevId)
       if (skipped.has(session.id)) {
         session.skipped = true
         session.held = []
+        dropVerifiedId(session.id)
         if (session.run?.open) endRun(session, 'succeeded', null)
         return
       }
@@ -804,17 +992,20 @@ export function createCodexSessionsReader(options = {}) {
       session.decision = insideProject(cwd) ? 'inside' : 'outside'
       if (session.decision === 'outside') {
         session.held = []
+        dropVerifiedId(session.id)
         return
       }
-      verifiedSessionIds.add(session.id)
-      const queued = session.held
-      session.held = []
-      for (const item of queued) apply(session, item)
+      const at = now()
+      if (!session.released && hasUnresolvedLane) {
+        session.holdSince ??= at
+        if (at - session.holdSince < laneHoldMs) return
+      }
+      releaseSession(session)
       return
     }
-    if (session.decision === 'unknown') {
+    if (session.decision === 'unknown' || !session.released) {
       if (session.held.length >= HELD_LIMIT) session.held.shift()
-      session.held.push(json)
+      session.held.push(clipHeld(json))
       return
     }
     apply(session, json)
@@ -889,7 +1080,6 @@ export function createCodexSessionsReader(options = {}) {
     if (!confined) return
     const fallbackId = threadIdFromName(name) || basename(name, '.jsonl')
     const mark = forgotten.get(path)
-    forgotten.delete(path)
     if (mark) {
       let current = 0
       try {
@@ -897,13 +1087,12 @@ export function createCodexSessionsReader(options = {}) {
       } catch {
         current = 0
       }
-      if (current === mark.offset) {
-        forgotten.set(path, mark)
-        return
-      }
+      if (current === mark.offset) return
+      forgotten.delete(path)
       const offset = current < mark.offset ? 0 : mark.offset
       const id = mark.id || fallbackId
       const isSkipped = skipped.has(id)
+      const released = mark.decision === 'inside' && !isSkipped
       const entry = {
         id,
         path,
@@ -911,13 +1100,15 @@ export function createCodexSessionsReader(options = {}) {
         decision: mark.decision ?? 'unknown',
         held: [],
         skipped: isSkipped,
+        released,
+        holdSince: null,
         stream: isSkipped ? null : newStream(path, offset),
         offset,
         number: mark.number ?? 0,
         run: null,
         lastGrowth: now(),
       }
-      if (entry.decision === 'inside' && !entry.skipped) verifiedSessionIds.add(entry.id)
+      if (released) verifiedSessionIds.add(entry.id)
       sessions.set(path, entry)
       return
     }
@@ -925,12 +1116,15 @@ export function createCodexSessionsReader(options = {}) {
     let cwd = ''
     let decision = 'unknown'
     let offset = 0
-    if (!primed) {
-      try {
-        offset = statFile(confined).size
-      } catch {
-        offset = 0
-      }
+    let stat = null
+    try {
+      stat = statFile(confined)
+    } catch {
+      stat = null
+    }
+    const startAtEnd = !primed || (forgottenFloorMtimeMs >= 0 && Number.isFinite(stat?.mtimeMs) && stat.mtimeMs <= forgottenFloorMtimeMs)
+    if (startAtEnd) {
+      offset = stat?.size ?? 0
       const meta = readHeaderMeta(confined)
       if (meta) {
         if (meta.id) id = meta.id
@@ -939,6 +1133,7 @@ export function createCodexSessionsReader(options = {}) {
       }
     }
     const isSkipped = skipped.has(id)
+    const released = startAtEnd && decision === 'inside' && !isSkipped
     const entry = {
       id,
       path,
@@ -946,13 +1141,15 @@ export function createCodexSessionsReader(options = {}) {
       decision,
       held: [],
       skipped: isSkipped,
+      released,
+      holdSince: primed && hasUnresolvedLane && !isSkipped ? now() : null,
       stream: isSkipped ? null : newStream(path, offset),
       offset,
       number: 0,
       run: null,
       lastGrowth: now(),
     }
-    if (entry.decision === 'inside' && !entry.skipped) verifiedSessionIds.add(entry.id)
+    if (released) verifiedSessionIds.add(entry.id)
     sessions.set(path, entry)
   }
 
@@ -962,14 +1159,30 @@ export function createCodexSessionsReader(options = {}) {
     for (const file of found) {
       registerSession(file, skipped)
     }
-    for (const path of forgotten.keys()) {
+    for (const [path, session] of [...sessions.entries()]) {
+      if (!seen.has(path) && !confinedRollout(path)) {
+        if (session.run?.open) endRun(session, 'succeeded', null)
+        sessions.delete(path)
+        dropVerifiedId(session.id)
+      }
+    }
+    for (const path of [...evicted.keys()]) {
+      if (!seen.has(path) && !confinedRollout(path)) evicted.delete(path)
+    }
+    for (const path of [...forgotten.keys()]) {
       if (!seen.has(path) && !sessions.has(path) && !evicted.has(path)) forgotten.delete(path)
     }
   }
 
   function evictSession(path, session) {
     sessions.delete(path)
+    dropVerifiedId(session.id)
     evicted.delete(path)
+    let mtimeMs = null
+    try {
+      const confined = confinedRollout(path)
+      if (confined) mtimeMs = statFile(confined).mtimeMs
+    } catch {}
     evicted.set(path, {
       id: session.id,
       path,
@@ -978,12 +1191,22 @@ export function createCodexSessionsReader(options = {}) {
       offset: session.stream ? session.stream.offset : session.offset ?? 0,
       number: session.number ?? 0,
       skipped: Boolean(session.skipped),
+      mtimeMs,
     })
     while (evicted.size > MAX_EVICTED) {
       const oldest = evicted.keys().next().value
       const dropped = evicted.get(oldest)
       evicted.delete(oldest)
+      forgotten.delete(oldest)
       forgotten.set(oldest, dropped)
+      while (forgotten.size > MAX_FORGOTTEN) {
+        const oldestForgotten = forgotten.keys().next().value
+        const droppedForgotten = forgotten.get(oldestForgotten)
+        forgotten.delete(oldestForgotten)
+        if (Number.isFinite(droppedForgotten?.mtimeMs)) {
+          forgottenFloorMtimeMs = Math.max(forgottenFloorMtimeMs, droppedForgotten.mtimeMs)
+        }
+      }
     }
   }
 
@@ -1007,6 +1230,7 @@ export function createCodexSessionsReader(options = {}) {
       if (size !== entry.offset) {
         evicted.delete(path)
         forgotten.delete(path)
+        const released = entry.decision === 'inside'
         sessions.set(path, {
           id: entry.id,
           path,
@@ -1014,12 +1238,15 @@ export function createCodexSessionsReader(options = {}) {
           decision: entry.decision,
           held: [],
           skipped: false,
+          released,
+          holdSince: null,
           stream: newStream(path, entry.offset),
           offset: entry.offset,
           number: entry.number ?? 0,
           run: null,
           lastGrowth: at,
         })
+        if (released) verifiedSessionIds.add(entry.id)
       }
     }
   }
@@ -1033,7 +1260,7 @@ export function createCodexSessionsReader(options = {}) {
         if (!session.skipped && skipped.has(session.id)) {
           session.skipped = true
           session.held = []
-          verifiedSessionIds.delete(session.id)
+          dropVerifiedId(session.id)
           if (session.run?.open) endRun(session, 'succeeded', null)
         }
       }
@@ -1045,10 +1272,23 @@ export function createCodexSessionsReader(options = {}) {
       primed = true
       const at = now()
       for (const [path, session] of [...sessions.entries()]) {
-        if (session.skipped || session.decision === 'outside' || !session.stream) continue
-        if (readStream(session.stream, (line) => handleLine(session, line, skipped))) {
-          session.lastGrowth = now()
-          if (session.run?.open) session.run.lastGrowth = session.lastGrowth
+        if (!session.skipped && session.decision !== 'outside' && session.stream) {
+          if (!session.released && session.decision === 'inside') {
+            if (!hasUnresolvedLane || (session.holdSince !== null && at - session.holdSince >= laneHoldMs)) {
+              releaseSession(session)
+            } else {
+              session.holdSince ??= at
+            }
+          }
+          if (readStream(session.stream, (line) => handleLine(session, line, skipped))) {
+            session.lastGrowth = now()
+            if (session.run?.open) session.run.lastGrowth = session.lastGrowth
+          }
+          if (!session.released && session.decision === 'inside' && !session.skipped) {
+            if (!hasUnresolvedLane || (session.holdSince !== null && at - session.holdSince >= laneHoldMs)) {
+              releaseSession(session)
+            }
+          }
         }
         const run = session.run
         if (run?.open && at - run.lastGrowth >= (run.openCalls.size > 0 ? OPEN_CALL_QUIET_MS : quietMs)) {
@@ -1070,10 +1310,13 @@ export function createCodexSessionsReader(options = {}) {
     evicted.clear()
     forgotten.clear()
     metaFiles.clear()
+    lockVerdicts.clear()
     dirCache.clear()
     verifiedSessionIds.clear()
     skippedIds.clear()
     metaFolderStamp = null
+    hasUnresolvedLane = false
+    forgottenFloorMtimeMs = -1
   }
 
   return {
@@ -1084,6 +1327,8 @@ export function createCodexSessionsReader(options = {}) {
     projectRoot,
     sessions: () => sessions,
     evicted: () => evicted,
+    forgotten: () => forgotten,
+    dirCache: () => dirCache,
     metaFiles: () => metaFiles,
     verifiedSessionIds: () => verifiedSessionIds,
     open: () => new Map([...sessions.values()].filter((entry) => entry.run?.open).map((entry) => [entry.id, entry.run])),

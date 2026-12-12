@@ -151,6 +151,18 @@ describe('harness line readers', () => {
     const line = JSON.stringify({ ...JSON.parse(opencodeLine), timestamp: 1234 })
     expect(createRunLineReader('opencode')(line).at).toBe(1234)
   })
+
+  it('reads session ids from Codex and Copilot first output lines', () => {
+    expect(harnessByKey.codex.sessionIdFromLine(JSON.stringify({ type: 'thread.started', thread_id: '01941234-5678-7abc-9def-0123456789ab' }))).toBe('01941234-5678-7abc-9def-0123456789ab')
+    expect(harnessByKey.codex.sessionIdFromLine(JSON.stringify({ type: 'turn.started' }))).toBe('')
+    expect(harnessByKey.codex.sessionIdFromLine('plain text')).toBe('')
+
+    expect(harnessByKey.copilot.sessionIdFromLine(JSON.stringify({ type: 'session.start', data: { sessionId: 'copilot-sess-1' } }))).toBe('copilot-sess-1')
+    expect(harnessByKey.copilot.sessionIdFromLine(JSON.stringify({ type: 'hook.start', data: { input: { sessionId: 'copilot-hook-1' } } }))).toBe('copilot-hook-1')
+    expect(harnessByKey.copilot.sessionIdFromLine(JSON.stringify({ type: 'result', sessionId: 'copilot-end-1' }))).toBe('copilot-end-1')
+    expect(harnessByKey.copilot.sessionIdFromLine(JSON.stringify({ type: 'user.message', data: { content: 'hi' } }))).toBe('')
+    expect(harnessByKey.copilot.sessionIdFromLine('plain text')).toBe('')
+  })
 })
 
 describe('harness parser picker', () => {

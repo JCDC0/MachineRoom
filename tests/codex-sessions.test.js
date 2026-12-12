@@ -1,7 +1,8 @@
-import { appendFileSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CODEX_SESSION_AGENT, createCodexSessionsReader } from '../server/codex-sessions.js'
+import { laneLockText } from '../src/briefs/run.js'
 import { createPipeline } from '../src/model/pipeline.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
@@ -63,7 +64,7 @@ function jsonLines(items) {
   return items.map((item) => `${JSON.stringify(item)}\n`).join('')
 }
 
-function makeReader({ projectRoot, home, codexHome, env, runs, frames, now, quietMs, idleMs, idlePollMs }) {
+function makeReader({ projectRoot, home, codexHome, env, runs, frames, now, quietMs, idleMs, idlePollMs, laneHoldMs, statFile }) {
   const reader = createCodexSessionsReader({
     projectRoot,
     home,
@@ -74,6 +75,8 @@ function makeReader({ projectRoot, home, codexHome, env, runs, frames, now, quie
     quietMs,
     idleMs,
     idlePollMs,
+    laneHoldMs,
+    statFile,
     emit: (frame) => frames.push(frame),
   })
   cleanups.push(() => reader.stop())
@@ -351,21 +354,11 @@ describe('codex sessions reader', () => {
     expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running', 'succeeded'])
   })
 
-  it('reads from CODEX_HOME and skips symbolic links pointing outside sessions', () => {
+  it('reads sessions from CODEX_HOME without returning early', () => {
     const { base, projectRoot, runs } = setup()
     const customCodexHome = join(base, 'custom-codex')
     const dayDir = join(customCodexHome, 'sessions', '2026', '12', '12')
     mkdirSync(dayDir, { recursive: true })
-    const outsideFile = join(base, 'outside.jsonl')
-    writeFileSync(outsideFile, jsonLines([
-      metaLine('thread-link', projectRoot),
-      eventLine({ type: 'task_started' }),
-    ]))
-    try {
-      symlinkSync(outsideFile, rolloutPath(dayDir, 'thread-link', '2026-12-12T10-00-00'))
-    } catch {
-      return
-    }
 
     const frames = []
     const reader = makeReader({ projectRoot, env: { CODEX_HOME: customCodexHome }, runs, frames })
@@ -382,5 +375,329 @@ describe('codex sessions reader', () => {
     utimesSync(dayDir, later, later)
     reader.tick()
     expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running', 'succeeded'])
+    expect(reader.verifiedSessionIds().has(realThread)).toBe(true)
+  })
+
+  it('skips linked day folders and rollout files pointing outside sessions', () => {
+    const { base, projectRoot, home, runs, dayDir } = setup()
+    const outsideDay = join(base, 'outside-day')
+    mkdirSync(outsideDay, { recursive: true })
+    writeFileSync(rolloutPath(outsideDay, 'thread-junction', '2026-12-12T10-00-00'), jsonLines([
+      metaLine('thread-junction', projectRoot),
+      eventLine({ type: 'task_started' }),
+    ]))
+    const monthDir = join(home, '.codex', 'sessions', '2026', '12')
+    symlinkSync(outsideDay, join(monthDir, '11'), process.platform === 'win32' ? 'junction' : 'dir')
+
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds().size).toBe(0)
+
+    const outsideFile = join(base, 'outside.jsonl')
+    writeFileSync(outsideFile, jsonLines([
+      metaLine('thread-link', projectRoot),
+      eventLine({ type: 'task_started' }),
+    ]))
+    try {
+      symlinkSync(outsideFile, rolloutPath(dayDir, 'thread-link', '2026-12-12T10-00-00'))
+    } catch {
+      return
+    }
+    const later = new Date(Date.now() + 60000)
+    utimesSync(dayDir, later, later)
+    reader.tick()
+    expect(frames).toEqual([])
+  })
+
+  it('re-probes a lane log that grows in the same mtime tick and stops polling ended runs', () => {
+    const { projectRoot, home, runs, dayDir } = setup()
+    const log1 = join(runs, 'codex-P1-20261212-100000.log')
+    const meta1 = join(runs, 'codex-P1-20261212-100000.meta.json')
+    writeFileSync(meta1, `${JSON.stringify({ lane: 'codex', harness: 'codex', project: projectRoot })}\n`)
+    writeFileSync(log1, '')
+
+    const log2 = join(runs, 'codex-P2-20261212-100100.log')
+    const meta2 = join(runs, 'codex-P2-20261212-100100.meta.json')
+    writeFileSync(meta2, `${JSON.stringify({ lane: 'codex', harness: 'codex', project: projectRoot })}\n`)
+    writeFileSync(log2, 'started without thread id\n')
+    writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({ lane: 'codex', log: log2, exitCode: 1 })}\n`)
+
+    const logStats = new Map()
+    const frames = []
+    const reader = makeReader({
+      projectRoot,
+      home,
+      runs,
+      frames,
+      statFile: (target) => {
+        const real = statSync(target)
+        if (target === log1 || target === log2) {
+          logStats.set(target, (logStats.get(target) ?? 0) + 1)
+          return { ...real, mtimeMs: 5000 }
+        }
+        return real
+      },
+    })
+    reader.tick()
+
+    logStats.clear()
+    writeFileSync(log1, `${JSON.stringify({ type: 'thread.started', thread_id: 'thread-same-tick' })}\n`)
+    writeFileSync(rolloutPath(dayDir, 'thread-same-tick', '2026-12-12T10-00-00'), jsonLines([
+      metaLine('thread-same-tick', projectRoot),
+      eventLine({ type: 'task_started' }),
+      eventLine({ type: 'item_completed', item: { type: 'CommandExecution', id: 'e1', command: 'npm test', status: 'completed', exit_code: 0 } }),
+    ]))
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds().size).toBe(0)
+    expect(logStats.get(log2) ?? 0).toBe(0)
+
+    reader.tick()
+    reader.tick()
+    expect(logStats.get(log2) ?? 0).toBe(0)
+  })
+
+  it('holds a new session while an active project codex lane lacks an id and releases when resolved or expired', () => {
+    const { projectRoot, home, runs, dayDir } = setup()
+    let time = 1000
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames, now: () => time, laneHoldMs: 5000 })
+    reader.tick()
+
+    const logName = 'codex-P1-20261212-100000.log'
+    const metaPath = join(runs, 'codex-P1-20261212-100000.meta.json')
+    writeFileSync(join(runs, 'codex.lock'), laneLockText({ pid: process.pid, folder: join(projectRoot, '.worktrees', 'codex'), log: logName }))
+    writeFileSync(metaPath, `${JSON.stringify({ lane: 'codex', harness: 'codex' })}\n`)
+
+    const laneThread = 'thread-lane-live'
+    writeFileSync(rolloutPath(dayDir, laneThread, '2026-12-12T10-00-00'), jsonLines([
+      metaLine(laneThread, join(projectRoot, '.worktrees', 'codex')),
+      eventLine({ type: 'task_started' }),
+      eventLine({ type: 'item_completed', item: { type: 'CommandExecution', id: 'e1', command: 'npm test', status: 'completed', exit_code: 0 } }),
+    ]))
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds().size).toBe(0)
+
+    writeFileSync(metaPath, `${JSON.stringify({ lane: 'codex', harness: 'codex', sessionId: laneThread })}\n`)
+    time += 1000
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds().size).toBe(0)
+
+    const log2 = 'codex-P2-20261212-100200.log'
+    writeFileSync(join(runs, 'codex.lock'), laneLockText({ pid: process.pid, folder: projectRoot, log: log2 }))
+    writeFileSync(join(runs, 'codex-P2-20261212-100200.meta.json'), `${JSON.stringify({ lane: 'codex', harness: 'codex', project: projectRoot })}\n`)
+
+    const ownerThread = 'thread-owner-held'
+    writeFileSync(rolloutPath(dayDir, ownerThread, '2026-12-12T10-02-00'), jsonLines([
+      metaLine(ownerThread, projectRoot),
+      eventLine({ type: 'task_started' }),
+      eventLine({ type: 'item_completed', item: { type: 'CommandExecution', id: 'e2', command: 'git status', status: 'completed', exit_code: 0 } }),
+    ]))
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.verifiedSessionIds().has(ownerThread)).toBe(false)
+
+    time += 5000
+    reader.tick()
+    expect(reader.verifiedSessionIds().has(ownerThread)).toBe(true)
+    expect(statusFrames(frames).map((frame) => frame.payload.status)).toEqual(['running'])
+    expect(chunks(frames).some((item) => item.type === 'item.completed' && item.item?.command === 'git status')).toBe(true)
+  })
+
+  it('evicts outside and skipped sessions after idleMs and drops their verified ids', () => {
+    const { base, projectRoot, home, runs, dayDir } = setup()
+    writeFileSync(join(runs, 'codex-skip.meta.json'), `${JSON.stringify({ lane: 'codex', harness: 'codex', sessionId: 'thread-skip-1' })}\n`)
+    let time = 1000
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames, now: () => time, idleMs: 5000 })
+
+    writeFileSync(rolloutPath(dayDir, 'thread-outside-1', '2026-12-12T10-00-00'), jsonLines([
+      metaLine('thread-outside-1', join(base, 'other')),
+      eventLine({ type: 'task_started' }),
+    ]))
+    writeFileSync(rolloutPath(dayDir, 'thread-skip-1', '2026-12-12T10-01-00'), jsonLines([
+      metaLine('thread-skip-1', projectRoot),
+      eventLine({ type: 'task_started' }),
+    ]))
+    writeFileSync(rolloutPath(dayDir, 'thread-inside-1', '2026-12-12T10-02-00'), jsonLines([
+      metaLine('thread-inside-1', projectRoot),
+      eventLine({ type: 'task_started' }),
+      eventLine({ type: 'task_complete' }),
+    ]))
+
+    reader.tick()
+    expect(reader.sessions().size).toBe(3)
+    expect(reader.verifiedSessionIds().has('thread-inside-1')).toBe(true)
+
+    time += 5000
+    reader.tick()
+    expect(reader.sessions().size).toBe(0)
+    expect(reader.evicted().size).toBe(3)
+    expect(reader.verifiedSessionIds().size).toBe(0)
+  })
+
+  it('caps forgotten at 200 entries and registers dropped untouched files at EOF', () => {
+    const { projectRoot, home, runs, dayDir } = setup()
+    const oldTime = new Date(Date.UTC(2026, 11, 12, 9, 0, 0))
+    for (let i = 1; i <= 401; i += 1) {
+      const id = `thread-bulk-${String(i).padStart(3, '0')}`
+      const file = rolloutPath(dayDir, id, `2026-12-12T10-${String(Math.floor(i / 60)).padStart(2, '0')}-${String(i % 60).padStart(2, '0')}`)
+      writeFileSync(file, jsonLines([
+        metaLine(id, projectRoot),
+        eventLine({ type: 'task_started' }),
+        eventLine({ type: 'item_completed', item: { type: 'CommandExecution', id: `cmd-${i}`, command: 'echo ok', status: 'completed', exit_code: 0 } }),
+        eventLine({ type: 'task_complete' }),
+      ]))
+      utimesSync(file, oldTime, oldTime)
+    }
+
+    let time = 1000
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames, now: () => time, idleMs: 5000 })
+    reader.tick()
+    expect(reader.sessions().size).toBe(401)
+    expect(frames).toEqual([])
+
+    time += 5000
+    reader.tick()
+    expect(reader.evicted().size).toBe(200)
+    expect(reader.forgotten().size).toBe(200)
+
+    time += 1000
+    reader.tick()
+    expect(reader.forgotten().size).toBe(200)
+    expect(frames).toEqual([])
+  })
+
+  it('clips large strings buffered in held before session_meta arrives', () => {
+    const { projectRoot, home, runs, dayDir } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    const threadId = 'thread-clip-1'
+    const file = rolloutPath(dayDir, threadId)
+    const huge = 'x'.repeat(25000)
+    writeFileSync(file, jsonLines([
+      responseLine({ type: 'function_call', call_id: 'c1', name: 'exec_command', arguments: JSON.stringify({ cmd: 'npm test', pad: huge }) }),
+      responseLine({ type: 'function_call_output', call_id: 'c1', output: huge }),
+    ]))
+    reader.tick()
+
+    const session = reader.sessions().get(file)
+    expect(session.held).toHaveLength(2)
+    expect(session.held[0].payload.arguments.pad.length).toBeLessThanOrEqual(2000)
+    expect(session.held[1].payload.output.length).toBeLessThanOrEqual(2000)
+
+    appendFileSync(file, jsonLines([metaLine(threadId, projectRoot)]))
+    reader.tick()
+    expect(chunks(frames).some((item) => item.type === 'item.started' && item.item?.command === 'npm test')).toBe(true)
+  })
+
+  it('deletes completed pendingCalls on item_completed and ignores late function_call_output', () => {
+    const { projectRoot, home, runs, dayDir } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    const threadId = 'thread-pending-1'
+    const file = rolloutPath(dayDir, threadId)
+    writeFileSync(file, jsonLines([
+      metaLine(threadId, projectRoot),
+      responseLine({ type: 'function_call', call_id: 'c1', name: 'exec_command', arguments: JSON.stringify({ cmd: 'npm test' }) }),
+      eventLine({ type: 'item_completed', item: { type: 'CommandExecution', id: 'exec-1', command: 'npm test', status: 'completed', exit_code: 0 } }),
+    ]))
+    reader.tick()
+
+    const openRun = reader.open().get(threadId)
+    expect(openRun).toBeDefined()
+    expect(openRun.pendingCalls.size).toBe(0)
+
+    const countBefore = chunks(frames).length
+    appendFileSync(file, jsonLines([
+      responseLine({ type: 'function_call_output', call_id: 'c1', output: 'ok' }),
+    ]))
+    reader.tick()
+    expect(chunks(frames)).toHaveLength(countBefore)
+  })
+
+  it('prunes vanished day directories from dirCache and deleted sessions from verifiedSessionIds', () => {
+    const { projectRoot, home, runs } = setup()
+    const day11 = join(home, '.codex', 'sessions', '2026', '12', '11')
+    mkdirSync(day11, { recursive: true })
+    const threadId = 'thread-prune-1'
+    writeFileSync(rolloutPath(day11, threadId, '2026-12-11T10-00-00'), jsonLines([
+      metaLine(threadId, projectRoot),
+      eventLine({ type: 'task_started' }),
+      eventLine({ type: 'task_complete' }),
+    ]))
+
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+    expect(reader.dirCache().has(day11)).toBe(true)
+    expect(reader.verifiedSessionIds().has(threadId)).toBe(true)
+
+    rmSync(day11, { recursive: true, force: true })
+    const monthDir = join(home, '.codex', 'sessions', '2026', '12')
+    const later = new Date(Date.now() + 60000)
+    utimesSync(monthDir, later, later)
+    reader.tick()
+
+    expect(reader.dirCache().has(day11)).toBe(false)
+    expect(reader.verifiedSessionIds().has(threadId)).toBe(false)
+  })
+
+  it('keeps digit-leading UUIDv7 fallback ids, reads header meta over 64 KB, and rejects relative cwd', () => {
+    const { projectRoot, home, runs, dayDir } = setup()
+    const uuidV7 = '01941234-5678-7123-8456-012345678901'
+    const skippedV7 = '01941234-5678-7123-8456-012345678902'
+    writeFileSync(join(runs, 'codex-skip-v7.meta.json'), `${JSON.stringify({ lane: 'codex', harness: 'codex', sessionId: skippedV7 })}\n`)
+
+    const bigFile = rolloutPath(dayDir, uuidV7, '2026-12-12T10-00-00')
+    writeFileSync(bigFile, jsonLines([
+      metaLine(uuidV7, projectRoot, { pad: 'z'.repeat(70000) }),
+      eventLine({ type: 'task_started' }),
+      eventLine({ type: 'task_complete' }),
+    ]))
+    const skippedFile = rolloutPath(dayDir, skippedV7, '2026-12-12T10-01-00')
+    writeFileSync(skippedFile, jsonLines([
+      eventLine({ type: 'task_started' }),
+    ]))
+
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    expect(reader.sessions().get(bigFile)?.id).toBe(uuidV7)
+    expect(reader.sessions().get(bigFile)?.decision).toBe('inside')
+    expect(reader.verifiedSessionIds().has(uuidV7)).toBe(true)
+    expect(reader.sessions().get(skippedFile)?.id).toBe(skippedV7)
+    expect(reader.sessions().get(skippedFile)?.skipped).toBe(true)
+    expect(frames).toEqual([])
+
+    appendFileSync(bigFile, jsonLines([
+      eventLine({ type: 'task_started' }),
+      eventLine({ type: 'item_completed', item: { type: 'CommandExecution', id: 'cmd-after-64k', command: 'npm test', status: 'completed', exit_code: 0 } }),
+    ]))
+    reader.tick()
+    expect(chunks(frames).some((item) => item.type === 'item.completed' && item.item?.command === 'npm test')).toBe(true)
+
+    const cwdReader = makeReader({ projectRoot: process.cwd(), home, runs, frames: [] })
+    cwdReader.tick()
+    const relFile = rolloutPath(dayDir, 'thread-relative-cwd', '2026-12-12T10-02-00')
+    writeFileSync(relFile, jsonLines([
+      metaLine('thread-relative-cwd', '.'),
+      eventLine({ type: 'task_started' }),
+    ]))
+    const later = new Date(Date.now() + 60000)
+    utimesSync(dayDir, later, later)
+    cwdReader.tick()
+    expect(cwdReader.sessions().get(relFile)?.decision).toBe('outside')
+    expect(cwdReader.verifiedSessionIds().has('thread-relative-cwd')).toBe(false)
   })
 })

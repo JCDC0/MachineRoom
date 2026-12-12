@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Close open runs, clear held lines and pending calls on late-skipped Antigravity conversations, and clear pending calls when a tree ends (P1001).
+- Fix Codex and Copilot live lane skip races, bounded retention, UUIDv7 and 1 MB header meta parsing, and unconditional env-home and config-exclusion tests (P1000).
 - Read the owner's GitHub Copilot CLI sessions from `.copilot/session-state` and register `copilot-session` in `--sessions` (P998).
 - Read the owner's Codex sessions from `CODEX_HOME/sessions` and register `codex-session` in `--sessions` (P996).
 - Read Antigravity CLI sessions from `<home>/.gemini/antigravity-cli` beside `<home>/.gemini/antigravity` in `server/agy-sessions.js` with per-home ids and shared `skippedSessions` checks (P997).

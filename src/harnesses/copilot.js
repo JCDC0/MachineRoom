@@ -48,6 +48,19 @@ export const copilotHarness = {
   readLine() {
     return jsonLineReader(createCopilotParser)
   },
+  sessionIdFromLine(line) {
+    const text = String(line ?? '').trim()
+    if (!text.startsWith('{')) return ''
+    try {
+      const item = JSON.parse(text)
+      if (!item || typeof item !== 'object') return ''
+      const candidate = item.data?.sessionId ?? item.data?.input?.sessionId ?? item.sessionId ?? item.session_id
+      const id = typeof candidate === 'string' ? candidate.trim() : ''
+      return /^[A-Za-z0-9_-]+$/.test(id) ? id : ''
+    } catch {
+      return ''
+    }
+  },
   report(log) {
     return headLines(copilotReply(log))
   },
