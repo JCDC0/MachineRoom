@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { closeSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { pathInside } from '../src/briefs/run.js'
 import { laneCommandsFromShell } from './lanes-source.js'
@@ -77,12 +77,52 @@ function newStream(path, offset) {
   return { path, offset, buffer: '', decoder: new StringDecoder('utf8'), skipLine: false }
 }
 
+function makeHome(prefix, dbPath, brainRoot) {
+  return {
+    prefix,
+    dbPath,
+    brainRoot,
+    db: null,
+    allStmt: null,
+    sinceStmt: null,
+    highWater: null,
+    lastFullReadAt: null,
+  }
+}
+
+function scopedId(home, id) {
+  return home.prefix ? `${home.prefix}:${id}` : id
+}
+
 export function createAgySessionsReader(options = {}) {
   const projectRoot = resolve(options.projectRoot ?? process.cwd())
-  const home = options.home ?? homedir()
+  const home = options.home !== undefined ? resolve(String(options.home)) : homedir()
   const runsFolder = options.runsFolder ? resolve(options.runsFolder) : ''
   const dbPath = options.dbPath ? resolve(String(options.dbPath)) : join(home, '.gemini', 'antigravity', 'conversation_summaries.db')
   const brainRoot = options.brainRoot ? resolve(String(options.brainRoot)) : join(home, '.gemini', 'antigravity', 'brain')
+  const hasCliOverride = Boolean(options.cliHome || options.cliDbPath || options.cliBrainRoot)
+  const useDefaultCli = options.home !== undefined || (!options.dbPath && !options.brainRoot && !hasCliOverride)
+  const cliHome = options.cliHome
+    ? resolve(String(options.cliHome))
+    : useDefaultCli
+      ? join(home, '.gemini', 'antigravity-cli')
+      : ''
+  const cliDbPath = options.cliDbPath
+    ? resolve(String(options.cliDbPath))
+    : cliHome
+      ? join(cliHome, 'conversation_summaries.db')
+      : ''
+  const cliBrainRoot = options.cliBrainRoot
+    ? resolve(String(options.cliBrainRoot))
+    : cliHome
+      ? join(cliHome, 'brain')
+      : options.cliDbPath
+        ? join(dirname(cliDbPath), 'brain')
+        : ''
+  const homes = [
+    makeHome('', dbPath, brainRoot),
+    ...(cliDbPath || cliBrainRoot ? [makeHome('cli', cliDbPath, cliBrainRoot)] : []),
+  ]
   const token = randomBytes(4).toString('hex')
   const now = options.now ?? Date.now
   const quietMs = Number.isFinite(Number(options.quietMs)) ? Number(options.quietMs) : DEFAULT_QUIET_MS
@@ -94,11 +134,6 @@ export function createAgySessionsReader(options = {}) {
   const metaFiles = new Map()
   let skippedIds = new Set()
   let metaFolderStamp = null
-  let db = null
-  let allStmt = null
-  let sinceStmt = null
-  let highWater = null
-  let lastFullReadAt = null
   let endNumber = 0
   let primed = false
   let stopped = false
@@ -110,21 +145,22 @@ export function createAgySessionsReader(options = {}) {
     } catch {}
   }
 
-  function openDatabase() {
-    if (db) return db
+  function openDatabase(source) {
+    if (source.db) return source.db
+    if (!source.dbPath) return null
     try {
       const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
-      db = new DatabaseSync(dbPath, { readOnly: true })
+      source.db = new DatabaseSync(source.dbPath, { readOnly: true })
     } catch {
-      db = null
+      source.db = null
     }
-    return db
+    return source.db
   }
 
-  function prepare() {
-    if (!db || allStmt) return
-    allStmt = db.prepare(`SELECT ${COLUMNS} FROM conversation_summaries`)
-    sinceStmt = db.prepare(
+  function prepare(source) {
+    if (!source.db || source.allStmt) return
+    source.allStmt = source.db.prepare(`SELECT ${COLUMNS} FROM conversation_summaries`)
+    source.sinceStmt = source.db.prepare(
       `SELECT ${COLUMNS} FROM conversation_summaries WHERE last_modified_time > ? OR status != '${IDLE_STATUS}'`
     )
   }
@@ -191,30 +227,45 @@ export function createAgySessionsReader(options = {}) {
     return skippedIds
   }
 
-  function readRows() {
-    if (!openDatabase()) return []
-    prepare()
-    if (!allStmt) return []
-    const at = now()
-    const full = highWater === null || lastFullReadAt === null || at - lastFullReadAt >= FULL_READ_MS
-    const rows = full ? allStmt.all() : sinceStmt.all(highWater)
-    let highest = highWater ?? ''
-    for (const row of rows) {
-      const stamp = typeof row?.last_modified_time === 'string' ? row.last_modified_time : ''
-      if (stamp > highest) highest = stamp
-    }
-    highWater = highest
-    if (full) lastFullReadAt = at
-    return rows
-  }
-
-  function transcriptPath(id) {
-    return join(brainRoot, id, TRANSCRIPT)
-  }
-
-  function confinedTranscript(path) {
+  function readRows(source) {
+    if (!openDatabase(source)) return []
     try {
-      const root = realpathSync.native(brainRoot)
+      prepare(source)
+    } catch {
+      try {
+        source.db?.close()
+      } catch {}
+      source.db = null
+      source.allStmt = null
+      source.sinceStmt = null
+      return []
+    }
+    if (!source.allStmt) return []
+    try {
+      const at = now()
+      const full = source.highWater === null || source.lastFullReadAt === null || at - source.lastFullReadAt >= FULL_READ_MS
+      const rows = full ? source.allStmt.all() : source.sinceStmt.all(source.highWater)
+      let highest = source.highWater ?? ''
+      for (const row of rows) {
+        const stamp = typeof row?.last_modified_time === 'string' ? row.last_modified_time : ''
+        if (stamp > highest) highest = stamp
+      }
+      source.highWater = highest
+      if (full) source.lastFullReadAt = at
+      return rows
+    } catch {
+      return []
+    }
+  }
+
+  function transcriptPath(sourceBrainRoot, id) {
+    return sourceBrainRoot ? join(sourceBrainRoot, id, TRANSCRIPT) : ''
+  }
+
+  function confinedTranscript(path, sourceBrainRoot) {
+    if (!path || !sourceBrainRoot) return ''
+    try {
+      const root = realpathSync.native(sourceBrainRoot)
       const target = realpathSync.native(path)
       const within = relative(root, target)
       if (within && within !== '..' && !within.startsWith(`..${sep}`) && !isAbsolute(within)) return target
@@ -222,23 +273,27 @@ export function createAgySessionsReader(options = {}) {
     return ''
   }
 
-  function takeRows(rows, skipped) {
+  function takeRows(source, rows, skipped) {
     for (const row of rows) {
-      const id = typeof row?.conversation_id === 'string' ? row.conversation_id : ''
-      if (!CONVERSATION_ID.test(id)) continue
-      const parentId = typeof row.parent_conversation_id === 'string' ? row.parent_conversation_id : ''
-      if (parentId && !CONVERSATION_ID.test(parentId)) continue
+      const rawId = typeof row?.conversation_id === 'string' ? row.conversation_id : ''
+      if (!CONVERSATION_ID.test(rawId)) continue
+      const rawParentId = typeof row.parent_conversation_id === 'string' ? row.parent_conversation_id : ''
+      if (rawParentId && !CONVERSATION_ID.test(rawParentId)) continue
+      const id = scopedId(source, rawId)
+      const parentId = rawParentId ? scopedId(source, rawParentId) : ''
       const agentName = typeof row.agent_name === 'string' ? row.agent_name : ''
       const status = typeof row.status === 'string' ? row.status : ''
       const stamp = typeof row.last_modified_time === 'string' ? row.last_modified_time : ''
       const depth = Number.isFinite(row.nesting_depth) ? row.nesting_depth : parentId ? 1 : 0
       let entry = conversations.get(id)
       if (!entry) {
-        const path = transcriptPath(id)
-        const existing = primed || skipped.has(id) ? '' : confinedTranscript(path)
+        const path = transcriptPath(source.brainRoot, rawId)
+        const existing = primed || skipped.has(rawId) ? '' : confinedTranscript(path, source.brainRoot)
         const offset = existing ? sizeOf(statFile, existing) : 0
         entry = {
           id,
+          rawId,
+          brainRoot: source.brainRoot,
           parentId,
           agentName,
           depth,
@@ -255,7 +310,7 @@ export function createAgySessionsReader(options = {}) {
           openCalls: 0,
           run: null,
           number: 0,
-          skipped: skipped.has(id),
+          skipped: skipped.has(rawId),
           lastModified: stamp,
           changed: true,
         }
@@ -268,7 +323,7 @@ export function createAgySessionsReader(options = {}) {
           if (status !== IDLE_STATUS) entry.ended = false
         }
         if (depth !== entry.depth) entry.depth = depth
-        if (skipped.has(id)) entry.skipped = true
+        if (skipped.has(rawId)) entry.skipped = true
         if (stamp !== '' && stamp !== entry.lastModified) {
           entry.lastModified = stamp
           entry.changed = true
@@ -389,7 +444,7 @@ export function createAgySessionsReader(options = {}) {
       for (const key of PATH_KEYS) {
         const path = absolutePath(parameters[key])
         if (!path) continue
-        if (pathInside(path, brainRoot)) continue
+        if (root.brainRoot && pathInside(path, root.brainRoot)) continue
         root.pathCount += 1
         if (pathInside(path, projectRoot)) root.projectPaths += 1
       }
@@ -404,7 +459,7 @@ export function createAgySessionsReader(options = {}) {
   function countTailPaths(root, stream) {
     const size = stream.offset
     if (size <= 0) return
-    const path = confinedTranscript(stream.path)
+    const path = confinedTranscript(stream.path, root.brainRoot)
     if (!path) return
     const start = Math.max(0, size - LOOKBACK_BYTES)
     let fd
@@ -633,8 +688,8 @@ export function createAgySessionsReader(options = {}) {
     }
   }
 
-  function readStream(stream, onLine) {
-    const path = confinedTranscript(stream.path)
+  function readStream(stream, sourceBrainRoot, onLine) {
+    const path = confinedTranscript(stream.path, sourceBrainRoot)
     if (!path) return false
     let size
     try {
@@ -732,9 +787,9 @@ export function createAgySessionsReader(options = {}) {
     ticking = true
     try {
       const skipped = skippedSessions()
-      takeRows(readRows(), skipped)
+      for (const source of homes) takeRows(source, readRows(source), skipped)
       for (const entry of conversations.values()) {
-        if (skipped.has(entry.id)) entry.skipped = true
+        if (skipped.has(entry.rawId)) entry.skipped = true
       }
       const entries = [...conversations.values()].sort(byDepth)
       if (!primed) lookBack(entries)
@@ -743,7 +798,7 @@ export function createAgySessionsReader(options = {}) {
         const root = rootOf(entry)
         if (!root || root.skipped || root.decision === 'outside') continue
         if (!entry.changed && entry.status === IDLE_STATUS) continue
-        if (readStream(entry.stream, (line) => handleLine(entry, root, line))) {
+        if (readStream(entry.stream, entry.brainRoot, (line) => handleLine(entry, root, line))) {
           if (root.run?.open) root.run.lastGrowth = now()
         }
       }
@@ -766,16 +821,18 @@ export function createAgySessionsReader(options = {}) {
     metaFiles.clear()
     skippedIds.clear()
     metaFolderStamp = null
-    highWater = null
-    lastFullReadAt = null
-    if (db) {
-      try {
-        db.close()
-      } catch {}
-      db = null
+    for (const source of homes) {
+      source.highWater = null
+      source.lastFullReadAt = null
+      if (source.db) {
+        try {
+          source.db.close()
+        } catch {}
+        source.db = null
+      }
+      source.allStmt = null
+      source.sinceStmt = null
     }
-    allStmt = null
-    sinceStmt = null
   }
 
   return {

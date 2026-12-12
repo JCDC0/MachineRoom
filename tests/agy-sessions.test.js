@@ -131,11 +131,15 @@ function projectRead(path) {
   return call
 }
 
-function makeReader({ projectRoot, home, dbPath, runsFolder, frames, now, quietMs, listFolder, statFile }) {
+function makeReader({ projectRoot, home, dbPath, brainRoot, cliHome, cliDbPath, cliBrainRoot, runsFolder, frames, now, quietMs, listFolder, statFile }) {
   const reader = createAgySessionsReader({
     projectRoot,
     home,
     dbPath,
+    brainRoot,
+    cliHome,
+    cliDbPath,
+    cliBrainRoot,
     runsFolder,
     now,
     quietMs,
@@ -1329,5 +1333,173 @@ describe('the Antigravity session reader and its runs', () => {
 
     expect(frames).toEqual([])
     expect(reader.open().size).toBe(0)
+  })
+})
+
+function setupHomeDb(dir) {
+  mkdirSync(dir, { recursive: true })
+  const dbPath = join(dir, 'conversation_summaries.db')
+  const db = new DatabaseSync(dbPath)
+  db.exec(
+    'CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER, last_modified_time datetime, workspace_uris TEXT, status TEXT, source TEXT, project_id TEXT, agent_name TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, not_fully_idle numeric)'
+  )
+  db.close()
+  return dbPath
+}
+
+function writeHomeTranscript(dir, id, items) {
+  const path = join(dir, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, items.map((item) => `${JSON.stringify(item)}\n`).join(''))
+  return path
+}
+
+describe('the Antigravity session reader across app and CLI homes', () => {
+  it('reads a CLI-home conversation on the project from home/.gemini/antigravity-cli', () => {
+    const { projectRoot, home, dbPath } = setup()
+    const cliDir = join(home, '.gemini', 'antigravity-cli')
+    const cliDbPath = setupHomeDb(cliDir)
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, frames })
+    reader.tick()
+
+    const ownEvidence = join(cliDir, 'brain', 'a6c00050', '.system_generated', 'browser_evidence', 'view.png')
+    addConversation(cliDbPath, { id: 'a6c00050' })
+    writeHomeTranscript(cliDir, 'a6c00050', [
+      userInput(0),
+      planner(1, [readCall(ownEvidence)]),
+      planner(2, [projectRead(join(projectRoot, 'src', 'cli.js'))]),
+      generic(3, 'evidence'),
+      generic(4, 'cli words'),
+    ])
+    reader.tick()
+
+    const entry = reader.sessions().get('cli:a6c00050')
+    expect(entry).toMatchObject({ id: 'cli:a6c00050', rawId: 'a6c00050', decision: 'inside', lines: 5 })
+    expect(frames.some((frame) => frame.type === 'heartbeat.run.queued' && frame.payload.session === 'cli:a6c00050')).toBe(true)
+    expect(stepsOf(frames).map((step) => step.conversation_id)).toEqual(['cli:a6c00050', 'cli:a6c00050', 'cli:a6c00050', 'cli:a6c00050'])
+  })
+
+  it('keeps conversations with the same id in both homes under different ids, including with cliHome seam', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const cliHome = join(base, 'custom-cli')
+    const cliDbPath = setupHomeDb(cliHome)
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, cliHome, frames })
+    reader.tick()
+
+    const sharedId = 'a6c00051'
+    addConversation(dbPath, { id: sharedId })
+    addConversation(cliDbPath, { id: sharedId })
+    writeTranscript(home, sharedId, [
+      userInput(0),
+      planner(1, [projectRead(join(projectRoot, 'src', 'app.js'))]),
+      generic(2, 'from app'),
+    ])
+    writeHomeTranscript(cliHome, sharedId, [
+      userInput(0),
+      planner(1, [projectRead(join(projectRoot, 'src', 'cli.js'))]),
+      generic(2, 'from cli'),
+    ])
+    reader.tick()
+
+    expect([...reader.sessions().keys()].sort()).toEqual([sharedId, `cli:${sharedId}`])
+    expect(reader.sessions().get(sharedId)).toMatchObject({ id: sharedId, decision: 'inside', lines: 3 })
+    expect(reader.sessions().get(`cli:${sharedId}`)).toMatchObject({ id: `cli:${sharedId}`, decision: 'inside', lines: 3 })
+    const queued = frames.filter((frame) => frame.type === 'heartbeat.run.queued')
+    expect(queued.map((frame) => frame.payload.session).sort()).toEqual([sharedId, `cli:${sharedId}`])
+    expect(new Set(queued.map((frame) => frame.payload.runId)).size).toBe(2)
+    expect(stepsOf(frames).filter((step) => step.state === 'DONE').map((step) => step.tool_info.output).sort()).toEqual([
+      'from app',
+      'from cli',
+    ])
+  })
+
+  it('skips a CLI-home conversation recorded by run-lane', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const cliDir = join(home, '.gemini', 'antigravity-cli')
+    const cliDbPath = setupHomeDb(cliDir)
+    const runs = join(base, 'runs')
+    mkdirSync(runs, { recursive: true })
+    writeFileSync(join(runs, 'agy-lane.meta.json'), `${JSON.stringify({ lane: 'agy', project: projectRoot, sessionId: 'a6c00052' })}\n`)
+
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, runsFolder: runs, frames })
+    reader.tick()
+
+    addConversation(cliDbPath, { id: 'a6c00052' })
+    writeHomeTranscript(cliDir, 'a6c00052', [
+      userInput(0),
+      planner(1, [projectRead(join(projectRoot, 'src', 'lane.js'))]),
+      generic(2, 'lane words'),
+    ])
+    reader.tick()
+
+    expect(reader.sessions().get('cli:a6c00052').skipped).toBe(true)
+    expect(reader.sessions().get('cli:a6c00052').lines).toBe(0)
+    expect(frames).toEqual([])
+  })
+
+  it('changes nothing when the second home is missing, and reads the CLI home when the app home is missing', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, frames })
+    reader.tick()
+
+    addConversation(dbPath, { id: 'a6c00053' })
+    writeTranscript(home, 'a6c00053', [
+      userInput(0),
+      planner(1, [projectRead(join(projectRoot, 'src', 'math.js'))]),
+      generic(2, 'app only'),
+    ])
+    reader.tick()
+
+    expect([...reader.sessions().keys()]).toEqual(['a6c00053'])
+    expect(stepsOf(frames).find((step) => step.state === 'DONE').tool_info.output).toBe('app only')
+
+    const cliOnlyHome = join(base, 'cli-only')
+    const cliDir = join(cliOnlyHome, '.gemini', 'antigravity-cli')
+    const cliDbPath = setupHomeDb(cliDir)
+    const cliFrames = []
+    const cliReader = makeReader({ projectRoot, home: cliOnlyHome, frames: cliFrames })
+    cliReader.tick()
+
+    addConversation(cliDbPath, { id: 'a6c00054' })
+    writeHomeTranscript(cliDir, 'a6c00054', [
+      userInput(0),
+      planner(1, [projectRead(join(projectRoot, 'src', 'cli.js'))]),
+      generic(2, 'cli only'),
+    ])
+    cliReader.tick()
+
+    expect([...cliReader.sessions().keys()]).toEqual(['cli:a6c00054'])
+    expect(stepsOf(cliFrames).find((step) => step.state === 'DONE').tool_info.output).toBe('cli only')
+  })
+
+  it('supports cliDbPath and cliBrainRoot seams and keeps a CLI child tree separated from app home', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const cliDbDir = join(base, 'cli-db-dir')
+    const cliBrainRoot = join(base, 'cli-brain-dir')
+    const cliDbPath = setupHomeDb(cliDbDir)
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, cliDbPath, cliBrainRoot, frames })
+    reader.tick()
+
+    addConversation(cliDbPath, { id: 'a6c00055' })
+    addConversation(cliDbPath, { id: 'a6c00056', parent: 'a6c00055', agent: 'cli-worker', depth: 1 })
+    const topPath = join(cliBrainRoot, 'a6c00055', '.system_generated', 'logs', 'transcript.jsonl')
+    const childPath = join(cliBrainRoot, 'a6c00056', '.system_generated', 'logs', 'transcript.jsonl')
+    mkdirSync(dirname(topPath), { recursive: true })
+    mkdirSync(dirname(childPath), { recursive: true })
+    writeFileSync(topPath, `${JSON.stringify(userInput(0))}\n${JSON.stringify(planner(1, [projectRead(join(projectRoot, 'src', 'top.js'))]))}\n`)
+    writeFileSync(childPath, `${JSON.stringify(planner(1, [projectRead(join(projectRoot, 'src', 'child.js'))]))}\n${JSON.stringify(generic(2, 'child ok'))}\n`)
+    reader.tick()
+
+    expect(reader.sessions().get('cli:a6c00055')).toMatchObject({ id: 'cli:a6c00055', decision: 'inside', lines: 2 })
+    expect(reader.sessions().get('cli:a6c00056')).toMatchObject({ id: 'cli:a6c00056', parentId: 'cli:a6c00055', lines: 2 })
+    const childDone = stepsOf(frames).find((step) => step.conversation_id === 'cli:a6c00056' && step.state === 'DONE')
+    expect(childDone.root_conversation_id).toBe('cli:a6c00055')
+    expect(childDone.name).toBe('cli-worker')
+    expect(childDone.tool_info.output).toBe('child ok')
   })
 })
