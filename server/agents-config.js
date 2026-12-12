@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { BYPASS_PROBLEM, isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { clearHarnessChecks, harnessStatus, HARNESS_OFF_PROBLEM, readHarnessSettings, updateHarnessSettings } from './harness-settings.js'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -65,6 +66,8 @@ function laneNotFoundProblem(lane) {
 
 const VARIABLE = /%([A-Za-z_][A-Za-z0-9_]*)%/g
 const CODEX_VERSION_FOLDER = /^[0-9a-f]{16}$/i
+const CODEX_PACKAGE_FOLDER = /^OpenAI\.Codex_(\d+(?:\.\d+)*)_[^_\\/]+__[^_\\/]+$/i
+const WINDOWS_PACKAGE_REG_KEY = 'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages'
 
 function expand(bin, env) {
   let missing = ''
@@ -87,6 +90,157 @@ function isProgram(path) {
   }
 }
 
+function envValue(env, ...names) {
+  if (!env || typeof env !== 'object') return ''
+  for (const name of names) {
+    const value = env[name]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  return ''
+}
+
+function isInsideFolder(parentReal, childReal) {
+  const inside = relative(parentReal, childReal)
+  return Boolean(inside) && !isAbsolute(inside) && !inside.split(/[\\/]+/).includes('..')
+}
+
+function readCodexCandidate(folderDir, programParts, parentReal, { statFile, lstatFile, realPath }) {
+  const program = join(folderDir, ...programParts)
+  try {
+    const folderStat = lstatFile(folderDir)
+    if (folderStat.isSymbolicLink() || !folderStat.isDirectory()) return null
+    const resolvedFolder = realPath(folderDir)
+    if (parentReal && !isInsideFolder(parentReal, resolvedFolder)) return null
+    const linkStat = lstatFile(program)
+    if (linkStat.isSymbolicLink() || !linkStat.isFile()) return null
+    const resolvedProgram = realPath(program)
+    if (!isInsideFolder(resolvedFolder, resolvedProgram)) return null
+    const file = statFile === statSync ? linkStat : statFile(program)
+    const modified = Number(file.mtimeMs)
+    if (!file.isFile() || !Number.isFinite(modified)) return null
+    return { program, modified }
+  } catch {
+    return null
+  }
+}
+
+function comparePackageVersions(a, b) {
+  const left = a.split('.').map(Number)
+  const right = b.split('.').map(Number)
+  const length = Math.max(left.length, right.length)
+  for (let index = 0; index < length; index += 1) {
+    const diff = (left[index] ?? 0) - (right[index] ?? 0)
+    if (diff !== 0) return diff
+  }
+  return 0
+}
+
+function packagedCodexNamesFromRegistry(env) {
+  const systemRoot = envValue(env, 'SystemRoot', 'SYSTEMROOT') || process.env.SystemRoot || 'C:\\Windows'
+  const regExe = join(systemRoot, 'System32', 'reg.exe')
+  try {
+    const output = execFileSync(regExe, ['query', WINDOWS_PACKAGE_REG_KEY, '/f', 'OpenAI.Codex_', '/k'], {
+      encoding: 'utf8',
+      timeout: 2000,
+      windowsHide: true,
+    })
+    const names = []
+    for (const rawLine of String(output ?? '').split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line.startsWith('HKEY_')) continue
+      const slash = line.lastIndexOf('\\')
+      if (slash === -1) continue
+      const name = line.slice(slash + 1)
+      if (CODEX_PACKAGE_FOLDER.test(name)) names.push(name)
+    }
+    return names
+  } catch {
+    return []
+  }
+}
+
+function newestBinProgram(env, deps) {
+  if (typeof env?.LOCALAPPDATA !== 'string' || env.LOCALAPPDATA === '') return null
+  const binDir = join(env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin')
+  let folders
+  let realBinDir
+  try {
+    const binStat = deps.lstatFile(binDir)
+    if (binStat.isSymbolicLink() || !binStat.isDirectory()) return null
+    folders = deps.listDir(binDir)
+    realBinDir = deps.realPath(binDir)
+  } catch {
+    return null
+  }
+  if (!Array.isArray(folders)) return null
+  let newest = null
+  for (const folder of folders) {
+    if (typeof folder !== 'string' || !CODEX_VERSION_FOLDER.test(folder)) continue
+    const candidate = readCodexCandidate(join(binDir, folder), ['codex.exe'], realBinDir, deps)
+    if (candidate && (!newest || candidate.modified > newest.modified)) newest = candidate
+  }
+  return newest
+}
+
+function newestPackageProgram(env, deps) {
+  let best = null
+  const programFiles = envValue(env, 'ProgramFiles', 'PROGRAMFILES', 'ProgramW6432')
+  if (programFiles) {
+    const windowsAppsDir = join(programFiles, 'WindowsApps')
+    let appsStat = null
+    try {
+      appsStat = deps.lstatFile(windowsAppsDir)
+    } catch {
+      appsStat = null
+    }
+    if (appsStat && !appsStat.isSymbolicLink() && appsStat.isDirectory()) {
+      let realWindowsApps = null
+      try {
+        realWindowsApps = deps.realPath(windowsAppsDir)
+      } catch {
+        realWindowsApps = null
+      }
+      let entries = null
+      try {
+        entries = deps.listDir(windowsAppsDir)
+      } catch {
+        entries = deps.listDir === readdirSync && process.platform === 'win32'
+          ? packagedCodexNamesFromRegistry(env)
+          : null
+      }
+      if (Array.isArray(entries)) {
+        const packages = []
+        for (const folder of entries) {
+          if (typeof folder !== 'string') continue
+          const match = CODEX_PACKAGE_FOLDER.exec(folder)
+          if (match) packages.push({ folder, version: match[1] })
+        }
+        packages.sort((a, b) => comparePackageVersions(b.version, a.version))
+        for (const entry of packages) {
+          if (best && comparePackageVersions(entry.version, best.version) < 0) break
+          const candidate = readCodexCandidate(
+            join(windowsAppsDir, entry.folder),
+            ['app', 'resources', 'codex.exe'],
+            realWindowsApps,
+            deps,
+          )
+          if (candidate && (!best || candidate.modified > best.modified)) {
+            best = { ...candidate, version: entry.version }
+          }
+        }
+      }
+    }
+  }
+  const appDir = envValue(env, 'CODEX_APP_DIR')
+  if (appDir) {
+    const envCandidate = readCodexCandidate(appDir, ['app', 'resources', 'codex.exe'], null, deps)
+    if (envCandidate && (!best || envCandidate.modified >= best.modified)) {
+      best = { ...envCandidate, version: best?.version ?? '' }
+    }
+  }
+  return best ? { program: best.program, modified: best.modified } : null
+}
+
 export function codexAppProgram({
   env = process.env,
   platform = process.platform,
@@ -95,40 +249,13 @@ export function codexAppProgram({
   lstatFile = lstatSync,
   realPath = realpathSync.native,
 } = {}) {
-  if (platform !== 'win32' || typeof env?.LOCALAPPDATA !== 'string' || env.LOCALAPPDATA === '') return null
-  const binDir = join(env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin')
-  let folders
-  let realBinDir
-  try {
-    const binStat = lstatFile(binDir)
-    if (binStat.isSymbolicLink() || !binStat.isDirectory()) return null
-    folders = listDir(binDir)
-    realBinDir = realPath(binDir)
-  } catch {
-    return null
-  }
-  if (!Array.isArray(folders)) return null
-  let newest = null
-  for (const folder of folders) {
-    if (typeof folder !== 'string') continue
-    if (!CODEX_VERSION_FOLDER.test(folder)) continue
-    const folderDir = join(binDir, folder)
-    const program = join(folderDir, 'codex.exe')
-    try {
-      const folderStat = lstatFile(folderDir)
-      if (folderStat.isSymbolicLink() || !folderStat.isDirectory()) continue
-      const linkStat = lstatFile(program)
-      if (linkStat.isSymbolicLink() || !linkStat.isFile()) continue
-      const resolvedProgram = realPath(program)
-      const inside = relative(realBinDir, resolvedProgram)
-      if (!inside || isAbsolute(inside) || inside.split(/[\\/]+/).includes('..')) continue
-      const file = statFile === statSync ? linkStat : statFile(program)
-      const modified = Number(file.mtimeMs)
-      if (!file.isFile() || !Number.isFinite(modified)) continue
-      if (!newest || modified > newest.modified) newest = { program, modified }
-    } catch {}
-  }
-  return newest?.program ?? null
+  if (platform !== 'win32') return null
+  const deps = { listDir, statFile, lstatFile, realPath }
+  const binCandidate = newestBinProgram(env, deps)
+  const packageCandidate = newestPackageProgram(env, deps)
+  if (!packageCandidate) return binCandidate?.program ?? null
+  if (!binCandidate) return packageCandidate.program
+  return packageCandidate.modified >= binCandidate.modified ? packageCandidate.program : binCandidate.program
 }
 
 export function codexProgramFor(harness, bin, { env = process.env, platform = process.platform } = {}) {
