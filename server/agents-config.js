@@ -1,3 +1,4 @@
+import { BYPASS_PROBLEM, isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { clearHarnessChecks, harnessStatus, HARNESS_OFF_PROBLEM, readHarnessSettings, updateHarnessSettings } from './harness-settings.js'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
@@ -7,7 +8,7 @@ import { MODELS, modelsFor } from './models.js'
 import { programPath } from './programPath.js'
 import { readLanes, runsFolder } from './lanes-source.js'
 import { cachedRunRecords } from './runs.js'
-import { defaultMode, laneModesFor } from '../src/control/modes.js'
+import { defaultMode, laneModesFor, legacyMode } from '../src/control/modes.js'
 import { harnessByKey } from '../src/harnesses/index.js'
 import { harnessUnavailableProblem, modelUnavailableProblem } from './model-list.js'
 import { machineroomModels, modelAllowed, readHarnessModelsCache } from './harness-models.js'
@@ -40,9 +41,6 @@ export const HARNESS_EFFORTS = {
   copilot: ['low', 'medium', 'high', 'xhigh', 'max'],
 }
 
-export const ORIGIN_CREATE_PROBLEM = 'A request to create a lane needs a page Origin.'
-const ORIGIN_UPDATE_PROBLEM = 'A request to update a lane needs a page Origin.'
-const ORIGIN_DELETE_PROBLEM = 'A request to delete a lane needs a page Origin.'
 export const CONFIRM_CREATE_PROBLEM = 'Confirm creating the lane first.'
 const CONFIRM_UPDATE_PROBLEM = 'Confirm updating the lane first.'
 const CONFIRM_DELETE_PROBLEM = 'Confirm deleting the lane first.'
@@ -490,6 +488,10 @@ export function createAgentLane(body, {
   }
 
   const harness = typeof body?.harness === 'string' ? body.harness.trim() : ''
+  const mode = body?.mode ?? ''
+  if (!actor.owner && (mode || legacyMode(harness)) === 'bypass') {
+    return { ok: false, status: 403, error: BYPASS_PROBLEM }
+  }
   const baseLanes = typeof lanes === 'function' ? lanes() : (lanes ?? {})
   const runs = runsDir ?? runsFolder()
   const endpoints = readEndpoints(runs)
@@ -518,7 +520,6 @@ export function createAgentLane(body, {
     return { ok: false, status: 400, error: modelUnavailableProblem(body?.model, harness) }
   }
 
-  const mode = body?.mode ?? ''
   if (mode !== '' && (typeof mode !== 'string' || !(mode === 'choice' ? defaultMode(harness) !== null : laneModesFor(harness).some((item) => item.id === mode)))) {
     return { ok: false, status: 400, error: `The mode ${mode} is not available for ${harness}.` }
   }
@@ -601,7 +602,7 @@ export function createAgentsConfigApi(options = {}) {
   async function handle(req, res, url) {
     const path = url.pathname
     const method = req.method ?? 'GET'
-    const page = Boolean(req.headers.origin)
+    const page = isOwnerRequest(req, options.resolveOwner)
 
     if (path === '/api/harnesses') {
       if (method !== 'GET') {
@@ -616,7 +617,7 @@ export function createAgentsConfigApi(options = {}) {
 
     if (path === '/api/harnesses/check' || path === '/api/harnesses/settings') {
       if (method !== 'POST') { sendJson(req, res, 405, { error: 'Method not allowed.' }); return true }
-      if (!page) { sendJson(req, res, 403, { error: ORIGIN_CREATE_PROBLEM }); return true }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) { sendJson(req, res, 400, { error: 'Confirm the harness change first.' }); return true }
@@ -633,7 +634,7 @@ export function createAgentsConfigApi(options = {}) {
     const probeMatch = /^\/api\/harnesses\/([a-z0-9_-]+)\/probe$/.exec(path)
     if (probeMatch) {
       if (method !== 'POST') { sendJson(req, res, 405, { error: 'Method not allowed.' }); return true }
-      if (!page) { sendJson(req, res, 403, { error: ORIGIN_CREATE_PROBLEM }); return true }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) { sendJson(req, res, 400, { error: 'Confirm the connection test first.' }); return true }
@@ -670,11 +671,8 @@ export function createAgentsConfigApi(options = {}) {
         return true
       }
       const seatOptions = { projectRoot, runsFolder: runsDir, lanesConfig: getBaseLanes, activeLanes }
-      const actor = seatActor(req, sendJson)
-      if (!actor) {
-        sendJson(req, res, 403, { error: ORIGIN_CREATE_PROBLEM })
-        return true
-      }
+      const actor = seatActor(req, sendJson, page)
+      if (!actor) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
 
@@ -726,10 +724,7 @@ export function createAgentsConfigApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_UPDATE_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const key = updateMatch[1]
       const body = await readJsonBody(req, res)
       if (body === null) return true
@@ -853,10 +848,7 @@ export function createAgentsConfigApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_DELETE_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const key = deleteMatch[1]
       if (key === 'orchestrator') {
         sendJson(req, res, 400, { error: LANES_JSON_DELETE_PROBLEM })

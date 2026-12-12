@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { EventEmitter } from 'node:events'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -29,7 +30,7 @@ async function start() {
   mkdirSync(runs)
   writeActiveLanes(activeLanesFileFor(base, runs), ['codex', 'claude'])
   const child = new EventEmitter()
-  const bridge = createBridge({ projectRoot: base, port: 0, env: {}, lanesSource: { folder: runs, lanes, pollMs: 20, quietMs: 60000 }, orchestratorHarnessAvailable: () => true, orchestratorSpawn: () => child })
+  const bridge = createBridge({ ...ownerPairing, projectRoot: base, port: 0, env: {}, lanesSource: { folder: runs, lanes, pollMs: 20, quietMs: 60000 }, orchestratorHarnessAvailable: () => true, orchestratorSpawn: () => child })
   const { url } = await bridge.start()
   const rig = { base, bridge, url, child }
   rigs.push(rig)
@@ -37,8 +38,8 @@ async function start() {
   return rig
 }
 
-function post(rig, path, body) {
-  return getJson(rig.url + '/api/orchestrator/' + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' }, body: JSON.stringify({ id: 'sub', confirmed: true, ...body }) })
+async function post(rig, path, body) {
+  return getJson(rig.url + '/api/orchestrator/' + path, { method: 'POST', headers: { 'content-type': 'application/json', ...await ownerHeadersFor(rig.url) }, body: JSON.stringify({ id: 'sub', confirmed: true, ...body }) })
 }
 
 function save(rig, entry) {

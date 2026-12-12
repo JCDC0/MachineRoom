@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -12,7 +13,6 @@ import {
   CONFIRM_APPROVAL_PROBLEM,
   NO_APPROVAL_PROBLEM,
   NO_TOKEN_PROBLEM,
-  OWNER_ANSWER_PROBLEM,
   PAGE_APPROVAL_PROBLEM,
   createOrchestrators,
 } from '../server/orchestrators.js'
@@ -45,6 +45,7 @@ function makeRegistry({ approvalTimeoutMs } = {}) {
   mkdirSync(project, { recursive: true })
   const notices = []
   const registry = createOrchestrators({
+    resolveOwner: fakeResolveOwner,
     projectRoot: project,
     runsFolder: runs,
     lanes: LANES,
@@ -61,11 +62,11 @@ function makeRegistry({ approvalTimeoutMs } = {}) {
   return { registry, notices }
 }
 
-function call(registry, { method = 'POST', path, origin = '', token = '', body = {} }) {
+function call(registry, { method = 'POST', path, owner = false, token = '', body = {} }) {
   const req = {
     method,
     headers: {
-      ...(origin ? { origin } : {}),
+      ...(owner ? fakeOwnerHeaders : {}),
       ...(token ? { 'x-machineroom-orchestrator': token } : {}),
     },
     body,
@@ -87,7 +88,7 @@ function approvalIdOf(registry) {
 }
 
 describe('orchestrator approvals', () => {
-  it('takes an approval only from a no-Origin request with the orchestrator token', async () => {
+  it('takes an approval only from a request with the orchestrator token', async () => {
     const { registry } = makeRegistry()
     const token = registry.token('orchestrator')
 
@@ -101,8 +102,7 @@ describe('orchestrator approvals', () => {
 
     const page = call(registry, {
       path: '/api/orchestrator/approvals',
-      origin: 'http://localhost:5173',
-      token,
+      owner: true,
       body: { tool: 'Bash' },
     })
     await page.done
@@ -140,7 +140,7 @@ describe('orchestrator approvals', () => {
     const approvalId = answer.approvals[0].approvalId
     const answered = call(registry, {
       path: `/api/orchestrator/approvals/${approvalId}`,
-      origin: 'http://localhost:5173',
+      owner: true,
       body: { id: 'orchestrator', allow: true, confirmed: true },
     })
     await answered.done
@@ -166,16 +166,16 @@ describe('orchestrator approvals', () => {
     await waitFor(() => approvalIdOf(registry), { what: 'the approval to wait' })
     const approvalId = approvalIdOf(registry)
 
-    const noOrigin = call(registry, {
+    const noOwner = call(registry, {
       path: `/api/orchestrator/approvals/${approvalId}`,
       body: { id: 'orchestrator', allow: true, confirmed: true },
     })
-    await noOrigin.done
-    expect(noOrigin.res.sent).toEqual({ status: 403, body: { error: OWNER_ANSWER_PROBLEM } })
+    await noOwner.done
+    expect(noOwner.res.sent).toEqual({ status: 401, body: ownerRefusal })
 
     const unconfirmed = call(registry, {
       path: `/api/orchestrator/approvals/${approvalId}`,
-      origin: 'http://localhost:5173',
+      owner: true,
       body: { id: 'orchestrator', allow: true },
     })
     await unconfirmed.done
@@ -183,7 +183,7 @@ describe('orchestrator approvals', () => {
 
     const noAllow = call(registry, {
       path: `/api/orchestrator/approvals/${approvalId}`,
-      origin: 'http://localhost:5173',
+      owner: true,
       body: { id: 'orchestrator', allow: 'yes', confirmed: true },
     })
     await noAllow.done
@@ -191,7 +191,7 @@ describe('orchestrator approvals', () => {
 
     const missing = call(registry, {
       path: '/api/orchestrator/approvals/missing',
-      origin: 'http://localhost:5173',
+      owner: true,
       body: { id: 'orchestrator', allow: true, confirmed: true },
     })
     await missing.done
@@ -199,7 +199,7 @@ describe('orchestrator approvals', () => {
 
     const denied = call(registry, {
       path: `/api/orchestrator/approvals/${approvalId}`,
-      origin: 'http://localhost:5173',
+      owner: true,
       body: { id: 'orchestrator', allow: false, confirmed: true },
     })
     await denied.done
@@ -219,7 +219,7 @@ describe('orchestrator approvals', () => {
     await waitFor(() => approvalIdOf(stopped.registry), { what: 'the approval to stop' })
     const stoppedCall = call(stopped.registry, {
       path: '/api/orchestrator/stop',
-      origin: 'http://localhost:5173',
+      owner: true,
       body: { id: 'orchestrator', confirmed: true },
     })
     await stoppedCall.done
@@ -252,12 +252,12 @@ describe('orchestrator approvals', () => {
   })
 
   it('keeps the request open over the real bridge and lists it on both answers', async () => {
-    const started = await startLaneBridge()
+    const started = await startLaneBridge({ bridge: ownerPairing })
     cleanups.push(() => started.stop())
     const token = started.bridge.orchestrators().token('orchestrator')
     const held = fetch(`${started.url}/api/orchestrator/approvals`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'X-MachineRoom-Orchestrator': token },
+      headers: { 'content-type': 'application/json', origin: started.url, 'X-MachineRoom-Orchestrator': token },
       body: JSON.stringify({ id: 'orchestrator', tool: 'Bash', input: { command: 'echo hi' } }),
     })
     const listed = await waitFor(
@@ -272,7 +272,7 @@ describe('orchestrator approvals', () => {
     const approvalId = listed.approvals[0].approvalId
     const answered = await getJson(`${started.url}/api/orchestrator/approvals/${approvalId}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: started.url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(started.url) },
       body: JSON.stringify({ id: 'orchestrator', allow: true, confirmed: true }),
     })
     expect(answered.status).toBe(200)

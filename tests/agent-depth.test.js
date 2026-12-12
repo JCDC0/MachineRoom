@@ -90,11 +90,10 @@ async function startBridge({ withLanes = false } = {}) {
 }
 
 async function request(url, { method = 'GET', owner = true, token = '', body = null } = {}) {
-  const target = new URL(url)
   const headers = {}
-  if (target.pathname !== '/api/agent-depth' || token) headers.Origin = target.origin
-  if (target.pathname === '/api/agent-depth' && owner && !token && method === 'POST') {
-    Object.assign(headers, await pairOwner(target.origin))
+  if (token) headers.Origin = new URL(url).origin
+  if (owner && !token && method === 'POST') {
+    Object.assign(headers, await pairOwner(url))
   }
   if (token) headers['X-MachineRoom-Orchestrator'] = token
   if (body !== null) headers['Content-Type'] = 'application/json'

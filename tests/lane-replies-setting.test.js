@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -40,6 +41,7 @@ afterEach(async () => {
 
 function api(folder) {
   const instance = createAgentsConfigApi({
+    resolveOwner: fakeResolveOwner,
     runsFolder: folder,
     lanes: {},
     env: { PATH: '' },
@@ -49,9 +51,9 @@ function api(folder) {
       res.body = body
     },
   })
-  return async (path, body, origin = 'http://localhost') => {
+  return async (path, body, headers = fakeOwnerHeaders) => {
     const res = {}
-    await instance.handle({ method: body ? 'POST' : 'GET', headers: origin ? { origin } : {}, body }, res, new URL(path, 'http://localhost'))
+    await instance.handle({ method: body ? 'POST' : 'GET', headers, body }, res, new URL(path, 'http://localhost'))
     return res
   }
 }
@@ -445,7 +447,7 @@ describe('the reply choice in harness settings', () => {
     expect(listed.every((row) => row.laneReplies === 'interrupt')).toBe(true)
 
     expect((await request('/api/harnesses/settings', { confirmed: true, laneReplies: 'sometimes' })).status).toBe(400)
-    expect((await request('/api/harnesses/settings', { confirmed: true, laneReplies: 'interrupt' }, '')).status).toBe(403)
+    expect((await request('/api/harnesses/settings', { confirmed: true, laneReplies: 'interrupt' }, {})).status).toBe(401)
   })
 
   it('passes the saved choice to a lane run the bridge starts', async () => {
@@ -464,6 +466,7 @@ describe('the reply choice in harness settings', () => {
     let body = null
     let answer = null
     const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: root,
       lanesFile,
       runsFolder: runs,
@@ -488,7 +491,7 @@ describe('the reply choice in harness settings', () => {
     const readResult = () => JSON.parse(readFileSync(out, 'utf8'))
 
     body = { lane: 'coder', task: 'Work', confirmed: true }
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://localhost/api/control/runs'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://localhost/api/control/runs'))
     expect(answer.status).toBe(202)
     const saved = await waitFor(() => {
       try {

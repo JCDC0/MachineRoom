@@ -244,13 +244,13 @@ describe('teams routes and validation', () => {
 
     await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ lanes: ['opencode'], confirmed: true }),
     })
 
     await getJson(`${url}/api/family/label`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ id: 'opencode', label: 'Coder One', confirmed: true }),
     })
 
@@ -272,7 +272,7 @@ describe('teams routes and validation', () => {
 
     await getJson(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ lanes: ['opencode', 'claude'], confirmed: true }),
     })
 

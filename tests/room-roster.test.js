@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -287,6 +288,7 @@ it('uses the family session IDs to seat a lane starter after bridge history trim
   let emit
   const started = await startLaneBridge({
     bridge: {
+      ...ownerPairing,
       sessionsSource: { readers: [(shared) => {
         emit = shared.emit
         return { agent: session, tick() {} }
@@ -315,7 +317,7 @@ it('uses the family session IDs to seat a lane starter after bridge history trim
     async function choose(top) {
       const result = await getJson(`${url}/api/family/top`, {
         method: 'POST',
-        headers: { Origin: url, 'Content-Type': 'application/json' },
+        headers: { ...await ownerHeadersFor(url), 'Content-Type': 'application/json' },
         body: JSON.stringify({ top, confirmed: true }),
       })
       expect(result.status).toBe(200)

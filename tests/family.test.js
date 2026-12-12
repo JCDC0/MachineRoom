@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerHeadersFor, ownerPairing, ownerRefusal } from './helpers/owner.js'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,13 +11,6 @@ import {
   KEY_NAME_PROBLEM,
   KEY_VALUE_PROBLEM,
   LABEL_LENGTH_PROBLEM,
-  ORIGIN_APPROVE_PROBLEM,
-  ORIGIN_DECLINE_PROBLEM,
-  ORIGIN_DELETE_KEY_PROBLEM,
-  ORIGIN_KEY_PROBLEM,
-  ORIGIN_LABEL_PROBLEM,
-  ORIGIN_SEATS_PROBLEM,
-  ORIGIN_TOP_PROBLEM,
   SEATS_SHAPE_PROBLEM,
   buildFamilyNodes,
   createFamilyApi,
@@ -34,7 +28,6 @@ import { readAgentsConfig } from '../server/agents-config.js'
 import { projectLanesFileFor } from '../server/active-lanes.js'
 import { createBridge } from '../server/index.js'
 import { saveEndpoints } from '../server/endpoints.js'
-import { NO_TOKEN_PROBLEM } from '../server/orchestrators.js'
 import { readSeats, seatCheck, seatsFileFor } from '../server/seats.js'
 import { createClient } from '../src/control/client.js'
 import { createMockClient } from '../src/control/mock.js'
@@ -102,6 +95,7 @@ async function startBridge({
   writeFileSync(promptFile, 'PROMPT')
 
   const bridge = createBridge({
+    ...ownerPairing,
     port: 0,
     projectRoot,
     runsFolder,
@@ -125,9 +119,9 @@ async function startBridge({
   return { bridge, url, projectRoot, runsFolder, lanesFile }
 }
 
-async function request(url, { method = 'GET', origin = 'http://localhost:5173', token = '', body = null } = {}) {
+async function request(url, { method = 'GET', owner = true, token = '', body = null } = {}) {
   const headers = {}
-  if (origin) headers.Origin = origin
+  if (owner && !token && method === 'POST') Object.assign(headers, await ownerHeadersFor(url))
   if (token) headers['X-MachineRoom-Orchestrator'] = token
   if (body !== null) headers['Content-Type'] = 'application/json'
 
@@ -306,23 +300,23 @@ describe('buildFamilyNodes pure helper', () => {
 describe('GET /api/family and POST /api/family/label', () => {
   it('answers nodes, keys and proposals in family response', async () => {
     const { url } = await startBridge()
-    const res = await request(`${url}/api/family`, { origin: '' })
+    const res = await request(`${url}/api/family`, { owner: false })
     expect(res.status).toBe(200)
     expect(Array.isArray(res.body.nodes)).toBe(true)
     expect(Array.isArray(res.body.keys)).toBe(true)
     expect(Array.isArray(res.body.proposals)).toBe(true)
   })
 
-  it('sets agent label with confirmed write and page Origin', async () => {
+  it('sets agent label with confirmed owner write', async () => {
     const { url, projectRoot, runsFolder } = await startBridge()
 
-    const noOrigin = await request(`${url}/api/family/label`, {
+    const withoutOwner = await request(`${url}/api/family/label`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       body: { id: 'opencode', label: 'Backend Agent', confirmed: true },
     })
-    expect(noOrigin.status).toBe(403)
-    expect(noOrigin.body.error).toBe(ORIGIN_LABEL_PROBLEM)
+    expect(withoutOwner.status).toBe(401)
+    expect(withoutOwner.body).toEqual(ownerRefusal)
 
     const unconfirmed = await request(`${url}/api/family/label`, {
       method: 'POST',
@@ -348,7 +342,7 @@ describe('GET /api/family and POST /api/family/label', () => {
     const saved = readLabels(labelsFileFor(projectRoot, runsFolder))
     expect(saved.opencode).toBe('Backend Agent')
 
-    const family = await request(`${url}/api/family`, { origin: '' })
+    const family = await request(`${url}/api/family`, { owner: false })
     const opencode = family.body.nodes.find((n) => n.id === 'opencode')
     expect(opencode.label).toBe('Backend Agent')
   })
@@ -357,7 +351,7 @@ describe('GET /api/family and POST /api/family/label', () => {
 describe('ring seats in GET /api/family and POST /api/family/seats', () => {
   it('answers one seats row per ring up to the subagent depth', async () => {
     const { url } = await startBridge()
-    const res = await request(`${url}/api/family`, { origin: '' })
+    const res = await request(`${url}/api/family`, { owner: false })
     expect(res.status).toBe(200)
     expect(res.body.seats.map((row) => row.ring)).toEqual([0, 1])
     expect(res.body.seats.every((row) => row.limit === null)).toBe(true)
@@ -375,7 +369,7 @@ describe('ring seats in GET /api/family and POST /api/family/seats', () => {
     expect(ok.body.seats.map((row) => [row.ring, row.limit])).toEqual([[0, 2], [1, null]])
     expect(readSeats(seatsFileFor(projectRoot, runsFolder)).rings).toEqual([2, null])
 
-    const rest = await request(`${url}/api/family`, { origin: '' })
+    const rest = await request(`${url}/api/family`, { owner: false })
     expect(rest.body.seats.map((row) => row.limit)).toEqual([2, null])
   })
 
@@ -383,13 +377,12 @@ describe('ring seats in GET /api/family and POST /api/family/seats', () => {
     const { url } = await startBridge()
     const ticket = await request(`${url}/api/family/seats`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       token: 'a-lane-ticket',
       body: { rings: [1], confirmed: true },
     })
-    expect(ticket.status).toBe(403)
-    expect(ticket.body.error).toBe(ORIGIN_SEATS_PROBLEM)
-    expect(ticket.body.error).toBe('A request to set the seats needs a page Origin.')
+    expect(ticket.status).toBe(401)
+    expect(ticket.body).toEqual(ownerRefusal)
 
     const unconfirmed = await request(`${url}/api/family/seats`, {
       method: 'POST',
@@ -469,7 +462,7 @@ describe('sub orchestrator labels and the ladder round trip', () => {
     expect(rename.status).toBe(200)
     expect(rename.body).toEqual({ ok: true, id: 'frontend', label: 'Interface Lead' })
 
-    const family = await request(`${url}/api/family`, { origin: '' })
+    const family = await request(`${url}/api/family`, { owner: false })
     const sub = family.body.nodes.find((node) => node.id === 'frontend')
     expect(sub).toMatchObject({ kind: 'sub', label: 'Interface Lead', custom: true, parent: 'orchestrator' })
     expect(family.body.nodes.find((node) => node.id === 'orchestrator').children).toContain('frontend')
@@ -479,7 +472,7 @@ describe('sub orchestrator labels and the ladder round trip', () => {
     const { url, bridge } = await startBridge()
     setLadder(bridge.orchestrators(), [FRONTEND])
 
-    const family = await request(`${url}/api/family`, { origin: '' })
+    const family = await request(`${url}/api/family`, { owner: false })
     const sub = family.body.nodes.find((node) => node.id === 'frontend')
     expect(sub.kind).toBe('sub')
     expect(sub.children).toEqual(['opencode', 'opencode2'])
@@ -498,7 +491,7 @@ describe('sub orchestrator labels and the ladder round trip', () => {
     setLadder(orchs, [FRONTEND])
     setLadder(orchs, [])
 
-    const family = await request(`${url}/api/family`, { origin: '' })
+    const family = await request(`${url}/api/family`, { owner: false })
     expect(family.body.nodes.some((node) => node.id === 'frontend')).toBe(false)
 
     const root = family.body.nodes.find((node) => node.id === 'orchestrator')
@@ -509,16 +502,16 @@ describe('sub orchestrator labels and the ladder round trip', () => {
 })
 
 describe('Key slots: /api/keys, /api/keys/NAME/delete and readKey', () => {
-  it('rejects writing key without page Origin or confirmation', async () => {
+  it('rejects writing key without owner credentials or confirmation', async () => {
     const { url } = await startBridge()
 
-    const noOrigin = await request(`${url}/api/keys`, {
+    const withoutOwner = await request(`${url}/api/keys`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       body: { name: 'ANTHROPIC_KEY', value: 'secret-123', confirmed: true },
     })
-    expect(noOrigin.status).toBe(403)
-    expect(noOrigin.body.error).toBe(ORIGIN_KEY_PROBLEM)
+    expect(withoutOwner.status).toBe(401)
+    expect(withoutOwner.body).toEqual(ownerRefusal)
 
     const unconfirmed = await request(`${url}/api/keys`, {
       method: 'POST',
@@ -571,25 +564,25 @@ describe('Key slots: /api/keys, /api/keys/NAME/delete and readKey', () => {
       expect(stats.mode & 0o777).toBe(0o600)
     }
 
-    const listRes = await request(`${url}/api/keys`, { origin: '' })
+    const listRes = await request(`${url}/api/keys`, { owner: false })
     expect(listRes.status).toBe(200)
     expect(listRes.body).toEqual([{ name: 'OPENAI_KEY' }])
     expect(JSON.stringify(listRes.body)).not.toContain(secretValue)
 
-    const familyRes = await request(`${url}/api/family`, { origin: '' })
+    const familyRes = await request(`${url}/api/family`, { owner: false })
     expect(familyRes.body.keys).toEqual([{ name: 'OPENAI_KEY' }])
     expect(JSON.stringify(familyRes.body)).not.toContain(secretValue)
 
     expect(readKey(runsFolder, 'OPENAI_KEY')).toBe(secretValue)
     expect(readKey(runsFolder, 'NO_SUCH_KEY')).toBeNull()
 
-    const deleteNoOrigin = await request(`${url}/api/keys/OPENAI_KEY/delete`, {
+    const deleteWithoutOwner = await request(`${url}/api/keys/OPENAI_KEY/delete`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       body: { confirmed: true },
     })
-    expect(deleteNoOrigin.status).toBe(403)
-    expect(deleteNoOrigin.body.error).toBe(ORIGIN_DELETE_KEY_PROBLEM)
+    expect(deleteWithoutOwner.status).toBe(401)
+    expect(deleteWithoutOwner.body).toEqual(ownerRefusal)
 
     const deleteRes = await request(`${url}/api/keys/OPENAI_KEY/delete`, {
       method: 'POST',
@@ -712,7 +705,7 @@ describe('Proposals: POST /api/family/proposals', () => {
 
     const fromToken = await request(`${url}/api/family/proposals`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       token,
       body: {
         parent: 'orchestrator',
@@ -730,7 +723,7 @@ describe('Proposals: POST /api/family/proposals', () => {
 
     const noToken = await request(`${url}/api/family/proposals`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       body: {
         parent: 'orchestrator',
         label: 'Tester',
@@ -738,8 +731,8 @@ describe('Proposals: POST /api/family/proposals', () => {
         model: 'opencode-go/deepseek-v4.1-flash',
       },
     })
-    expect(noToken.status).toBe(403)
-    expect(noToken.body.error).toBe(NO_TOKEN_PROBLEM)
+    expect(noToken.status).toBe(401)
+    expect(noToken.body).toEqual(ownerRefusal)
   })
 
   it('refuses an unavailable harness or an unlisted model with 400', async () => {
@@ -816,7 +809,7 @@ describe('Proposals: POST /api/family/proposals', () => {
       expect(res.status).toBe(200)
     }
 
-    const family = await request(`${url}/api/family`, { origin: '' })
+    const family = await request(`${url}/api/family`, { owner: false })
     expect(family.body.proposals.length).toBe(20)
     expect(family.body.proposals[0].label).toBe('Agent 3')
     expect(family.body.proposals[19].label).toBe('Agent 22')
@@ -831,7 +824,7 @@ describe('Approve and decline proposals', () => {
 
     const proposed = await request(`${url}/api/family/proposals`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       token,
       body: {
         parent: 'orchestrator',
@@ -844,13 +837,13 @@ describe('Approve and decline proposals', () => {
     expect(proposed.status).toBe(200)
     const proposalId = proposed.body.id
 
-    const approveNoOrigin = await request(`${url}/api/family/proposals/${proposalId}/approve`, {
+    const approveWithoutOwner = await request(`${url}/api/family/proposals/${proposalId}/approve`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       body: { confirmed: true },
     })
-    expect(approveNoOrigin.status).toBe(403)
-    expect(approveNoOrigin.body.error).toBe(ORIGIN_APPROVE_PROBLEM)
+    expect(approveWithoutOwner.status).toBe(401)
+    expect(approveWithoutOwner.body).toEqual(ownerRefusal)
 
     const approve = await request(`${url}/api/family/proposals/${proposalId}/approve`, {
       method: 'POST',
@@ -885,6 +878,7 @@ describe('Approve and decline proposals', () => {
     saveProposals(runsDir, [proposal])
     const response = {}
     const api = createFamilyApi({
+      resolveOwner: fakeResolveOwner,
       runsFolder: runsDir,
       projectRoot: '',
       lanes: () => SAMPLE_LANES,
@@ -903,7 +897,7 @@ describe('Approve and decline proposals', () => {
     })
 
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/family/proposals/proposal-1/approve')
     )
@@ -920,7 +914,7 @@ describe('Approve and decline proposals', () => {
 
     const proposed = await request(`${url}/api/family/proposals`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       token,
       body: {
         parent: 'orchestrator',
@@ -933,13 +927,13 @@ describe('Approve and decline proposals', () => {
     expect(proposed.status).toBe(200)
     const proposalId = proposed.body.id
 
-    const declineNoOrigin = await request(`${url}/api/family/proposals/${proposalId}/decline`, {
+    const declineWithoutOwner = await request(`${url}/api/family/proposals/${proposalId}/decline`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       body: { confirmed: true },
     })
-    expect(declineNoOrigin.status).toBe(403)
-    expect(declineNoOrigin.body.error).toBe(ORIGIN_DECLINE_PROBLEM)
+    expect(declineWithoutOwner.status).toBe(401)
+    expect(declineWithoutOwner.body).toEqual(ownerRefusal)
 
     const decline = await request(`${url}/api/family/proposals/${proposalId}/decline`, {
       method: 'POST',
@@ -985,7 +979,7 @@ describe('Approve and decline proposals', () => {
     const token = orchs.token('orchestrator')
     const proposed = await request(`${url}/api/family/proposals`, {
       method: 'POST',
-      origin: '',
+      owner: false,
       token,
       body: {
         parent: 'frontend',
@@ -1014,8 +1008,8 @@ describe('turned-off lanes in the family tree', () => {
   function bridgeClient(url) {
     return createClient({
       baseUrl: url,
-      fetchImpl: (input, init) =>
-        fetch(input, { ...init, headers: { ...init?.headers, origin: 'http://localhost:5173' } }),
+      fetchImpl: async (input, init) =>
+        fetch(input, { ...init, headers: { ...init?.headers, ...await ownerHeadersFor(url) } }),
     })
   }
 
@@ -1038,7 +1032,7 @@ describe('turned-off lanes in the family tree', () => {
     expect(main.children).toContain('opencode2')
     expect(main.children).toContain('claude')
 
-    const agents = await request(`${url}/api/agents`, { origin: '' })
+    const agents = await request(`${url}/api/agents`, { owner: false })
     expect(agents.body.map((agent) => agent.key)).not.toContain('opencode')
     expect(agents.body.map((agent) => agent.key)).not.toContain('opencode2')
   })
@@ -1134,8 +1128,8 @@ describe('Control client and mock family methods', () => {
     const { url } = await startBridge()
     const client = createClient({
       baseUrl: url,
-      fetchImpl: (input, init) =>
-        fetch(input, { ...init, headers: { ...init?.headers, origin: 'http://localhost:5173' } }),
+      fetchImpl: async (input, init) =>
+        fetch(input, { ...init, headers: { ...init?.headers, ...await ownerHeadersFor(url) } }),
     })
 
     const fam = await client.family()
@@ -1284,10 +1278,10 @@ describe('the chosen top and nested subs', () => {
 
   it('saves the top from a confirmed page request and makes a session the root', async () => {
     const { url, projectRoot, runsFolder } = await startBridge()
-    const readFamily = async () => (await request(`${url}/api/family`, { origin: '' })).body
+    const readFamily = async () => (await request(`${url}/api/family`, { owner: false })).body
     expect(await readFamily()).toMatchObject({ top: 'orchestrator', pinned: false, mainHasConversation: false })
     const body = { top: 'claude-session', confirmed: true }
-    expect((await request(`${url}/api/family/top`, { method: 'POST', origin: '', body })).status).toBe(403)
+    expect((await request(`${url}/api/family/top`, { method: 'POST', owner: false, body })).status).toBe(401)
     expect((await request(`${url}/api/family/top`, { method: 'POST', body: { top: 'nope', confirmed: true } })).status).toBe(400)
     expect((await request(`${url}/api/family/top`, { method: 'POST', body: { top: 'claude-session' } })).status).toBe(400)
     expect((await request(`${url}/api/family/top`, { method: 'POST', body })).body).toEqual({ ok: true, top: 'claude-session' })
@@ -1320,7 +1314,7 @@ describe('the chosen top and nested subs', () => {
     const { url } = await startBridge()
     const body = { top, confirmed: true }
     expect((await request(`${url}/api/family/top`, { method: 'POST', body })).body).toEqual({ ok: true, top })
-    const family = (await request(`${url}/api/family`, { origin: '' })).body
+    const family = (await request(`${url}/api/family`, { owner: false })).body
     const id = `session:${top}`
     expect(family.top).toBe(top)
     expect(family.nodes[0]).toMatchObject({ id, kind: 'session', parent: null, harness, label })
@@ -1351,7 +1345,7 @@ describe('the chosen top and nested subs', () => {
     writeFileSync(join(runsFolder, `${lane}.meta.json`), JSON.stringify({ project: projectRoot, startedBy }))
     for (const name of [main, lane]) writeFileSync(join(runsFolder, `${name}.log`), '{}\n')
 
-    const readFamily = async () => (await request(`${url}/api/family`, { origin: '' })).body.nodes
+    const readFamily = async () => (await request(`${url}/api/family`, { owner: false })).body.nodes
     const node = (nodes, id) => nodes.find((item) => item.id === id)
     const open = await waitFor(async () => {
       const nodes = await readFamily()
@@ -1497,6 +1491,7 @@ describe('the chosen top and nested subs', () => {
     const notices = []
     const response = {}
     const api = createFamilyApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: root,
       runsFolder: runs,
       lanes: () => SAMPLE_LANES,
@@ -1509,7 +1504,7 @@ describe('the chosen top and nested subs', () => {
     })
 
     const handled = await api.handle(
-      { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://127.0.0.1/api/family/top')
     )
@@ -1555,7 +1550,7 @@ describe('the chosen top and nested subs', () => {
       body: { top: 'claude-session', confirmed: true },
     })
 
-    const before = await request(`${url}/api/agents`, { origin: '' })
+    const before = await request(`${url}/api/agents`, { owner: false })
     expect(before.body.some((agent) => agent.key === 'orchestrator')).toBe(true)
 
     writeFileSync(
@@ -1567,7 +1562,7 @@ describe('the chosen top and nested subs', () => {
       frame.type === 'heartbeat.run.status' &&
       frame.payload?.agentId === 'agent-orchestrator' &&
       frame.payload?.status === 'running'))
-    const during = await request(`${url}/api/agents`, { origin: '' })
+    const during = await request(`${url}/api/agents`, { owner: false })
     expect(during.body.some((agent) => agent.key === 'orchestrator')).toBe(true)
   })
 
@@ -1631,11 +1626,11 @@ describe('the chosen top and nested subs', () => {
     const { url } = await bridge.start()
     cleanups.push(() => bridge.stop())
 
-    const busy = (await request(`${url}/api/family`, { origin: '' })).body
+    const busy = (await request(`${url}/api/family`, { owner: false })).body
     expect(busy.nodes[0]).toMatchObject({ id: 'session:claude-session', working: true })
 
     sessions.set('s1', { run: null })
-    const quiet = (await request(`${url}/api/family`, { origin: '' })).body
+    const quiet = (await request(`${url}/api/family`, { owner: false })).body
     expect(quiet.nodes[0]).toMatchObject({ id: 'session:claude-session', working: false })
   })
 })

@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -55,6 +56,7 @@ async function start(lanes) {
   mkdirSync(runs)
   writeActiveLanes(activeLanesFileFor(base, runs), ['claude', 'opencode', 'agy', 'codex'])
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: base,
     port: 0,
     env: {},
@@ -66,10 +68,10 @@ async function start(lanes) {
   return rig
 }
 
-function post(url, body, { token = '', page = false } = {}) {
+async function post(url, body, { token = '', page = false } = {}) {
   const headers = { 'content-type': 'application/json' }
   if (token) headers['x-machineroom-orchestrator'] = token
-  if (page) headers.origin = 'http://localhost:5173'
+  if (page) Object.assign(headers, await ownerHeadersFor(url))
   return getJson(url, { method: 'POST', headers, body: JSON.stringify(body) })
 }
 

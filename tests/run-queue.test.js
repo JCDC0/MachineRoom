@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -1162,6 +1163,7 @@ describe('a queue that stops', () => {
       const answers = []
       let body = null
       const api = createReviewsApi({
+        resolveOwner: fakeResolveOwner,
         projectRoot: repo,
         briefsDir: room,
         runsFolder: runs,
@@ -1189,7 +1191,7 @@ describe('a queue that stops', () => {
 
       body = { confirmed: true, head: madeHead, base: 'main', baseHead: startHead }
       await api.handle(
-        { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+        { method: 'POST', headers: fakeOwnerHeaders },
         {},
         new URL('http://127.0.0.1/api/control/reviews/fake/merge')
       )

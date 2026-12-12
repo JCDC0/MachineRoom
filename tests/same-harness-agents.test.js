@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -66,6 +67,7 @@ async function start(lanes) {
   mkdirSync(runs)
   writeActiveLanes(activeLanesFileFor(base, runs), ['claude', 'opencode', 'agy', 'codex'])
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: base,
     port: 0,
     env: {},
@@ -77,10 +79,10 @@ async function start(lanes) {
   return rig
 }
 
-function post(url, body, { token = '', page = false } = {}) {
+async function post(url, body, { token = '', page = false } = {}) {
   const headers = { 'content-type': 'application/json' }
   if (token) headers['x-machineroom-orchestrator'] = token
-  if (page) headers.origin = 'http://localhost:5173'
+  if (page) Object.assign(headers, await ownerHeadersFor(url))
   return getJson(url, { method: 'POST', headers, body: JSON.stringify(body) })
 }
 
@@ -225,7 +227,7 @@ it('creates under a restricted sub and parks the second concurrent lane', async 
   expect((await post(`${rig.url}/api/orchestrator/ladder`, { confirmed: true, ladder: { subs: [scout] } }, { page: true })).status).toBe(200)
   writeSeats(seatsFileFor(rig.base, rig.runs), { rings: [4, 2], grants: { scout: { lanes: 2, subs: 0 } } })
   const auth = { token: rig.bridge.orchestrators().token('scout') }
-  const create = (name, harness = 'claude') => post(`${rig.url}/api/lanes/create`, { confirmed: true, name, harness }, auth)
+  const create = (name, harness = 'claude') => post(`${rig.url}/api/lanes/create`, { confirmed: true, name, harness, mode: 'auto' }, auth)
   expect(await create('Wrong harness', 'codex')).toEqual({ status: 409, body: { error: 'You can make agents only on your own harness, claude.' } })
   const results = await Promise.all([create('First'), create('Second')])
   expect(results.map((result) => result.status)).toEqual([200, 200])

@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -26,10 +27,10 @@ function tempDir(prefix) {
   return dir
 }
 
-function postJson(url, body) {
+async function postJson(url, body) {
   return getJson(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -82,6 +83,7 @@ async function startBridge({ projectRoot, runnerPath }) {
   mkdirSync(runs, { recursive: true })
   writeActiveLanes(activeLanesFileFor(projectRoot, runs), ['opencode', 'opencode2'])
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot,
     port: 0,
     runsFolder: runs,

@@ -1,3 +1,4 @@
+import { ownerPairing, pairOwner } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -1057,6 +1058,7 @@ describe('the V5 audit fixes in the lane source', () => {
     const worktree = join(base, 'MachineRoom-opencode3')
     const lanes = lanesFor({ opencode: worktree })
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot,
       port: 0,
       env: {},
@@ -1070,7 +1072,7 @@ describe('the V5 audit fixes in the lane source', () => {
 
     await fetch(`${url}/api/lanes/active`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: url },
+      headers: { 'content-type': 'application/json', ...await pairOwner(url) },
       body: JSON.stringify({ lanes: ['opencode'], confirmed: true }),
     })
 

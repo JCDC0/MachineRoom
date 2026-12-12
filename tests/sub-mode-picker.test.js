@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { EventEmitter } from 'node:events'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -363,6 +364,7 @@ describe('server ladder save keeps sub mode', () => {
       claude: { name: 'Claude', cli: { harness: 'claude', bin: process.execPath, model: 'sonnet' } },
     }
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: base,
       port: 0,
       env: {},
@@ -371,10 +373,10 @@ describe('server ladder save keeps sub mode', () => {
       orchestratorSpawn: () => child,
     })
     const { url } = await bridge.start()
-    const post = (path, body) =>
+    const post = async (path, body) =>
       getJson(`${url}/api/orchestrator/${path}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+        headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
         body: JSON.stringify({ id: 'sub', confirmed: true, ...body }),
       })
     const sub = {

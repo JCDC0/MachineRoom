@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -20,10 +21,10 @@ function fake(dir, text) {
   return file
 }
 function api(folder, env = { PATH: '' }) {
-  const instance = createAgentsConfigApi({ runsFolder: folder, lanes: {}, env, readJsonBody: async (req) => req.body, sendJson: (req, res, status, body) => { res.status = status; res.body = body } })
-  return async (path, body, origin = 'http://localhost') => {
+  const instance = createAgentsConfigApi({ resolveOwner: fakeResolveOwner, runsFolder: folder, lanes: {}, env, readJsonBody: async (req) => req.body, sendJson: (req, res, status, body) => { res.status = status; res.body = body } })
+  return async (path, body, headers = fakeOwnerHeaders) => {
     const res = {}
-    await instance.handle({ method: body ? 'POST' : 'GET', headers: origin ? { origin } : {}, body }, res, new URL(path, 'http://localhost'))
+    await instance.handle({ method: body ? 'POST' : 'GET', headers, body }, res, new URL(path, 'http://localhost'))
     return res
   }
 }
@@ -40,7 +41,7 @@ it('checks versions once until the page asks again', async () => {
   expect(readFileSync(count, 'utf8')).toBe('x')
   await request('/api/harnesses/check', { confirmed: true })
   expect(readFileSync(count, 'utf8')).toBe('xx')
-  expect((await request('/api/harnesses/check', { confirmed: true }, '')).status).toBe(403)
+  expect((await request('/api/harnesses/check', { confirmed: true }, {})).status).toBe(401)
 })
 
 it('refuses failed and slow programs', async () => {
@@ -117,10 +118,10 @@ it('masks the home folder in the program path', async () => {
   expect(row.program).not.toContain(userInfo().username)
 })
 
-it('refuses the two writes without an Origin and still answers the list', async () => {
+it('refuses the two writes without owner credentials and still answers the list', async () => {
   const dir = setup()
   const request = api(dir, { PATH: '' })
-  expect((await request('/api/harnesses', null, '')).status).toBe(200)
-  expect((await request('/api/harnesses/check', { confirmed: true }, '')).status).toBe(403)
-  expect((await request('/api/harnesses/settings', { confirmed: true, key: 'claude', enabled: false }, '')).status).toBe(403)
+  expect((await request('/api/harnesses', null, {})).status).toBe(200)
+  expect((await request('/api/harnesses/check', { confirmed: true }, {})).status).toBe(401)
+  expect((await request('/api/harnesses/settings', { confirmed: true, key: 'claude', enabled: false }, {})).status).toBe(401)
 })

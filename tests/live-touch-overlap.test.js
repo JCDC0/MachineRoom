@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -111,6 +112,7 @@ async function setupRunRig({ logName = 'opencode-project-test', logContent = '',
     runsDir: runs,
     lanes: TEST_LANES,
     bridge: {
+      ...ownerPairing,
       briefsDir,
       lanesFile,
       runsFolder: runs,
@@ -127,7 +129,7 @@ async function setupRunRig({ logName = 'opencode-project-test', logContent = '',
 async function startOtherTask(url, lane = 'opencode') {
   const res = await getJson(`${url}/api/control/runs`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: url },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify({ lane, task: 'Other task without files.', confirmed: true }),
   })
   expect(res.status).toBe(202)
@@ -187,6 +189,7 @@ describe('live touched files in GET /api/control/runs', () => {
     const summarizeSpy = vi.fn(summarizeRun)
     let answer = null
     const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: largeProject,
       briefsDir: largeBriefs,
       lanesFile: largeLanesFile,
@@ -209,7 +212,7 @@ describe('live touched files in GET /api/control/runs', () => {
       join(largeRuns, 'opencode.spec.json'),
       JSON.stringify({ logName, dirAsLog: true, writeLog: false, release: largeRelease })
     )
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/control/runs'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/control/runs'))
     await waitFor(async () => {
       await api.handle({ method: 'GET', headers: {} }, {}, new URL('http://127.0.0.1/api/control/runs'))
       return answer?.body?.running?.length === 1
@@ -249,6 +252,7 @@ describe('live touched files in GET /api/control/runs', () => {
     const summarizeSpy = vi.fn(summarizeRun)
     let answer = null
     const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: project,
       briefsDir,
       lanesFile,
@@ -266,7 +270,7 @@ describe('live touched files in GET /api/control/runs', () => {
       api.stopAll()
     })
 
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/control/runs'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/control/runs'))
     const logPath = join(runs, `${logName}.log`)
     await waitFor(async () => {
       await api.handle({ method: 'GET', headers: {} }, {}, new URL('http://127.0.0.1/api/control/runs'))
@@ -328,6 +332,7 @@ describe('live touched files in GET /api/control/runs', () => {
 
     let answer = null
     const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: project,
       briefsDir,
       lanesFile,
@@ -345,7 +350,7 @@ describe('live touched files in GET /api/control/runs', () => {
       api.stopAll()
     })
 
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL('http://127.0.0.1/api/control/runs'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/control/runs'))
     await waitFor(async () => {
       await api.handle({ method: 'GET', headers: {} }, {}, new URL('http://127.0.0.1/api/control/runs'))
       return Array.isArray(answer?.body?.running?.[0]?.touched)
@@ -399,11 +404,12 @@ describe('Dispatch live touched overlap warning', () => {
       pending.add(promise)
       return promise.finally(() => pending.delete(promise))
     }
+    const headers = await ownerHeadersFor(rig.url)
     const startSpy = vi.fn((lane, body) =>
       track(
         getJson(`${rig.url}/api/control/runs`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', origin: rig.url },
+          headers: { 'content-type': 'application/json', ...headers },
           body: JSON.stringify({ lane, ...body, confirmed: true }),
         }).then((started) => {
           expect(started.status).toBe(202)

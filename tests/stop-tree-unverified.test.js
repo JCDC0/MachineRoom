@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -112,6 +113,7 @@ function makeRig({ list, spawnSurvivor = false } = {}) {
 
   let answer = null
   const api = createRunsApi({
+    resolveOwner: fakeResolveOwner,
     projectRoot: project,
     lanesFile,
     runsFolder: runs,
@@ -147,7 +149,7 @@ function makeRig({ list, spawnSurvivor = false } = {}) {
     survivorPidFile,
     async startInside() {
       const handled = await api.handle(
-        { method: 'POST', headers: { origin: 'http://localhost:5173' } },
+        { method: 'POST', headers: fakeOwnerHeaders },
         {},
         new URL('http://127.0.0.1/api/control/runs')
       )

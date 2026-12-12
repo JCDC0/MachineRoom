@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -256,6 +257,7 @@ describe('failover respects the backup lane saved mode', { timeout: 60000 }, () 
 function agentsPost(lanes, runsFolder, body) {
   let answer = null
   const api = createAgentsConfigApi({
+    resolveOwner: fakeResolveOwner,
     runsFolder,
     lanes,
     env: {},
@@ -265,7 +267,7 @@ function agentsPost(lanes, runsFolder, body) {
     },
   })
   return async (path) => {
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, new URL(path, 'http://localhost'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL(path, 'http://localhost'))
     return answer
   }
 }

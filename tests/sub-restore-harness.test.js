@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -54,6 +55,7 @@ async function start() {
   const script = join(base, 'fake-claude.mjs')
   writeFileSync(script, FAKE_CLAUDE)
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: base,
     port: 0,
     env: {},
@@ -69,10 +71,10 @@ async function start() {
   return rig
 }
 
-function pagePost(url, body) {
+async function pagePost(url, body) {
   return getJson(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }

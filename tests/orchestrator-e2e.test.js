@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
@@ -162,10 +163,10 @@ function readRecords(folder) {
     .filter(Boolean)
 }
 
-function postAsPage(url, body) {
+async function postAsPage(url, body) {
   return getJson(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -181,6 +182,7 @@ async function makeRig() {
   const callsFile = join(base, 'claude-calls.jsonl')
   const children = new Set()
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: project,
     port: 0,
     env: {},
@@ -228,7 +230,7 @@ describe('the orchestrator loop with real programs', () => {
 
     const sent = await getJson(`${url}/api/orchestrator/messages`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
       body: JSON.stringify({
         text: 'Start one lane for the end to end test.',
         confirmed: true,

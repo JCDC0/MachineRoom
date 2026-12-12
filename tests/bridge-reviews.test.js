@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -5,7 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createBridge } from '../server/index.js'
 import { beginRepoWrite, endRepoWrite, GIT_TIMEOUT_MS, GIT_WRITE_TIMEOUT_MS, WRITE_IN_FLIGHT_PROBLEM } from '../server/git.js'
 import { gitPath } from '../server/programPath.js'
-import { createReviewsApi, defaultGitRunner, emptyHooksDir, mapConcurrent, NOT_OWNER_PROBLEM } from '../server/reviews.js'
+import { createReviewsApi, defaultGitRunner, emptyHooksDir, mapConcurrent } from '../server/reviews.js'
 import { requestJson } from './helpers/httpJson.js'
 import { makeTempDir as makeTempRoot, processTempRoot, removeTempDir } from './helpers/tempRoot.js'
 
@@ -125,6 +126,7 @@ async function startReviewsBridge(lanes, { patchLimit, withFiles = true, project
     writeFileSync(join(agentsDir, 'lanes.json'), JSON.stringify(lanes))
   }
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: projectRoot ?? dir,
     briefsDir: join(dir, 'docs', 'agents'),
     port: 0,
@@ -136,10 +138,10 @@ async function startReviewsBridge(lanes, { patchLimit, withFiles = true, project
   return { url, dir }
 }
 
-function mergeRequest(url, lane, body, headers = { origin: new URL(url).origin }) {
+async function mergeRequest(url, lane, body, headers) {
   return requestJson(`${url}/api/control/reviews/${encodeURIComponent(lane)}/merge`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
+    headers: { 'content-type': 'application/json', ...(headers ?? await pairOwner(url)) },
     body: JSON.stringify(body),
     timeoutMs: 30000,
   })
@@ -443,15 +445,15 @@ describe('review routes', () => {
 })
 
 describe('merge route', { timeout: 30000 }, () => {
-  it('refuses a merge with no Origin and no orchestrator token', async () => {
+  it('refuses a merge without owner or orchestrator credentials', async () => {
     const { repo, worktree } = makeLaneRepo()
     const head = git(worktree, ['rev-parse', 'HEAD']).trim()
     const oldMain = git(repo, ['rev-parse', 'HEAD']).trim()
     const { url } = await startReviewsBridge({ opencode: { name: 'OpenCode', worktree } }, { projectRoot: repo })
 
     const res = await mergeRequest(url, 'opencode', { confirmed: true, head, base: 'main', baseHead: oldMain, message: 'Merge the lane' }, {})
-    expect(res.status).toBe(403)
-    expect(await res.json()).toEqual({ error: NOT_OWNER_PROBLEM })
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual(ownerRefusal)
     expect(git(repo, ['rev-parse', 'HEAD']).trim()).toBe(oldMain)
     expect(git(repo, ['status', '--porcelain'])).toBe('')
   })
@@ -475,7 +477,7 @@ describe('merge route', { timeout: 30000 }, () => {
 
     answers.length = 0
     await api.handle({ method: 'POST', headers: { 'x-machineroom-orchestrator': 'wrong-token' } }, {}, path)
-    expect(answers[0]).toEqual({ status: 403, body: { error: NOT_OWNER_PROBLEM } })
+    expect(answers[0]).toEqual({ status: 401, body: ownerRefusal })
   })
 
   it('merges the checked head into main and answers the new commit', async () => {
@@ -653,7 +655,7 @@ describe('merge route', { timeout: 30000 }, () => {
       base: 'main',
       baseHead: oldMain,
     })
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, MERGE_URL)
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, MERGE_URL)
     expect(answers[0]).toEqual({
       status: 409,
       body: { error: 'The main branch moved since you read it, so refresh reviews first.' },
@@ -669,7 +671,7 @@ describe('merge route', { timeout: 30000 }, () => {
         baseHead: movedMain,
       })
       calls.length = 0
-      await locked.api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, MERGE_URL)
+      await locked.api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, MERGE_URL)
       expect(locked.answers[0]).toEqual({ status: 409, body: { error: WRITE_IN_FLIGHT_PROBLEM } })
       expect(calls).toEqual([])
     } finally {
@@ -861,6 +863,7 @@ function reviewsApiOn(
   writeFileSync(join(agentsDir, 'lanes.json'), JSON.stringify({ opencode: { name: 'OpenCode', worktree } }))
   const answers = []
   const api = createReviewsApi({
+    resolveOwner: fakeResolveOwner,
     projectRoot: repo,
     briefsDir: agentsDir,
     sendJson: (req, res, status, body) => answers.push({ status, body }),
@@ -889,7 +892,7 @@ describe('merge write limits', { timeout: 30000 }, () => {
     expect(calls.every((call) => call.timeout === GIT_TIMEOUT_MS)).toBe(true)
 
     calls.length = 0
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, MERGE_URL)
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, MERGE_URL)
     expect(answers[1].status).toBe(200)
     const write = calls.find((call) => call.args[0] === 'merge')
     expect(write.timeout).toBe(GIT_WRITE_TIMEOUT_MS)
@@ -918,7 +921,7 @@ describe('merge write limits', { timeout: 30000 }, () => {
     }
     const { api, answers } = reviewsApiOn(repo, worktree, timeoutRunner, { head })
 
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, MERGE_URL)
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, MERGE_URL)
     expect(answers[0].status).toBe(409)
     expect(answers[0].body).toEqual({
       error: 'The merge took too long and stopped on a conflict. The checkout was put back.',
@@ -957,6 +960,7 @@ describe('merge write limits', { timeout: 30000 }, () => {
     }
     const answers = []
     const api = createReviewsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: project,
       briefsDir: join(room, 'docs', 'agents'),
       sendJson: (req, res, status, body) => answers.push({ status, body }),
@@ -971,7 +975,7 @@ describe('merge write limits', { timeout: 30000 }, () => {
       readRuns: () => [],
     })
 
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, MERGE_URL)
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, MERGE_URL)
     expect(answers[0].status).toBe(200)
     const write = calls.find((call) => call.args[0] === 'merge' && call.args[1] === '--ff-only')
     expect(write.timeout).toBe(GIT_WRITE_TIMEOUT_MS)
@@ -999,7 +1003,7 @@ describe('merge hooks and git environment isolation', { timeout: 30000 }, () => 
     const head = git(worktree, ['rev-parse', 'HEAD']).trim()
     const { api, answers } = reviewsApiOn(repo, worktree, undefined, { head })
 
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, MERGE_URL)
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, MERGE_URL)
     expect(answers[0].status).toBe(200)
     expect(answers[0].body.ok).toBe(true)
     expect(existsSync(postMarker)).toBe(false)
@@ -1031,7 +1035,7 @@ describe('merge hooks and git environment isolation', { timeout: 30000 }, () => 
     const head = git(worktree, ['rev-parse', 'HEAD']).trim()
     const { api, answers } = reviewsApiOn(repo, worktree, undefined, { head })
 
-    await api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, MERGE_URL)
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, MERGE_URL)
     expect(answers[0].status).toBe(200)
     expect(answers[0].body.ok).toBe(true)
     expect(existsSync(postMarker)).toBe(false)
@@ -1051,7 +1055,7 @@ describe('merge hooks and git environment isolation', { timeout: 30000 }, () => 
     try {
       const apiOn = reviewsApiOn(repo, worktree, undefined, { head })
       answers = apiOn.answers
-      await apiOn.api.handle({ method: 'POST', headers: { origin: 'http://localhost:5173' } }, {}, MERGE_URL)
+      await apiOn.api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, MERGE_URL)
     } finally {
       delete process.env.GIT_DIR
       delete process.env.GIT_WORK_TREE

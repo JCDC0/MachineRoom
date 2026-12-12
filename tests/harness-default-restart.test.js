@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,6 +35,7 @@ function makeRig() {
 
 async function start(rig) {
   rig.bridge = createBridge({
+    ...ownerPairing,
     projectRoot: rig.base,
     port: 0,
     env: {},
@@ -45,10 +47,10 @@ async function start(rig) {
   rig.url = (await rig.bridge.start()).url
 }
 
-function post(url, body) {
+async function post(url, body) {
   return getJson(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }

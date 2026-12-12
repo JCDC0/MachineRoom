@@ -1,3 +1,4 @@
+import { actorHeaders, BYPASS_PROBLEM, isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -36,7 +37,7 @@ const TASKS_LIMIT = 20
 export const TASKS_PROBLEM = 'Write one to twenty tasks, each 1 to 4000 characters.'
 export const TASK_SEPARATOR_PROBLEM = 'A task cannot hold a line of only ---.'
 export const RUN_KIND_PROBLEM = 'Send a task, a queue or briefs, not more than one.'
-export const NO_TOKEN_PROBLEM = 'A request with no Origin needs a valid orchestrator token.'
+export const NO_TOKEN_PROBLEM = 'A valid orchestrator token is required.'
 const TOKEN_MISMATCH_PROBLEM = 'The startedBy orchestrator must match the token.'
 export const QUEUE_DIRTY_PROBLEM = 'A queue needs a clean project.'
 export const BRIEF_PROJECT_PROBLEM = 'Briefs run in this repository. Use a task or a queue on another project.'
@@ -796,11 +797,11 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
 
   function readActor(req, body) {
     const registry = typeof orchestrators === 'function' ? orchestrators() : null
-    const page = Boolean(req.headers.origin)
+    const page = isOwnerRequest(req, resolveOwner)
     if (!page) {
+      const { token } = actorHeaders(req)
+      if (!token) return { status: 401 }
       if (!registry) return { status: 403, error: NO_TOKEN_PROBLEM }
-      const tokenHeader = req.headers['x-machineroom-orchestrator']
-      const token = typeof tokenHeader === 'string' ? tokenHeader.trim() : Array.isArray(tokenHeader) ? tokenHeader[0].trim() : ''
       const actor = registry.idForToken(token)
       if (!actor) return { status: 403, error: NO_TOKEN_PROBLEM }
       const main = actor === 'orchestrator'
@@ -1034,7 +1035,21 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     return modelAllowed(harness, wanted, recordsDir()) ? '' : modelUnavailableProblem(wanted, harness)
   }
 
-  async function startProjectTask({ lane = '', task = '', worktree = false, allowDirty = false, startedBy = '', checkCommand = '', model = '', mode = '', allowedLanes = null } = {}) {
+  function bypassMode(cli, mode) {
+    const saved = mode || cli?.mode
+    return (saved === 'choice' ? defaultMode(cli.harness) : saved || legacyMode(cli?.harness)) === 'bypass'
+  }
+
+  function restrictBackup(lanes, lane, mode, allowedLanes) {
+    const fallback = lanes[lane]?.fallback
+    if (typeof fallback !== 'string' || !fallback.trim()) return allowedLanes
+    const backup = fallback.trim()
+    const cli = lanes[backup]?.cli
+    if (!cli || !bypassMode(cli, cli.mode || mode || lanes[lane].cli?.mode)) return allowedLanes
+    return (allowedLanes ?? [lane]).filter((key) => key !== backup)
+  }
+
+  async function startProjectTask({ owner = false, lane = '', task = '', worktree = false, allowDirty = false, startedBy = '', checkCommand = '', model = '', mode = '', allowedLanes = null } = {}) {
     syncOrchestratorsRuns()
     const lanesText = readPath(laneFile)
     if (lanesText === null) return { status: 404, body: { error: 'The brief files are missing.' } }
@@ -1046,6 +1061,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     if (checkProblem) return { status: 400, body: { error: checkProblem } }
     const laneProblem = laneStartProblem(lane, lanes)
     if (laneProblem) return { status: laneProblem.status, body: { error: laneProblem.error } }
+    if (!owner) {
+      if (bypassMode(lanes[lane].cli, mode)) return { status: 403, body: { error: BYPASS_PROBLEM } }
+      allowedLanes = restrictBackup(lanes, lane, mode, allowedLanes)
+    }
     const stoppingBefore = sectorStoppingError(lane, startedBy)
     if (stoppingBefore) return { status: 409, body: { error: stoppingBefore } }
     const modelProblem = modelProblemFor(lanes[lane], model)
@@ -2576,6 +2595,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       const body = await readJsonBody(req, res, RUNS_BODY_LIMIT)
       if (body === null) return true
       const actor = readActor(req, {})
+      if (actor.status === 401) return sendOwnerRequired(sendJson, req, res)
       if (actor.status) {
         sendJson(req, res, actor.status, { error: actor.error })
         return true
@@ -2731,8 +2751,19 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     const body = await readJsonBody(req, res, RUNS_BODY_LIMIT)
     if (body === null) return true
 
+    const startInfo = readActor(req, body)
+    if (startInfo.status === 401) return sendOwnerRequired(sendJson, req, res)
+    if (startInfo.error) {
+      sendJson(req, res, startInfo.status, { error: startInfo.error })
+      return true
+    }
     if (body.confirmed !== true) {
       sendJson(req, res, 400, { error: 'Confirm the run first.' })
+      return true
+    }
+
+    if (!startInfo.page && Object.hasOwn(body, 'checkCommand')) {
+      sendJson(req, res, 403, { error: 'Only the owner can set a check command.' })
       return true
     }
 
@@ -2783,14 +2814,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     }
 
     const wantsAuto = body.lane === undefined || body.lane === null || body.lane === 'auto' || body.lane === ''
-    let startInfo = null
     let startedBy = ''
     if (wantsAuto) {
-      startInfo = readActor(req, body)
-      if (startInfo.error) {
-        sendJson(req, res, startInfo.status, { error: startInfo.error })
-        return true
-      }
       const stoppingActor = sectorStoppingError('', startInfo.actor || startInfo.startedBy)
       if (stoppingActor) {
         sendJson(req, res, 409, { error: stoppingActor })
@@ -2806,11 +2831,6 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         return true
       }
 
-      startInfo = readActor(req, body)
-      if (startInfo.error) {
-        sendJson(req, res, startInfo.status, { error: startInfo.error })
-        return true
-      }
       const finish = finishActor(startInfo, lane)
       if (finish.error) {
         sendJson(req, res, finish.status, { error: finish.error })
@@ -2907,6 +2927,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
 
     const savedMode = lanes[lane].cli?.mode
     const fixedMode = savedMode && savedMode !== 'choice' ? savedMode : legacyMode(lanes[lane].cli?.harness)
+    if (!startInfo.page && bypassMode(lanes[lane].cli, requestedMode)) {
+      sendJson(req, res, 403, { error: BYPASS_PROBLEM })
+      return true
+    }
     if (!startInfo.page && requestedMode && savedMode !== 'choice' && requestedMode !== fixedMode) {
       sendJson(req, res, 400, { error: `The ${lane} lane uses ${fixedMode} mode.` })
       return true
@@ -2919,7 +2943,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     }
 
     if (projectRun && !hasTasks) {
-      const started = await startProjectTask({ lane, task, worktree, allowDirty, startedBy, checkCommand, model, mode: chosenMode, allowedLanes })
+      const started = await startProjectTask({ owner: startInfo.page, lane, task, worktree, allowDirty, startedBy, checkCommand, model, mode: chosenMode, allowedLanes })
       sendJson(
         req,
         res,
@@ -2995,7 +3019,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         reasoning,
         model,
         chosenMode,
-        allowedLanes
+        startInfo.page ? allowedLanes : restrictBackup(lanes, lane, chosenMode, allowedLanes)
       )
     } catch {
       sendJson(req, res, 500, { error: 'The bridge could not start that run.' })

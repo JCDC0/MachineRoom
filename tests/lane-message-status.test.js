@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -102,6 +103,7 @@ function makeBase({ ladder = null } = {}) {
 async function makeBridge(files, extra = {}) {
   writeActiveLanes(activeLanesFileFor(files.projectRoot, files.runs), Object.keys(LANES).filter((key) => key !== 'orchestrator'))
   const bridge = createBridge({
+    ...ownerPairing,
     projectRoot: files.projectRoot,
     port: 0,
     env: {},
@@ -117,10 +119,10 @@ async function makeBridge(files, extra = {}) {
   return { ...files, bridge, url, token: (id = 'orchestrator') => bridge.orchestrators().token(id) }
 }
 
-function pagePost(url, path, body) {
+async function pagePost(url, path, body) {
   return getJson(url + path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -201,11 +203,11 @@ describe('a lane message status', () => {
     const denied = await read({ 'X-MachineRoom-Lane': target })
     expect(denied.status).toBe(404)
     expect(await getJson(`${rig.url}/api/orchestrator/messages/status?id=unknown`, { headers: laneHeaders })).toEqual(denied)
-    expect((await read({ origin: 'http://localhost:5173' })).body).toEqual(queued.body)
+    expect((await read(await ownerHeadersFor(rig.url))).body).toEqual(queued.body)
     await laneGet(rig.url, target)
     expect((await read(laneHeaders)).body).toEqual({ ...queued.body, status: 'fetched', fetchedAt: expect.any(String) })
     await releaseRuns(rig)
-    expect((await read({ origin: 'http://localhost:5173' })).body.status).toBe('fetched')
+    expect((await read(await ownerHeadersFor(rig.url))).body.status).toBe('fetched')
   })
 
   it('lets the sending orchestrator token read its own message only', async () => {

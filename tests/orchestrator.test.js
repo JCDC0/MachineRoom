@@ -1,3 +1,4 @@
+import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -65,10 +66,10 @@ import { SLOW_TEST_TIMEOUT_MS, SPAWN_WAIT_MS } from './helpers/timeout.js'
 import { isHarnessAvailable } from '../server/agents-config.js'
 const assumeInstalled = (key, options) => key === 'claude' || key === 'opencode' || isHarnessAvailable(key, options)
 
-function pagePostJson(url, body) {
+async function pagePostJson(url, body) {
   return getJson(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -4347,6 +4348,7 @@ describe('the orchestrator routes', () => {
     const rig = makeRig()
     rig.orchestrator.close()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: rig.projectRoot,
       port: 0,
       env: {},
@@ -4385,6 +4387,7 @@ describe('the orchestrator routes', () => {
     const rig = makeRig()
     rig.orchestrator.close()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: rig.projectRoot,
       port: 0,
       env: {},
@@ -4412,6 +4415,7 @@ describe('the orchestrator routes', () => {
     const rig = makeRig({ project: false })
     rig.orchestrator.close()
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot: '',
       port: 0,
       env: {},
@@ -5157,6 +5161,7 @@ describe('stopping a running lane tells its head orchestrator', () => {
       })
 
     const bridge = createBridge({
+      ...ownerPairing,
       projectRoot,
       port: 0,
       orchestratorHarnessAvailable: assumeInstalled,
@@ -5257,6 +5262,7 @@ describe('stopping a running lane tells its head orchestrator', () => {
     await bridge.stop()
 
     const restarted = createBridge({
+      ...ownerPairing,
       projectRoot,
       port: 0,
       env: {},

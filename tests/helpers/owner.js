@@ -28,3 +28,16 @@ export const fakeOwnerHeaders = { [header]: ['fake', 'owner', 'test'].join('-') 
 export function fakeResolveOwner(req) {
   return req.headers?.[header] === fakeOwnerHeaders[header] ? 'owner' : undefined
 }
+
+export const ownerOffRefusal = {
+  error: 'Owner controls are off for this room. Start it from a terminal with machineroom and enter a pairing value.',
+  owner: true,
+}
+
+const paired = new Map()
+
+export function ownerHeadersFor(url) {
+  const origin = new URL(url).origin
+  if (!paired.has(origin)) paired.set(origin, pairOwner(origin))
+  return paired.get(origin)
+}

@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner, ownerHeadersFor, ownerPairing, ownerRefusal } from './helpers/owner.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -17,15 +18,6 @@ import {
   MAIN_MESSAGE_PROBLEM,
   NO_ORCHESTRATOR_PROBLEM,
   NO_TOKEN_PROBLEM,
-  OWNER_AUTOCOMPACT_PROBLEM,
-  OWNER_COMPACT_PROBLEM,
-  OWNER_EFFORT_PROBLEM,
-  OWNER_HARNESS_PROBLEM,
-  OWNER_LADDER_PROBLEM,
-  OWNER_MESSAGE_PROBLEM,
-  OWNER_MODE_PROBLEM,
-  OWNER_MODEL_PROBLEM,
-  OWNER_SESSION_PROBLEM,
   PAGE_LADDER_PROBLEM,
   PAGE_MESSAGE_PROBLEM,
   SCOPE_UNREAD_PROBLEM,
@@ -241,6 +233,7 @@ function makeRig(files, extra = {}) {
   }
   const { active: _active, ...rest } = extra
   const registry = createOrchestrators({
+    resolveOwner: fakeResolveOwner,
     projectRoot: files.projectRoot,
     runsFolder: files.runs,
     lanes: LANES,
@@ -273,6 +266,7 @@ it('includes fresh seat counts on each OpenCode turn', async () => {
 
 function bridgeOptions(files, extra = {}) {
   return {
+    ...ownerPairing,
     projectRoot: files.projectRoot,
     port: 0,
     env: {},
@@ -337,10 +331,10 @@ async function waitIdle(registry, id, turns) {
   )
 }
 
-function pagePost(url, body) {
+async function pagePost(url, body) {
   return getJson(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    headers: { 'content-type': 'application/json', ...await ownerHeadersFor(url) },
     body: JSON.stringify(body),
   })
 }
@@ -570,7 +564,7 @@ describe('the orchestrator registry', () => {
         answer = { status, body }
       },
     })
-    const req = { method: 'POST', headers: { origin: 'http://localhost:5173' } }
+    const req = { method: 'POST', headers: fakeOwnerHeaders }
     await rig.registry.handle(req, {}, new URL('http://127.0.0.1/api/orchestrator/ladder'))
     expect(answer.status).toBe(200)
     expect(notices).toEqual(expect.arrayContaining(['agents', 'family']))
@@ -676,9 +670,9 @@ describe('the orchestrator registry', () => {
       autocompactPercent: 80,
     })
 
-    const noOrigin = await postJson(`${rig.url}/api/orchestrator/autocompact`, { id: 'orchestrator', on: false, confirmed: true })
-    expect(noOrigin.status).toBe(403)
-    expect(noOrigin.body).toEqual({ error: OWNER_AUTOCOMPACT_PROBLEM })
+    const noOwner = await postJson(`${rig.url}/api/orchestrator/autocompact`, { id: 'orchestrator', on: false, confirmed: true })
+    expect(noOwner.status).toBe(401)
+    expect(noOwner.body).toEqual(ownerRefusal)
 
     expect((await pagePost(`${rig.url}/api/orchestrator/autocompact`, { id: 'orchestrator', on: false })).body).toEqual({
       error: CONFIRM_AUTOCOMPACT_PROBLEM,
@@ -874,7 +868,7 @@ describe('the orchestrator registry', () => {
 
     expect(rig.registry.find('opencode')).toBeNull()
 
-    const req = { method: 'POST', headers: { origin: 'http://localhost:5173' } }
+    const req = { method: 'POST', headers: fakeOwnerHeaders }
     await rig.registry.handle(req, {}, new URL('http://127.0.0.1/api/orchestrator/compact'))
     expect(answer.status).toBe(404)
     expect(answer.body).toEqual({ error: NO_ORCHESTRATOR_PROBLEM })
@@ -882,13 +876,13 @@ describe('the orchestrator registry', () => {
 
   it('compacts now and sets the model for an orchestrator', async () => {
     const rig = await makeBridge(makeBase())
-    const noOriginCompact = await postJson(`${rig.url}/api/orchestrator/compact`, { confirmed: true })
-    expect(noOriginCompact.status).toBe(403)
-    expect(noOriginCompact.body).toEqual({ error: OWNER_COMPACT_PROBLEM })
+    const noOwnerCompact = await postJson(`${rig.url}/api/orchestrator/compact`, { confirmed: true })
+    expect(noOwnerCompact.status).toBe(401)
+    expect(noOwnerCompact.body).toEqual(ownerRefusal)
 
-    const noOriginModel = await postJson(`${rig.url}/api/orchestrator/model`, { model: 'claude-sonnet-5-5', confirmed: true })
-    expect(noOriginModel.status).toBe(403)
-    expect(noOriginModel.body).toEqual({ error: OWNER_MODEL_PROBLEM })
+    const noOwnerModel = await postJson(`${rig.url}/api/orchestrator/model`, { model: 'claude-sonnet-5-5', confirmed: true })
+    expect(noOwnerModel.status).toBe(401)
+    expect(noOwnerModel.body).toEqual(ownerRefusal)
 
     expect((await pagePost(`${rig.url}/api/orchestrator/compact`, {})).status).toBe(400)
     expect((await pagePost(`${rig.url}/api/orchestrator/compact`, { confirmed: true })).status).toBe(400)
@@ -918,9 +912,9 @@ describe('the orchestrator registry', () => {
     }
     const rig = await makeBridge(files, { lanesSource: { folder: files.runs, lanes, pollMs: 20, quietMs: 60000 } })
 
-    const noOriginHarness = await postJson(`${rig.url}/api/orchestrator/harness`, { harness: 'claude', model: 'claude-haiku-5-5', confirmed: true })
-    expect(noOriginHarness.status).toBe(403)
-    expect(noOriginHarness.body).toEqual({ error: OWNER_HARNESS_PROBLEM })
+    const noOwnerHarness = await postJson(`${rig.url}/api/orchestrator/harness`, { harness: 'claude', model: 'claude-haiku-5-5', confirmed: true })
+    expect(noOwnerHarness.status).toBe(401)
+    expect(noOwnerHarness.body).toEqual(ownerRefusal)
 
     expect((await pagePost(`${rig.url}/api/orchestrator/harness`, { harness: 'claude', model: 'claude-haiku-5-5' })).body).toEqual({
       error: CONFIRM_HARNESS_PROBLEM,
@@ -1006,9 +1000,9 @@ describe('the orchestrator registry', () => {
       modes: initial.body.modes,
     })
 
-    const noOrigin = await postJson(`${rig.url}/api/orchestrator/mode`, { mode: 'plan', confirmed: true })
-    expect(noOrigin.status).toBe(403)
-    expect(noOrigin.body).toEqual({ error: OWNER_MODE_PROBLEM })
+    const noOwner = await postJson(`${rig.url}/api/orchestrator/mode`, { mode: 'plan', confirmed: true })
+    expect(noOwner.status).toBe(401)
+    expect(noOwner.body).toEqual(ownerRefusal)
 
     expect((await pagePost(`${rig.url}/api/orchestrator/mode`, { mode: 'plan' })).body).toEqual({ error: CONFIRM_MODE_PROBLEM })
     expect((await pagePost(`${rig.url}/api/orchestrator/mode`, { mode: 'manual', confirmed: true })).body).toEqual({ error: MODE_PROBLEM })
@@ -1115,9 +1109,9 @@ describe('the orchestrator registry', () => {
   it('sets reasoning effort and manages sessions over the bridge routes', async () => {
     const rig = await makeBridge(makeBase())
 
-    const noOriginEffort = await postJson(`${rig.url}/api/orchestrator/effort`, { effort: 'high', confirmed: true })
-    expect(noOriginEffort.status).toBe(403)
-    expect(noOriginEffort.body).toEqual({ error: OWNER_EFFORT_PROBLEM })
+    const noOwnerEffort = await postJson(`${rig.url}/api/orchestrator/effort`, { effort: 'high', confirmed: true })
+    expect(noOwnerEffort.status).toBe(401)
+    expect(noOwnerEffort.body).toEqual(ownerRefusal)
 
     expect((await pagePost(`${rig.url}/api/orchestrator/effort`, { effort: 'high' })).status).toBe(400)
     expect((await pagePost(`${rig.url}/api/orchestrator/effort`, { effort: 'invalid', confirmed: true })).status).toBe(400)
@@ -1150,9 +1144,9 @@ describe('the orchestrator registry', () => {
     })
     expect(initialSessions.body.current.sessionId.length).toBeGreaterThan(0)
 
-    const noOriginNew = await postJson(`${rig.url}/api/orchestrator/sessions/new`, { confirmed: true })
-    expect(noOriginNew.status).toBe(403)
-    expect(noOriginNew.body).toEqual({ error: OWNER_SESSION_PROBLEM })
+    const noOwnerNew = await postJson(`${rig.url}/api/orchestrator/sessions/new`, { confirmed: true })
+    expect(noOwnerNew.status).toBe(401)
+    expect(noOwnerNew.body).toEqual(ownerRefusal)
 
     const unconfirmedNew = await pagePost(`${rig.url}/api/orchestrator/sessions/new`, {})
     expect(unconfirmedNew.status).toBe(400)
@@ -1197,8 +1191,8 @@ describe('the orchestrator registry', () => {
 
     expect((await getJson(`${rig.url}/api/orchestrator/sessions/missing-id`)).status).toBe(404)
 
-    const noOriginUpdate = await postJson(`${rig.url}/api/orchestrator/sessions/${session1.id}`, { pinned: true, confirmed: true })
-    expect(noOriginUpdate.status).toBe(403)
+    const noOwnerUpdate = await postJson(`${rig.url}/api/orchestrator/sessions/${session1.id}`, { pinned: true, confirmed: true })
+    expect(noOwnerUpdate.status).toBe(401)
     expect((await pagePost(`${rig.url}/api/orchestrator/sessions/${session1.id}`, { pinned: true })).status).toBe(400)
     expect((await pagePost(`${rig.url}/api/orchestrator/sessions/missing-id`, { pinned: true, confirmed: true })).status).toBe(404)
 
@@ -1215,8 +1209,8 @@ describe('the orchestrator registry', () => {
     expect(sessionsPinned[0].pinned).toBe(true)
     expect(sessionsPinned[0].title).toBe('Database Schema v1')
 
-    const noOriginOpen = await postJson(`${rig.url}/api/orchestrator/sessions/${session1.id}/open`, { confirmed: true })
-    expect(noOriginOpen.status).toBe(403)
+    const noOwnerOpen = await postJson(`${rig.url}/api/orchestrator/sessions/${session1.id}/open`, { confirmed: true })
+    expect(noOwnerOpen.status).toBe(401)
     expect((await pagePost(`${rig.url}/api/orchestrator/sessions/${session1.id}/open`, {})).status).toBe(400)
     expect((await pagePost(`${rig.url}/api/orchestrator/sessions/missing-id/open`, { confirmed: true })).status).toBe(404)
 
@@ -1227,8 +1221,8 @@ describe('the orchestrator registry', () => {
     expect(sessionsAfterOpen.current.sessionId).toEqual(expect.any(String))
     expect(sessionsAfterOpen.current.sessionId).not.toBe(sessionsAfterSecond.body.current.sessionId)
 
-    const noOriginDelete = await postJson(`${rig.url}/api/orchestrator/sessions/${sessionsPinned[1].id}/delete`, { confirmed: true })
-    expect(noOriginDelete.status).toBe(403)
+    const noOwnerDelete = await postJson(`${rig.url}/api/orchestrator/sessions/${sessionsPinned[1].id}/delete`, { confirmed: true })
+    expect(noOwnerDelete.status).toBe(401)
     expect((await pagePost(`${rig.url}/api/orchestrator/sessions/missing-id/delete`, { confirmed: true })).status).toBe(404)
 
     const deleted = await pagePost(`${rig.url}/api/orchestrator/sessions/${sessionsPinned[1].id}/delete`, { confirmed: true })
@@ -1256,9 +1250,9 @@ describe('the orchestrator registry', () => {
     const rig = await makeBridge(files)
     const beforeBranch = (await getJson(`${rig.url}/api/orchestrator/sessions`)).body
 
-    const noOrigin = await postJson(`${rig.url}/api/orchestrator/sessions/branch`, { index: 3, confirmed: true })
-    expect(noOrigin.status).toBe(403)
-    expect(noOrigin.body).toEqual({ error: OWNER_SESSION_PROBLEM })
+    const noOwner = await postJson(`${rig.url}/api/orchestrator/sessions/branch`, { index: 3, confirmed: true })
+    expect(noOwner.status).toBe(401)
+    expect(noOwner.body).toEqual(ownerRefusal)
     expect((await pagePost(`${rig.url}/api/orchestrator/sessions/branch`, { index: 3 })).status).toBe(400)
     const badIndex = await pagePost(`${rig.url}/api/orchestrator/sessions/branch`, { index: 9, confirmed: true })
     expect(badIndex.status).toBe(400)
@@ -1466,7 +1460,7 @@ describe('the orchestrator registry', () => {
   it('refuses a ladder that does not read and a write without a confirmation', async () => {
     const rig = await makeBridge(makeBase())
     const mainToken = rig.bridge.orchestrators().token('orchestrator')
-    const unconfirmed = await tokenPost(`${rig.url}/api/orchestrator/ladder`, { ladder: { subs: [] }, by: 'owner' }, mainToken)
+    const unconfirmed = await tokenPost(`${rig.url}/api/orchestrator/ladder`, { ladder: { subs: [] }, by: 'orchestrator' }, mainToken)
     expect(unconfirmed.body).toEqual({ error: CONFIRM_LADDER_PROBLEM })
 
     const missing = await pagePost(`${rig.url}/api/orchestrator/ladder`, { by: 'owner', confirmed: true })
@@ -1622,8 +1616,8 @@ describe('the orchestrator registry', () => {
       by: 'owner',
       confirmed: true,
     }, mainToken)
-    expect(ownerLadder.status).toBe(403)
-    expect(ownerLadder.body).toEqual({ error: OWNER_LADDER_PROBLEM })
+    expect(ownerLadder.status).toBe(401)
+    expect(ownerLadder.body).toEqual(ownerRefusal)
     expect((await getJson(`${rig.url}/api/orchestrators`)).body[1].scope).toEqual(['src/ui/**'])
 
     const pageLadder = await pagePost(`${rig.url}/api/orchestrator/ladder`, {
@@ -1646,8 +1640,8 @@ describe('the orchestrator registry', () => {
       from: 'owner',
       confirmed: true,
     }, mainToken)
-    expect(ownerMessage.status).toBe(403)
-    expect(ownerMessage.body).toEqual({ error: OWNER_MESSAGE_PROBLEM })
+    expect(ownerMessage.status).toBe(401)
+    expect(ownerMessage.body).toEqual(ownerRefusal)
     expect(rig.chat('frontend').messages.some((message) => message.from === 'owner')).toBe(false)
 
     const orchestratorMessage = await tokenPost(`${rig.url}/api/orchestrator/messages`, {
@@ -1668,7 +1662,7 @@ describe('the orchestrator registry', () => {
     expect(rig.chat('frontend').messages.some((message) => message.from === 'owner' && message.text === 'Do the goal')).toBe(true)
   })
 
-  it('sends a message from the main orchestrator to a sub only from a request with no origin', async () => {
+  it('sends a message from the main orchestrator to a sub only with its token', async () => {
     const rig = await makeBridge(makeBase())
     const mainToken = rig.bridge.orchestrators().token('orchestrator')
     await pagePost(`${rig.url}/api/orchestrator/ladder`, { ladder: { subs: [FRONTEND] }, by: 'owner', confirmed: true })
@@ -1719,13 +1713,13 @@ describe('the orchestrator registry', () => {
     expect(frontend.answer().messages.some((m) => m.from === 'orchestrator' && m.text === 'Resume work')).toBe(true)
   })
 
-  it('requires a valid token or origin for orchestrator stop', async () => {
+  it('requires a valid token or owner credential for orchestrator stop', async () => {
     const rig = await makeBridge(makeBase())
     const mainToken = rig.bridge.orchestrators().token('orchestrator')
 
-    const noOriginNoToken = await tokenPost(`${rig.url}/api/orchestrator/stop`, { confirmed: true }, '')
-    expect(noOriginNoToken.status).toBe(403)
-    expect(noOriginNoToken.body.error).toBe(NO_TOKEN_PROBLEM)
+    const noCredentials = await tokenPost(`${rig.url}/api/orchestrator/stop`, { confirmed: true }, '')
+    expect(noCredentials.status).toBe(401)
+    expect(noCredentials.body).toEqual(ownerRefusal)
 
     const badToken = await tokenPost(`${rig.url}/api/orchestrator/stop`, { confirmed: true }, 'bad-token')
     expect(badToken.status).toBe(403)
@@ -1863,7 +1857,7 @@ describe('the orchestrator registry', () => {
     )
   })
 
-  it('refuses a sub messaging itself with 400 and refuses a message with no token and no origin', async () => {
+  it('refuses a sub messaging itself with 400 and refuses a message with no token or owner credential', async () => {
     const rig = await makeBridge(makeBase({ ladder: { subs: [FRONTEND] } }))
     const frontendToken = rig.bridge.orchestrators().token('frontend')
 
@@ -1881,12 +1875,12 @@ describe('the orchestrator registry', () => {
     )
     expect(selfById.status).toBe(400)
 
-    const noTokenNoOrigin = await postJson(`${rig.url}/api/orchestrator/messages`, {
+    const noCredentials = await postJson(`${rig.url}/api/orchestrator/messages`, {
       to: 'frontend',
       text: 'No token here',
     })
-    expect(noTokenNoOrigin.status).toBe(403)
-    expect(noTokenNoOrigin.body).toEqual({ error: NO_TOKEN_PROBLEM })
+    expect(noCredentials.status).toBe(401)
+    expect(noCredentials.body).toEqual(ownerRefusal)
   })
 
   it('allows at most 6 messages from one orchestrator in 10 minutes and answers 429 on the seventh', async () => {
@@ -1974,8 +1968,8 @@ describe('starting lanes from a sub orchestrator', () => {
       task: 'Fix it.',
       confirmed: true,
     })
-    expect(noToken.status).toBe(403)
-    expect(noToken.body).toEqual({ error: NO_TOKEN_PROBLEM })
+    expect(noToken.status).toBe(401)
+    expect(noToken.body).toEqual(ownerRefusal)
 
     const wrongToken = await tokenPost(`${rig.url}/api/control/runs`, {
       lane: 'opencode',
@@ -2049,7 +2043,7 @@ describe('starting lanes from a sub orchestrator', () => {
     ])
   })
 
-  it('refuses no-Origin requests without valid tokens and lets pages start runs', async () => {
+  it('refuses requests without credentials and lets the owner start runs', async () => {
     const files = makeBase()
     const runner = join(files.base, 'runner.mjs')
     writeFileSync(runner, RUNNER)
@@ -2065,8 +2059,8 @@ describe('starting lanes from a sub orchestrator', () => {
       startedBy: 'orchestrator',
       confirmed: true,
     })
-    expect(claimedNoToken.status).toBe(403)
-    expect(claimedNoToken.body).toEqual({ error: NO_TOKEN_PROBLEM })
+    expect(claimedNoToken.status).toBe(401)
+    expect(claimedNoToken.body).toEqual(ownerRefusal)
     expect(readLines(runnerCalls)).toHaveLength(0)
 
     const subLadder = await tokenPost(`${rig.url}/api/orchestrator/ladder`, {
@@ -2082,8 +2076,8 @@ describe('starting lanes from a sub orchestrator', () => {
       by: 'orchestrator',
       confirmed: true,
     })
-    expect(noTokenLadder.status).toBe(403)
-    expect(noTokenLadder.body).toEqual({ error: NO_TOKEN_PROBLEM })
+    expect(noTokenLadder.status).toBe(401)
+    expect(noTokenLadder.body).toEqual(ownerRefusal)
 
     const wrongTokenLadder = await tokenPost(`${rig.url}/api/orchestrator/ladder`, {
       ladder: { subs: [FRONTEND] },
@@ -2107,8 +2101,8 @@ describe('starting lanes from a sub orchestrator', () => {
       from: 'orchestrator',
       confirmed: true,
     })
-    expect(noTokenMessage.status).toBe(403)
-    expect(noTokenMessage.body).toEqual({ error: NO_TOKEN_PROBLEM })
+    expect(noTokenMessage.status).toBe(401)
+    expect(noTokenMessage.body).toEqual(ownerRefusal)
 
     const page = await pagePost(`${rig.url}/api/control/runs`, {
       lane: 'opencode',
@@ -2281,7 +2275,7 @@ describe('a run the main starts on a sub lane', () => {
 
     const pageRun = await fetch(`${rig.url}/api/control/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: rig.url },
+      headers: { 'content-type': 'application/json', ...await ownerHeadersFor(rig.url) },
       body: JSON.stringify({
         lane: 'opencode',
         task: 'Fix it.',
@@ -2845,7 +2839,7 @@ describe('a lane message mid-run', () => {
     const sent = await pagePost(`${rig.url}/api/orchestrator/messages`, { to: 'lane:opencode', text: 'Wait.', interrupt: false })
     expect(sent.status).toBe(202)
     const statusUrl = `${rig.url}/api/orchestrator/messages/status?id=${sent.body.id}`
-    const page = { headers: { origin: 'http://localhost:5173' } }
+    const page = { headers: await ownerHeadersFor(rig.url) }
     expect((await getJson(statusUrl, page)).status).toBe(200)
 
     writeFileSync(release, 'go\n')

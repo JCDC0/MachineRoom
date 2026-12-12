@@ -1,3 +1,4 @@
+import { fakeOwnerHeaders, fakeResolveOwner } from './helpers/owner.js'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -126,6 +127,7 @@ describe('the room lanes across reviews, Auto and the doctor', () => {
 
     const runAnswers = []
     const runsApi = createRunsApi({
+      resolveOwner: fakeResolveOwner,
       projectRoot: REPO_ROOT,
       runsFolder: runs,
       sendJson: (req, res, status, body) => {
@@ -135,7 +137,7 @@ describe('the room lanes across reviews, Auto and the doctor', () => {
     })
 
     const runHandled = await runsApi.handle(
-      { method: 'POST', headers: { origin: 'http://localhost' } },
+      { method: 'POST', headers: fakeOwnerHeaders },
       {},
       new URL('http://localhost/api/control/runs')
     )
