@@ -105,7 +105,7 @@ server/           the bridge: frames from the lane runs and the sessions, the ag
   network.js        /api/network: the online check over a TCP connection to 1.1.1.1, cached for 30 seconds while a page asks
   search.js         /api/search-provider and the SearXNG, Tavily, Brave and DuckDuckGo search behind the harness web tools
   active-lanes.js   active lane choice, /api/lanes and /api/lanes/active
-  agents-config.js  owner-made lanes, /api/harnesses, /api/lanes/create, update, delete
+  agents-config.js  owner-made lanes, /api/harnesses, /api/lanes/create, update, delete, and Windows Codex app lookup (codexAppProgram, codexProgramFor) across %ProgramFiles%\WindowsApps, CODEX_APP_DIR and %LOCALAPPDATA%\OpenAI\Codex\bin
   family.js         the family tree, `/api/keys`, `/api/family/seats`, `.credential-store.lock` (`withCredentialStoreLock`), `decodePathPart`, `writeFileAtomic`, proposals and agent labels
   agent-depth.js    the subagent depth in <runs>/agent-depth.json: limit and unlocked, the default of 2, GET and POST /api/agent-depth with the owner credential check on writes and no orchestrator write
   seats.js          per-project ring seat limits and orchestrator grants in <runs>/seats-<hash>.json (`readSeats`, `writeSeats`, `setRings`, `setGrant`, `seatCheck`, `overRingProblem`, `ringSummary`, `seatSummary`, `parseSeatCommand` and formatters for `/seats`, `/grant`, `/revoke` and `/agents`)

@@ -514,6 +514,266 @@ describe('Codex app availability', () => {
       realPath: (target) => (target === candidate ? outsideExe : realpathSync.native(target)),
     })).toBeNull()
   })
+
+  function fakeFs({ dirs = {}, files = {}, symlinks = {}, realPaths = {}, unlistable = {} } = {}) {
+    const statCalls = []
+    const dirSet = new Set(Object.keys(dirs))
+    for (const dir of dirSet) {
+      for (const child of dirs[dir] ?? []) {
+        const childPath = join(dir, child)
+        if (!files[childPath]) dirSet.add(childPath)
+      }
+    }
+    return {
+      statCalls,
+      listDir(target) {
+        if (unlistable[target]) {
+          const error = new Error('EPERM')
+          error.code = unlistable[target]
+          throw error
+        }
+        if (!Object.hasOwn(dirs, target)) {
+          const error = new Error('ENOENT')
+          error.code = 'ENOENT'
+          throw error
+        }
+        return dirs[target]
+      },
+      lstatFile(target) {
+        statCalls.push(target)
+        if (symlinks[target]) {
+          const kind = symlinks[target]
+          return { isSymbolicLink: () => true, isDirectory: () => kind === 'dir', isFile: () => kind === 'file' }
+        }
+        if (Object.hasOwn(files, target)) {
+          return { isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true, mtimeMs: files[target] }
+        }
+        if (dirSet.has(target)) {
+          return { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false }
+        }
+        const error = new Error('ENOENT')
+        error.code = 'ENOENT'
+        throw error
+      },
+      statFile(target) {
+        statCalls.push(target)
+        if (Object.hasOwn(files, target)) {
+          return { isFile: () => true, mtimeMs: files[target] }
+        }
+        const error = new Error('ENOENT')
+        error.code = 'ENOENT'
+        throw error
+      },
+      realPath(target) {
+        if (Object.hasOwn(realPaths, target)) return realPaths[target]
+        if (symlinks[target] || Object.hasOwn(files, target) || dirSet.has(target)) return target
+        const error = new Error('ENOENT')
+        error.code = 'ENOENT'
+        throw error
+      },
+    }
+  }
+
+  it('prefers a newer packaged Codex app over an older bin copy', () => {
+    const localAppData = join('C:', 'FakeLocal')
+    const programFiles = join('C:', 'FakeProgramFiles')
+    const binDir = join(localAppData, 'OpenAI', 'Codex', 'bin')
+    const binHash = join(binDir, '0123456789abcdef')
+    const binExe = join(binHash, 'codex.exe')
+    const windowsApps = join(programFiles, 'WindowsApps')
+    const pkgDir = join(windowsApps, 'OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0')
+    const pkgExe = join(pkgDir, 'app', 'resources', 'codex.exe')
+
+    const fileTimes = {
+      [binExe]: 1000,
+      [pkgExe]: 2000,
+    }
+    const fsMock = fakeFs({
+      dirs: {
+        [binDir]: ['0123456789abcdef'],
+        [windowsApps]: ['OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0'],
+        [pkgDir]: ['app'],
+        [join(pkgDir, 'app')]: ['resources'],
+      },
+      files: fileTimes,
+    })
+
+    expect(codexAppProgram({
+      env: { LOCALAPPDATA: localAppData, ProgramFiles: programFiles },
+      platform: 'win32',
+      ...fsMock,
+    })).toBe(pkgExe)
+
+    fileTimes[binExe] = 3000
+    expect(codexAppProgram({
+      env: { LOCALAPPDATA: localAppData, ProgramFiles: programFiles },
+      platform: 'win32',
+      ...fsMock,
+    })).toBe(binExe)
+  })
+
+  it('picks the highest package version and inspects only matching folder names', () => {
+    const programFiles = join('C:', 'FakeProgramFiles')
+    const windowsApps = join(programFiles, 'WindowsApps')
+    const lowerPkg = join(windowsApps, 'OpenAI.Codex_26.9.100.0_x64__2p2nqsd0c76g0')
+    const higherPkg = join(windowsApps, 'OpenAI.Codex_26.10.2.0_x64__2p2nqsd0c76g0')
+    const runtimePkg = join(windowsApps, 'OpenAI.CodexPrimaryRuntime.v26-1209-1414-0_26.1209.1414.0_x64__3k8sg7r9htsxt')
+    const otherPkg = join(windowsApps, 'Other.Vendor_1.0.0.0_x64__0000000000000')
+    const lowerExe = join(lowerPkg, 'app', 'resources', 'codex.exe')
+    const higherExe = join(higherPkg, 'app', 'resources', 'codex.exe')
+
+    const fsMock = fakeFs({
+      dirs: {
+        [windowsApps]: [
+          'OpenAI.Codex_26.9.100.0_x64__2p2nqsd0c76g0',
+          'OpenAI.Codex_26.10.2.0_x64__2p2nqsd0c76g0',
+          'OpenAI.CodexPrimaryRuntime.v26-1209-1414-0_26.1209.1414.0_x64__3k8sg7r9htsxt',
+          'Other.Vendor_1.0.0.0_x64__0000000000000',
+        ],
+        [lowerPkg]: ['app'],
+        [join(lowerPkg, 'app')]: ['resources'],
+        [higherPkg]: ['app'],
+        [join(higherPkg, 'app')]: ['resources'],
+      },
+      files: {
+        [lowerExe]: 5000,
+        [higherExe]: 2000,
+      },
+    })
+
+    expect(codexAppProgram({
+      env: { ProgramFiles: programFiles },
+      platform: 'win32',
+      ...fsMock,
+    })).toBe(higherExe)
+    expect(fsMock.statCalls.some((target) => target.startsWith(runtimePkg) || target.startsWith(otherPkg))).toBe(false)
+  })
+
+  it('skips unlistable folders, symlinked package executables, and off-Windows calls', () => {
+    const localAppData = join('C:', 'FakeLocal')
+    const programFiles = join('C:', 'FakeProgramFiles')
+    const binDir = join(localAppData, 'OpenAI', 'Codex', 'bin')
+    const binExe = join(binDir, '0123456789abcdef', 'codex.exe')
+    const windowsApps = join(programFiles, 'WindowsApps')
+    const linkedPkg = join(windowsApps, 'OpenAI.Codex_26.1210.5.0_x64__2p2nqsd0c76g0')
+    const validPkg = join(windowsApps, 'OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0')
+    const validExe = join(validPkg, 'app', 'resources', 'codex.exe')
+    const envPkg = join('C:', 'CustomCodex')
+    const envExe = join(envPkg, 'app', 'resources', 'codex.exe')
+    const outsideExe = join('C:', 'Outside', 'codex.exe')
+
+    const unlistableApps = fakeFs({
+      dirs: {
+        [binDir]: ['0123456789abcdef'],
+        [windowsApps]: [],
+      },
+      files: {
+        [binExe]: 1000,
+      },
+      unlistable: {
+        [windowsApps]: 'EPERM',
+      },
+    })
+    expect(codexAppProgram({
+      env: { LOCALAPPDATA: localAppData, ProgramFiles: programFiles },
+      platform: 'win32',
+      ...unlistableApps,
+    })).toBe(binExe)
+
+    const withEnvOverride = fakeFs({
+      dirs: {
+        [binDir]: ['0123456789abcdef'],
+        [windowsApps]: [],
+        [envPkg]: ['app'],
+        [join(envPkg, 'app')]: ['resources'],
+      },
+      files: {
+        [binExe]: 1000,
+        [envExe]: 2000,
+      },
+      unlistable: {
+        [windowsApps]: 'EPERM',
+      },
+    })
+    expect(codexAppProgram({
+      env: { LOCALAPPDATA: localAppData, ProgramFiles: programFiles, CODEX_APP_DIR: envPkg },
+      platform: 'win32',
+      ...withEnvOverride,
+    })).toBe(envExe)
+
+    const unlistableBin = fakeFs({
+      dirs: {
+        [binDir]: [],
+        [windowsApps]: [
+          'OpenAI.Codex_26.1210.5.0_x64__2p2nqsd0c76g0',
+          'OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0',
+        ],
+        [linkedPkg]: ['app'],
+        [join(linkedPkg, 'app')]: ['resources'],
+        [validPkg]: ['app'],
+        [join(validPkg, 'app')]: ['resources'],
+      },
+      files: {
+        [validExe]: 2000,
+      },
+      symlinks: {
+        [join(linkedPkg, 'app', 'resources', 'codex.exe')]: 'file',
+      },
+      unlistable: {
+        [binDir]: 'EACCES',
+      },
+    })
+    expect(codexAppProgram({
+      env: { LOCALAPPDATA: localAppData, ProgramFiles: programFiles },
+      platform: 'win32',
+      ...unlistableBin,
+    })).toBe(validExe)
+
+    const outsideReal = fakeFs({
+      dirs: {
+        [windowsApps]: ['OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0'],
+        [validPkg]: ['app'],
+        [join(validPkg, 'app')]: ['resources'],
+      },
+      files: {
+        [validExe]: 2000,
+      },
+      realPaths: {
+        [validExe]: outsideExe,
+      },
+    })
+    expect(codexAppProgram({
+      env: { ProgramFiles: programFiles },
+      platform: 'win32',
+      ...outsideReal,
+    })).toBeNull()
+
+    expect(codexAppProgram({
+      env: { LOCALAPPDATA: localAppData, ProgramFiles: programFiles, CODEX_APP_DIR: envPkg },
+      platform: 'linux',
+      ...withEnvOverride,
+    })).toBeNull()
+  })
+
+  it('uses a packaged Codex app for codexProgramFor and harness availability', () => {
+    const programFiles = tempDir('mr-codex-pkg-pf-')
+    const olderPkg = join(programFiles, 'WindowsApps', 'OpenAI.Codex_26.1208.1.0_x64__2p2nqsd0c76g0', 'app', 'resources', 'codex.exe')
+    const newerPkg = join(programFiles, 'WindowsApps', 'OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0', 'app', 'resources', 'codex.exe')
+    mkdirSync(dirname(olderPkg), { recursive: true })
+    mkdirSync(dirname(newerPkg), { recursive: true })
+    writeFileSync(olderPkg, '')
+    writeFileSync(newerPkg, '')
+    utimesSync(olderPkg, new Date(5000), new Date(5000))
+    utimesSync(newerPkg, new Date(2000), new Date(2000))
+
+    const env = { ProgramFiles: programFiles, PATH: '', Path: '' }
+    expect(codexProgramFor('codex', 'codex', { env, platform: 'win32' })).toBe(newerPkg)
+    expect(isHarnessAvailable('codex', {
+      lanes: { codex: { cli: { harness: 'codex', bin: 'codex' } } },
+      env,
+      platform: 'win32',
+    })).toBe(true)
+  })
 })
 
 describe('POST /api/lanes/create', () => {
