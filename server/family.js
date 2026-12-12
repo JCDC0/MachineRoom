@@ -1,3 +1,4 @@
+import { actorHeaders, isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -33,16 +34,9 @@ export function decodePathPart(encoded, req, res, sendJson) {
   }
 }
 
-export const ORIGIN_LABEL_PROBLEM = 'A request to set an agent label needs a page Origin.'
-export const ORIGIN_TOP_PROBLEM = 'A request to set the top agent needs a page Origin.'
-export const ORIGIN_SEATS_PROBLEM = 'A request to set the seats needs a page Origin.'
 export const SEATS_SHAPE_PROBLEM = 'Seats must be whole numbers from 0, or empty for no limit.'
 export const CONFIRM_TOP_PROBLEM = 'Confirm putting the agent at the top first.'
 export const CONFIRM_SEATS_PROBLEM = 'Confirm the seats first.'
-export const ORIGIN_KEY_PROBLEM = 'A request to set a key needs a page Origin.'
-export const ORIGIN_DELETE_KEY_PROBLEM = 'A request to delete a key needs a page Origin.'
-export const ORIGIN_APPROVE_PROBLEM = 'A request to approve a proposal needs a page Origin.'
-export const ORIGIN_DECLINE_PROBLEM = 'A request to decline a proposal needs a page Origin.'
 
 export const CONFIRM_LABEL_PROBLEM = 'Confirm setting the label first.'
 export const CONFIRM_KEY_PROBLEM = 'Confirm setting the key first.'
@@ -71,12 +65,12 @@ export function familySeatsFor(sendJson, options, ladder) {
   }
 }
 
-export function seatActor(req, sendJson) {
-  if (req.headers.origin) return { owner: true }
-  const header = req.headers['x-machineroom-orchestrator']
-  const token = Array.isArray(header) ? header[0] : header
+export function seatActor(req, sendJson, page) {
+  if (page) return { owner: true }
+  const { token } = actorHeaders(req)
+  if (!token) return null
   const orchestrators = seatContextByBridge.get(sendJson)?.getOrchestrators()
-  const id = orchestrators?.idForToken?.(typeof token === 'string' ? token.trim() : '')
+  const id = orchestrators?.idForToken?.(token)
   return id ? { id } : null
 }
 
@@ -665,7 +659,7 @@ export function createFamilyApi(options = {}) {
   async function handle(req, res, url) {
     const path = url.pathname
     const method = req.method ?? 'GET'
-    const page = Boolean(req.headers.origin)
+    const page = isOwnerRequest(req, options.resolveOwner)
     const orchs = getOrchestrators()
 
     if (path === '/api/family') {
@@ -712,10 +706,7 @@ export function createFamilyApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_SEATS_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {
@@ -753,10 +744,7 @@ export function createFamilyApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_TOP_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const top = body.top
@@ -794,10 +782,7 @@ export function createFamilyApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_LABEL_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
 
@@ -845,10 +830,7 @@ export function createFamilyApi(options = {}) {
       }
 
       if (method === 'POST') {
-        if (!page) {
-          sendJson(req, res, 403, { error: ORIGIN_KEY_PROBLEM })
-          return true
-        }
+        if (!page) return sendOwnerRequired(sendJson, req, res)
         const body = await readJsonBody(req, res)
         if (body === null) return true
 
@@ -894,10 +876,7 @@ export function createFamilyApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_DELETE_KEY_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const name = decodePathPart(keyDeleteMatch[1], req, res, sendJson)
       if (name === null) return true
       const body = await readJsonBody(req, res)
@@ -942,8 +921,8 @@ export function createFamilyApi(options = {}) {
 
       let from = null
       if (!page) {
-        const tokenHeader = req.headers['x-machineroom-orchestrator']
-        const token = typeof tokenHeader === 'string' ? tokenHeader.trim() : Array.isArray(tokenHeader) ? tokenHeader[0].trim() : ''
+        const { token } = actorHeaders(req)
+        if (!token) return sendOwnerRequired(sendJson, req, res)
         const actor = orchs && typeof orchs.idForToken === 'function' ? orchs.idForToken(token) : null
         if (!actor) {
           sendJson(req, res, 403, { error: NO_TOKEN_PROBLEM })
@@ -1040,10 +1019,7 @@ export function createFamilyApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_APPROVE_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const id = decodePathPart(proposalApproveMatch[1], req, res, sendJson)
       if (id === null) return true
       const body = await readJsonBody(req, res)
@@ -1147,10 +1123,7 @@ export function createFamilyApi(options = {}) {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_DECLINE_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const id = decodePathPart(proposalDeclineMatch[1], req, res, sendJson)
       if (id === null) return true
       const body = await readJsonBody(req, res)

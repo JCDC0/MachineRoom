@@ -1,3 +1,4 @@
+import { actorHeaders, isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -33,7 +34,6 @@ const MAIN_BASE = { ref: MAIN_REF, name: 'main' }
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..')
 const DEFAULT_PATCH_LIMIT = 400 * 1024
 const DEFAULT_REVIEW_CONCURRENCY = 4
-export const NOT_OWNER_PROBLEM = 'The caller is not the owner, so the lane was not merged.'
 const MERGE_TIMEOUT_PROBLEM = 'The merge took too long, so it was stopped.'
 const REWIND_CONFIRM_PROBLEM = 'Confirm the rewind first, with the head you read.'
 const FAILED_CHECKS_PROBLEM = 'Checks failed on this head, so the lane was not merged.'
@@ -285,6 +285,7 @@ export async function mapConcurrent(items, limit, fn) {
 }
 
 export function createReviewsApi({
+  resolveOwner,
   projectRoot = '',
   briefsDir = '',
   patchLimit = DEFAULT_PATCH_LIMIT,
@@ -333,20 +334,6 @@ export function createReviewsApi({
     return typeof orchestrators === 'function' ? orchestrators() : null
   }
 
-  function callerId(req) {
-    const registry = orchestratorRegistry()
-    if (!registry || typeof registry.idForToken !== 'function') return null
-    const header = req.headers?.['x-machineroom-orchestrator']
-    const token = typeof header === 'string' ? header.trim() : Array.isArray(header) ? header[0].trim() : ''
-    return registry.idForToken(token)
-  }
-
-  function ownerRequest(req) {
-    const headers = req.headers ?? {}
-    if (headers.origin) return true
-    return Boolean(callerId(req))
-  }
-
   function ladderSubFor(lane) {
     const registry = orchestratorRegistry()
     if (!registry || typeof registry.getLadder !== 'function') return null
@@ -385,8 +372,7 @@ export function createReviewsApi({
     const sub = ladderSubFor(lane)
     if (!sub || sub.restricted !== true) return null
     const parent = parentIdFor(sub)
-    const headers = request?.headers ?? {}
-    const allowed = request?.allowOutside === true && (Boolean(headers.origin) || callerId({ headers }) === parent)
+    const allowed = request?.allowOutside === true && (request.owner || request.actor === parent)
     let changed
     try {
       const text = await runGit(worktree, [
@@ -1127,10 +1113,7 @@ export function createReviewsApi({
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (method === 'POST' && !req.headers?.origin) {
-        sendJson(req, res, 403, { error: 'Only the owner page can rewind a lane.' })
-        return true
-      }
+      if (method === 'POST' && !isOwnerRequest(req, resolveOwner)) return sendOwnerRequired(sendJson, req, res)
       const read = readLanes()
       if (read.status) {
         sendJson(req, res, read.status, { error: read.error })
@@ -1151,14 +1134,18 @@ export function createReviewsApi({
       return true
     }
 
+    let actor
+    let owner = false
     if (mergeRoute) {
       if (method !== 'POST') {
         sendJson(req, res, 405, { error: 'Method not allowed.' })
         return true
       }
-      if (!ownerRequest(req)) {
-        sendJson(req, res, 403, { error: NOT_OWNER_PROBLEM })
-        return true
+      owner = isOwnerRequest(req, resolveOwner)
+      if (!owner) {
+        const { token } = actorHeaders(req)
+        actor = token && orchestratorRegistry()?.idForToken?.(token)
+        if (!actor) return sendOwnerRequired(sendJson, req, res)
       }
     } else if (method !== 'GET') {
       sendJson(req, res, 405, { error: 'Method not allowed.' })
@@ -1180,8 +1167,7 @@ export function createReviewsApi({
         sendJson(req, res, 404, { error: 'Choose a lane from the list.' })
         return true
       }
-      if (mergeRoute && !req.headers?.origin) {
-        const actor = callerId(req)
+      if (actor) {
         const sector = actor === 'orchestrator' ? null : orchestratorRegistry()?.sector?.(actor)
         if (actor !== 'orchestrator' && (!sector || !Array.isArray(sector.lanes) || !sector.lanes.includes(lane))) {
           sendJson(req, res, 403, { error: `The ${sector?.name?.trim() || actor} sector does not hold the lane ${lane}.` })
@@ -1250,7 +1236,7 @@ export function createReviewsApi({
         merging = true
         let answer
         try {
-          const scopeRequest = { allowOutside: body.allowOutside === true, headers: req.headers ?? {} }
+          const scopeRequest = { allowOutside: body.allowOutside === true, owner, actor }
           answer = onProject
             ? await fastForwardLane(lane, worktree, head, baseName, baseHead, scopeRequest)
             : await mergeLane(lane, worktree, head, message, baseName, baseHead, scopeRequest)

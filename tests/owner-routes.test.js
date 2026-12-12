@@ -10,13 +10,14 @@ import { OWNER_HEADER } from '../server/owner-auth.js'
 import { gitPath } from '../server/programPath.js'
 import { startLaneBridge } from './helpers/bridge.js'
 import { withoutRepoEnv } from './helpers/gitEnv.js'
-import { ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
+import { ownerOffRefusal, ownerPairing, ownerRefusal, pairOwner } from './helpers/owner.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
 vi.mock('node:child_process', { spy: true })
 
 const LANES = {
   orchestrator: { name: 'Orchestrator', cli: { harness: 'opencode' } },
+  claude: { name: 'Claude', cli: { harness: 'claude' } },
   opencode: { name: 'OpenCode', cli: { harness: 'opencode' } },
 }
 
@@ -59,6 +60,7 @@ it('requires owner credentials on every migrated route before side effects', asy
   const onOpenProject = vi.fn()
   const assistantRunner = vi.fn(async () => 'Assistant reply')
   const runner = new EventEmitter()
+  const checks = []
   const runnerCommand = { file: 'test-owner-lane', args: [] }
   const realSpawn = (await vi.importActual('node:child_process')).spawn
   let laneTicket
@@ -79,6 +81,7 @@ it('requires owner credentials on every migrated route before side effects', asy
 
     vi.mocked(spawn).mockImplementation((file, args, options) => {
       if (file === runnerCommand.file) {
+        checks.push(args.includes('--test') ? args[args.indexOf('--test') + 1] : null)
         laneTicket = options.env.MACHINEROOM_LANE_TICKET
         return runner
       }
@@ -126,7 +129,7 @@ it('requires owner credentials on every migrated route before side effects', asy
       return { status: response.status, body: response.status === 204 ? null : await response.json() }
     }
 
-    const dispatch = await request('POST', '/api/control/runs', { lane: 'opencode', task: 'Test the room.' }, { origin: url })
+    const dispatch = await request('POST', '/api/control/runs', { lane: 'opencode', task: 'Test the room.' }, ownerHeaders)
     expect(dispatch.status, 'issue the lane ticket').toBe(202)
     expect(Boolean(laneTicket), 'lane ticket issued').toBe(true)
     const orchestratorToken = bridge.orchestrators().token('orchestrator')
@@ -174,6 +177,64 @@ it('requires owner credentials on every migrated route before side effects', asy
       }
     }
 
+    const actor = { origin: url, 'X-MachineRoom-Orchestrator': orchestratorToken }
+    const lane = { origin: url, 'X-MachineRoom-Lane': laneTicket }
+    const mixed = [{ ...actor, ...lane }, { ...actor, ...ownerHeaders }, { ...lane, ...ownerHeaders }]
+    const ownerOnly = [
+      'keys', 'keys/test/delete', 'family/seats', 'family/top', 'family/label',
+      'family/proposals/test/approve', 'family/proposals/test/decline',
+      'harnesses/check', 'harnesses/settings', 'harnesses/claude/probe',
+      'lanes/test/update', 'lanes/test/delete', 'lanes/test/hide', 'lanes/test/show',
+      'control/reviews/test/rewind',
+      ...['compact', 'autocompact', 'model', 'harness', 'mode', 'effort', 'approvals/test',
+        'sessions/new', 'sessions/branch', 'sessions/test', 'sessions/test/open', 'sessions/test/delete',
+      ].map((part) => 'orchestrator/' + part),
+    ]
+    const shared = [
+      'control/runs', 'control/runs/stop', 'control/reviews/test/merge', 'lanes/create', 'lanes/active',
+      'family/proposals', 'orchestrator/ladder', 'orchestrator/stop', 'orchestrator/stop-tree',
+      'orchestrator/messages', 'orchestrator/messages/status?id=unknown',
+    ]
+    for (const route of [...ownerOnly, ...shared]) {
+      const get = route.includes('/status?')
+      const check = (headers) => request(get ? 'GET' : 'POST', '/api/' + route,
+        get ? undefined : { confirmed: false, id: 'missing' }, { origin: url, ...headers })
+      for (const [caller, headers] of refusals) {
+        const answer = await check(headers)
+        const label = route + ' with ' + caller
+        if (shared.includes(route) && (caller === 'orchestrator credential' ||
+            (caller === 'lane credential' && route.startsWith('orchestrator/messages')))) {
+          expect([400, 404], label).toContain(answer.status)
+        } else {
+          expect(answer, label).toEqual({ status: 401, body: ownerRefusal })
+        }
+      }
+      for (const headers of mixed) expect((await check(headers)).status, route).toBe(401)
+      expect([400, 404], route + ' with owner').toContain((await check(ownerHeaders)).status)
+    }
+    for (const [method, route, allowed, status] of [
+      ['GET', 'messages', lane, 200], ['POST', 'failover', lane, 400], ['POST', 'approvals', actor, 400],
+    ]) {
+      for (const headers of [{}, refusals[1][1], ownerHeaders, lane, actor, ...mixed]) {
+        const answer = await request(method, '/api/orchestrator/' + route, method === 'POST' ? {} : undefined, { origin: url, ...headers })
+        expect(answer.status, route).toBe(headers === allowed ? status : 403)
+      }
+    }
+    for (const body of [{ task: 'Run' }, { tasks: ['Run'] }]) {
+      const answer = await request('POST', '/api/control/runs', { ...body, lane: 'opencode', checkCommand: 'custom' }, actor)
+      expect(answer).toEqual({ status: 403, body: { error: 'Only the owner can set a check command.' } })
+    }
+    for (const [path, body] of [
+      ['control/runs', { lane: 'claude', task: 'Run' }],
+      ['control/runs', { lane: 'opencode', task: 'Run', mode: 'bypass' }],
+      ['lanes/create', { name: 'Helper', harness: 'claude', mode: 'bypass' }],
+      ['lanes/create', { name: 'Helper', harness: 'claude' }],
+      ['orchestrator/messages', { to: 'claude', text: 'Run' }],
+    ]) {
+      const answer = await request('POST', '/api/' + path, body, actor)
+      expect(answer, path).toEqual({ status: 403, body: { error: 'Only the owner can start a lane in Bypass.' } })
+    }
+
     expect(modelFetch).not.toHaveBeenCalled()
     expect(mcpSpawn).not.toHaveBeenCalled()
     expect(assistantRunner).not.toHaveBeenCalled()
@@ -188,6 +249,14 @@ it('requires owner credentials on every migrated route before side effects', asy
       expect(answer.status, [method, path, answer.body?.error].filter(Boolean).join(' ')).toBe(status)
       if (path === '/api/mcp/call') expect(answer.body).toMatchObject({ ok: true })
     }
+    const run = { lane: 'opencode', task: 'Use the project check.', allowDirty: true }
+    expect((await request('POST', '/api/control/runs', run, actor)).status).toBe(202)
+    expect(checks.at(-1)).toBe('npm run check')
+    runner.emit('close', 0)
+    expect((await request('POST', '/api/control/runs', {
+      ...run, lane: 'claude', mode: 'bypass', checkCommand: 'owner check',
+    }, ownerHeaders)).status).toBe(202)
+    expect(checks.at(-1)).toBe('owner check')
     expect(modelFetch).toHaveBeenCalledTimes(2)
     expect(readModelPins(runsDir)).toEqual(['alpha'])
     expect(existsSync(join(runsDir, log))).toBe(false)
@@ -202,3 +271,16 @@ it('requires owner credentials on every migrated route before side effects', asy
     }
   }
 }, 30000)
+
+it('explains how to enable controls when pairing is off', async () => {
+  const base = makeTempDir('mr-unpaired-')
+  const started = await startLaneBridge({ projectRoot: base, runsDir: join(base, 'runs') })
+  try {
+    const response = await fetch(started.url + '/api/keys', { method: 'POST', headers: { origin: started.url } })
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual(ownerOffRefusal)
+  } finally {
+    await started.stop()
+    removeTempDir(base)
+  }
+})

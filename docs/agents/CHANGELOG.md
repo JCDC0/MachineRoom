@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Require owner credentials for the remaining controls and reserve custom checks and Bypass starts for the owner (P988).
 - Test held owner reads and the Settings unlock control (P986d).
 - Place owner unlock inside Settings and hold private discovery and previews until unlocked (P986c).
 - Require a paired owner credential for private bridge reads and settings changes (P987c).

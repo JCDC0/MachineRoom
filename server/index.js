@@ -769,7 +769,8 @@ export function createBridge(options = {}) {
     verifyPairing: options.staticDir && port !== VITE_PORT ? options.verifyPairing : undefined,
     now,
   })
-  const { resolveOwner } = ownerAuth
+  const verifiedOwner = Symbol('verifiedOwner')
+  const resolveOwner = (req) => req[verifiedOwner]
   let orchestrators = null
   let activeLanes = null
 
@@ -805,6 +806,7 @@ export function createBridge(options = {}) {
     lanesSourceOption === true || (lanesSourceOption !== null && typeof lanesSourceOption === 'object') || env.MACHINEROOM_LANES === '1'
   const lanesSourceObject = lanesSourceOption !== null && typeof lanesSourceOption === 'object' ? lanesSourceOption : {}
   const reviews = createReviewsApi({
+    resolveOwner,
     projectRoot,
     briefsDir: options.briefsDir ?? process.env.BRIEFS_DIR,
     patchLimit: options.patchLimit,
@@ -928,6 +930,7 @@ export function createBridge(options = {}) {
     orchestrators?.find?.(actorId)?.addRoomReply?.(line)
   }
   activeLanes = createActiveLanesApi({
+    resolveOwner,
     projectRoot,
     runsFolder: resolve(options.runsFolder ?? options.orchestratorFolder ?? lanesSourceObject.folder ?? runsFolder()),
     lanesFile: options.lanesFile,
@@ -945,6 +948,7 @@ export function createBridge(options = {}) {
     readJsonBody,
   })
   const agentsConfig = createAgentsConfigApi({
+    resolveOwner,
     runsFolder: resolve(options.runsFolder ?? options.orchestratorFolder ?? lanesSourceObject.folder ?? runsFolder()),
     projectRoot,
     lanes: () => (lanesSourceOn ? lanesConfig : readLanes()),
@@ -979,6 +983,7 @@ export function createBridge(options = {}) {
   let maskedTotal = 0
   if (lanesSourceOn) {
     orchestrators = createOrchestrators({
+      resolveOwner,
       projectRoot,
       refreshModelDetails: (...args) => endpoints.refreshMissing(...args),
       runsFolder: resolve(options.orchestratorFolder ?? lanesSourceObject.folder ?? runsFolder()),
@@ -1017,6 +1022,8 @@ export function createBridge(options = {}) {
         return runs.startProjectTask({
           lane,
           task: taskText,
+          owner: options.owner,
+          allowedLanes: options.allowedLanes,
           worktree: git ? asked : false,
           allowDirty: false,
           startedBy: 'orchestrator',
@@ -1060,6 +1067,7 @@ export function createBridge(options = {}) {
     now: options.now,
   })
   const familyApi = createFamilyApi({
+    resolveOwner,
     projectRoot,
     runsFolder: bridgeRunsFolder,
     lanes: () => (lanesSourceOn ? lanesConfig : readLanes()),
@@ -2148,6 +2156,7 @@ export function createBridge(options = {}) {
       res.end()
       return
     }
+    req.pairingEnabled = ownerAuth.pairingEnabled()
     const ownOrigin = req.headers.origin === `http://${req.headers.host}` &&
       localOrigin(req.headers.origin)?.port === servingPort
     if (req.method === 'OPTIONS') {
@@ -2180,6 +2189,7 @@ export function createBridge(options = {}) {
       return
     }
 
+    req[verifiedOwner] = ownerAuth.resolveOwner(req)
     if (await briefs.handle(req, res, url)) return
     if (await harnessModelsApi.handle(req, res, url)) return
     if (await agentsConfig.handle(req, res, url)) return

@@ -1,3 +1,4 @@
+import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -5,14 +6,11 @@ import { readAllLanes, readLanes } from './lanes-source.js'
 import { familySeatsFor, seatActor } from './family.js'
 import { formatSeatAction, isUnder, levelOf, overRingProblem, ringSummary, seatCheck } from './seats.js'
 
-export const OWNER_ACTIVE_LANES_PROBLEM = 'A request with no Origin cannot set the active lanes.'
 export const CONFIRM_ACTIVE_LANES_PROBLEM = 'Confirm the active lanes first.'
 export const EMPTY_ACTIVE_LANES_PROBLEM = 'Choose at least one lane.'
 export const REPEATED_ACTIVE_LANE_PROBLEM = 'A lane cannot be listed more than once.'
 const METHOD_NOT_ALLOWED_PROBLEM = 'Method not allowed.'
 export const NO_ACTIVE_CHOICE_PROBLEM = 'Pick the lanes for this project first.'
-export const ORIGIN_HIDE_PROBLEM = 'A request to hide a lane needs a page Origin.'
-export const ORIGIN_SHOW_PROBLEM = 'A request to show a lane needs a page Origin.'
 export const CONFIRM_HIDE_PROBLEM = 'Confirm hiding the lane first.'
 export const CONFIRM_SHOW_PROBLEM = 'Confirm showing the lane first.'
 export const HIDE_ORCHESTRATOR_PROBLEM = 'The orchestrator cannot be hidden.'
@@ -329,7 +327,7 @@ export function createActiveLanesApi(options = {}) {
   async function handle(req, res, url) {
     const path = url.pathname
     const method = req.method ?? 'GET'
-    const page = Boolean(req.headers.origin)
+    const page = isOwnerRequest(req, options.resolveOwner)
 
     if (path === '/api/lanes') {
       if (method !== 'GET') {
@@ -351,11 +349,8 @@ export function createActiveLanesApi(options = {}) {
         sendJson(req, res, 405, { error: METHOD_NOT_ALLOWED_PROBLEM })
         return true
       }
-      const actor = seatActor(req, sendJson)
-      if (!actor) {
-        sendJson(req, res, 403, { error: OWNER_ACTIVE_LANES_PROBLEM })
-        return true
-      }
+      const actor = seatActor(req, sendJson, page)
+      if (!actor) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
 
@@ -476,10 +471,7 @@ export function createActiveLanesApi(options = {}) {
         sendJson(req, res, 405, { error: METHOD_NOT_ALLOWED_PROBLEM })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_HIDE_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const key = hideMatch[1]
       if (key === 'orchestrator') {
         sendJson(req, res, 400, { error: HIDE_ORCHESTRATOR_PROBLEM })
@@ -516,10 +508,7 @@ export function createActiveLanesApi(options = {}) {
         sendJson(req, res, 405, { error: METHOD_NOT_ALLOWED_PROBLEM })
         return true
       }
-      if (!page) {
-        sendJson(req, res, 403, { error: ORIGIN_SHOW_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const key = showMatch[1]
       if (key === 'orchestrator') {
         sendJson(req, res, 400, { error: SHOW_ORCHESTRATOR_PROBLEM })

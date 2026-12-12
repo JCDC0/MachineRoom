@@ -1,3 +1,4 @@
+import { actorHeaders, isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { HARNESS_OFF_PROBLEM, readHarnessSettings } from './harness-settings.js'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -61,13 +62,11 @@ function pathKey(path) {
 export const CONFIRM_LADDER_PROBLEM = 'Confirm the ladder first.'
 export const NO_ORCHESTRATOR_PROBLEM = 'There is no orchestrator with that id.'
 const LADDER_BY_PROBLEM = 'A ladder change comes from the owner or the orchestrator.'
-export const OWNER_LADDER_PROBLEM = 'A request with no Origin cannot change the ladder as the owner.'
 export const PAGE_LADDER_PROBLEM = 'A page cannot change the ladder as the orchestrator.'
-export const OWNER_MESSAGE_PROBLEM = 'A request with no Origin cannot send a message as the owner.'
 export const PAGE_MESSAGE_PROBLEM = 'A page cannot send a message as the orchestrator.'
 const ORCHESTRATOR_TARGET_PROBLEM = 'The orchestrator sends a message to a sub orchestrator.'
 const MESSAGE_FROM_PROBLEM = 'A message comes from the owner or the orchestrator.'
-export const NO_TOKEN_PROBLEM = 'A request with no Origin needs a valid orchestrator token.'
+export const NO_TOKEN_PROBLEM = 'A valid orchestrator token is required.'
 const SECTOR_STOPPING_PROBLEM = 'That sector is stopping.'
 const SUB_STOP_TREE_PROBLEM = 'A sub can only stop its own sector.'
 export const LANE_ENDED_PROBLEM = 'That lane run has ended or is not known.'
@@ -87,15 +86,7 @@ function laneNoRunProblem(key) {
   return `The lane ${key} has no run that can read a message now.`
 }
 export const MAIN_MESSAGE_PROBLEM = 'A message to a sub needs the main orchestrator\'s token.'
-export const OWNER_COMPACT_PROBLEM = 'A request with no Origin cannot compact an orchestrator.'
-export const OWNER_AUTOCOMPACT_PROBLEM = 'A request with no Origin cannot set autocompact.'
-export const OWNER_MODEL_PROBLEM = 'A request with no Origin cannot set the model.'
-export const OWNER_EFFORT_PROBLEM = 'A request with no Origin cannot set effort.'
-export const OWNER_SESSION_PROBLEM = 'A request with no Origin cannot change sessions.'
-export const OWNER_HARNESS_PROBLEM = 'A request with no Origin cannot set the harness.'
-export const OWNER_MODE_PROBLEM = 'A request with no Origin cannot set the mode.'
 export const PAGE_APPROVAL_PROBLEM = 'A page cannot ask for an approval.'
-export const OWNER_ANSWER_PROBLEM = 'A request with no Origin cannot answer an approval.'
 export const APPROVAL_TOOL_PROBLEM = 'Name the tool the approval is for.'
 export const CONFIRM_APPROVAL_PROBLEM = 'Confirm the approval answer first.'
 export const APPROVAL_ALLOW_PROBLEM = 'Say whether to allow the request.'
@@ -240,6 +231,7 @@ function harnessFor(sub) {
 }
 
 export function createOrchestrators({
+  resolveOwner,
   projectRoot = '',
   runsFolder = runsFolderDefault(),
   lanes = {},
@@ -1056,6 +1048,9 @@ export function createOrchestrators({
     const entry = laneMessageEntries.get(id)
     const credential = tokenValue ? `orchestrator:${tokenValue}` : laneTicketValue ? `lane:${laneTicketValue}` : ''
     const sender = credential ? createHash('sha256').update(credential).digest('hex') : ''
+    if (!page && !(tokenValue ? idForToken(tokenValue) : laneTicket?.(laneTicketValue))) {
+      return { status: 404, body: { error: 'not found' } }
+    }
     if (!entry || (!page && sender !== entry.sender)) {
       return { status: 404, body: { error: 'not found' } }
     }
@@ -1214,7 +1209,7 @@ export function createOrchestrators({
         }
         if (typeof startLaneTask === 'function') {
           try {
-            const started = await startLaneTask(target, text, { worktree: page ? body.worktree : undefined })
+            const started = await startLaneTask(target, text, { owner: page, worktree: page ? body.worktree : undefined, allowedLanes: actor && actor !== ORCHESTRATOR_KEY ? sector(actor)?.lanes : null })
             if (!started || started.status !== 202) {
               const status = Number.isInteger(started?.status) ? started.status : 500
               const error = typeof started?.body?.error === 'string' && started.body.error.trim()
@@ -1243,7 +1238,7 @@ export function createOrchestrators({
           ? 'owner'
           : 'orchestrator'
         : body.from
-    if (from === 'owner' && !page) return { status: 403, body: { error: OWNER_MESSAGE_PROBLEM } }
+    if (from === 'owner' && !page) return { status: 403, body: { error: 'Only the owner can send an owner message.' } }
     if (!page) {
       if (from !== 'orchestrator' && from !== actor && from !== `sub:${actor}`) {
         return { status: 400, body: { error: MESSAGE_FROM_PROBLEM } }
@@ -1287,7 +1282,7 @@ export function createOrchestrators({
           : 'orchestrator'
         : body.by
     if (by !== 'owner' && by !== 'orchestrator') return { status: 400, body: { error: LADDER_BY_PROBLEM } }
-    if (by === 'owner' && !page) return { status: 403, body: { error: OWNER_LADDER_PROBLEM } }
+    if (by === 'owner' && !page) return { status: 403, body: { error: 'Only the owner can change the ladder as owner.' } }
     if (by === 'orchestrator' && page) return { status: 403, body: { error: PAGE_LADDER_PROBLEM } }
     const current = readSaved().ladder
     const previousById = new Map(current.subs.map((sub) => [sub.id, sub]))
@@ -1518,9 +1513,8 @@ export function createOrchestrators({
   async function handle(req, res, url) {
     const path = url.pathname
     const method = req.method ?? 'GET'
-    const page = Boolean(req.headers.origin)
-    const tokenHeader = req.headers['x-machineroom-orchestrator']
-    const token = typeof tokenHeader === 'string' ? tokenHeader.trim() : Array.isArray(tokenHeader) ? tokenHeader[0].trim() : ''
+    const page = isOwnerRequest(req, resolveOwner)
+    const { token = '', ticket: laneValue = '' } = actorHeaders(req)
     if (path === '/api/orchestrators') {
       if (method !== 'GET') return methodNotAllowed(req, res)
       sendJson(req, res, 200, list())
@@ -1549,15 +1543,12 @@ export function createOrchestrators({
     }
     if (path === '/api/orchestrator/messages/status') {
       if (method !== 'GET') return methodNotAllowed(req, res)
-      const laneHeader = req.headers['x-machineroom-lane']
-      const laneValue = typeof laneHeader === 'string' ? laneHeader.trim() : Array.isArray(laneHeader) ? laneHeader[0].trim() : ''
+      if (!page && !token && !laneValue) return sendOwnerRequired(sendJson, req, res)
       const out = messageStatus(url.searchParams.get('id'), page, token, laneValue)
       sendJson(req, res, out.status, out.body)
       return true
     }
     if (path === '/api/orchestrator/messages') {
-      const laneHeader = req.headers['x-machineroom-lane']
-      const laneValue = typeof laneHeader === 'string' ? laneHeader.trim() : Array.isArray(laneHeader) ? laneHeader[0].trim() : ''
       if (method === 'GET') {
         const out = laneInbox(page, token, laneValue)
         sendJson(req, res, out.status, out.body)
@@ -1566,14 +1557,13 @@ export function createOrchestrators({
       if (method !== 'POST') return methodNotAllowed(req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
+      if (!page && ((!token && !laneValue) || body.from === 'owner')) return sendOwnerRequired(sendJson, req, res)
       const out = await message(body, page, token, laneValue)
       sendJson(req, res, out.status, out.body)
       return true
     }
     if (path === '/api/orchestrator/failover') {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      const laneHeader = req.headers['x-machineroom-lane']
-      const laneValue = typeof laneHeader === 'string' ? laneHeader.trim() : Array.isArray(laneHeader) ? laneHeader[0].trim() : ''
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const out = takeOver(body, page, token, laneValue)
@@ -1582,6 +1572,7 @@ export function createOrchestrators({
     }
     if (path === '/api/orchestrator/stop') {
       if (method !== 'POST') return methodNotAllowed(req, res)
+      if (!page && !token) return sendOwnerRequired(sendJson, req, res)
       const actor = page ? null : idForToken(token)
       if (!page && !actor) {
         sendJson(req, res, 403, { error: NO_TOKEN_PROBLEM })
@@ -1606,16 +1597,14 @@ export function createOrchestrators({
       if (method !== 'POST') return methodNotAllowed(req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
+      if (!page && !token) return sendOwnerRequired(sendJson, req, res)
       const out = await stopTree(body, page, token)
       sendJson(req, res, out.status, out.body)
       return true
     }
     if (path === '/api/orchestrator/compact') {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_COMPACT_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const instance = find(body.id)
@@ -1629,10 +1618,7 @@ export function createOrchestrators({
     }
     if (path === '/api/orchestrator/autocompact') {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_AUTOCOMPACT_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const instance = find(body.id)
@@ -1646,10 +1632,7 @@ export function createOrchestrators({
     }
     if (path === '/api/orchestrator/model') {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_MODEL_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const instance = find(body.id)
@@ -1664,10 +1647,7 @@ export function createOrchestrators({
     }
     if (path === '/api/orchestrator/harness') {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_HARNESS_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const instance = find(body.id)
@@ -1682,10 +1662,7 @@ export function createOrchestrators({
     }
     if (path === '/api/orchestrator/mode') {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_MODE_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const instance = find(body.id)
@@ -1743,10 +1720,7 @@ export function createOrchestrators({
     const approvalMatch = /^\/api\/orchestrator\/approvals\/([^/?#]+)$/.exec(path)
     if (approvalMatch) {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_ANSWER_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       if (body.confirmed !== true) {
@@ -1774,10 +1748,7 @@ export function createOrchestrators({
     }
     if (path === '/api/orchestrator/effort') {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_EFFORT_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const instance = find(body.id)
@@ -1805,10 +1776,7 @@ export function createOrchestrators({
     }
     if (path === '/api/orchestrator/sessions/new') {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_SESSION_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const instance = find(body.id || url.searchParams.get('id'))
@@ -1822,10 +1790,7 @@ export function createOrchestrators({
     }
     if (path === '/api/orchestrator/sessions/branch') {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_SESSION_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
       const instance = find(body.id || url.searchParams.get('id'))
@@ -1840,10 +1805,7 @@ export function createOrchestrators({
     const openMatch = /^\/api\/orchestrator\/sessions\/([^/?#]+)\/open$/.exec(path)
     if (openMatch) {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_SESSION_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const sid = decodePathPart(openMatch[1], req, res, sendJson)
       if (sid === null) return true
       const body = await readJsonBody(req, res)
@@ -1860,10 +1822,7 @@ export function createOrchestrators({
     const deleteMatch = /^\/api\/orchestrator\/sessions\/([^/?#]+)\/delete$/.exec(path)
     if (deleteMatch) {
       if (method !== 'POST') return methodNotAllowed(req, res)
-      if (!page) {
-        sendJson(req, res, 403, { error: OWNER_SESSION_PROBLEM })
-        return true
-      }
+      if (!page) return sendOwnerRequired(sendJson, req, res)
       const sid = decodePathPart(deleteMatch[1], req, res, sendJson)
       if (sid === null) return true
       const body = await readJsonBody(req, res)
@@ -1892,10 +1851,7 @@ export function createOrchestrators({
         return true
       }
       if (method === 'POST') {
-        if (!page) {
-          sendJson(req, res, 403, { error: OWNER_SESSION_PROBLEM })
-          return true
-        }
+        if (!page) return sendOwnerRequired(sendJson, req, res)
         const body = await readJsonBody(req, res)
         if (body === null) return true
         const instance = find(body.id || url.searchParams.get('id'))
@@ -1913,6 +1869,7 @@ export function createOrchestrators({
       if (method !== 'POST') return methodNotAllowed(req, res)
       const body = await readJsonBody(req, res)
       if (body === null) return true
+      if (!page && (!token || body.by === 'owner')) return sendOwnerRequired(sendJson, req, res)
       const out = ladderChange(body, page, token)
       sendJson(req, res, out.status, out.body)
       return true

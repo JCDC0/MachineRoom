@@ -15,8 +15,22 @@ export function isOwnerRequest(req, resolveOwner) {
   return resolveOwner?.(req) === 'owner'
 }
 
+export function actorHeaders(req) {
+  const headers = req.headers ?? {}
+  const token = headers['x-machineroom-orchestrator']
+  const ticket = headers['x-machineroom-lane']
+  if (headers[OWNER_HEADER.toLowerCase()] !== undefined || (token !== undefined && ticket !== undefined)) return {}
+  const single = (value) => typeof value === 'string' && !value.includes(',') ? value.trim() : ''
+  return { token: single(token), ticket: single(ticket) }
+}
+
+export const BYPASS_PROBLEM = 'Only the owner can start a lane in Bypass.'
+
 export function sendOwnerRequired(sendJson, req, res) {
-  sendJson(req, res, 401, { error: 'Unlock the room to do this.', owner: true })
+  const error = req.pairingEnabled === false
+    ? 'Owner controls are off for this room. Start it from a terminal with machineroom and enter a pairing value.'
+    : 'Unlock the room to do this.'
+  sendJson(req, res, 401, { error, owner: true })
   return true
 }
 
