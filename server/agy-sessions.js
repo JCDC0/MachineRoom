@@ -323,7 +323,6 @@ export function createAgySessionsReader(options = {}) {
           if (status !== IDLE_STATUS) entry.ended = false
         }
         if (depth !== entry.depth) entry.depth = depth
-        if (skipped.has(rawId)) entry.skipped = true
         if (stamp !== '' && stamp !== entry.lastModified) {
           entry.lastModified = stamp
           entry.changed = true
@@ -393,10 +392,39 @@ export function createAgySessionsReader(options = {}) {
     return root.run?.open ? root.run : startRun(root)
   }
 
+  function clearTreePending(root) {
+    for (const member of treeOf(root)) {
+      pending.delete(member.id)
+      member.openCalls = 0
+    }
+  }
+
+  function markSkipped(entry) {
+    if (entry.skipped) return
+    entry.skipped = true
+    entry.held = []
+    pending.delete(entry.id)
+    if (entry.parentId) {
+      if (entry.openCalls > 0) {
+        const root = rootOf(entry)
+        if (root?.run?.open) root.run.openCalls = Math.max(0, root.run.openCalls - entry.openCalls)
+      }
+      entry.openCalls = 0
+    } else {
+      for (const member of treeOf(entry)) {
+        member.held = []
+        pending.delete(member.id)
+        member.openCalls = 0
+      }
+    }
+    if (entry.run?.open) endRun(entry, 'succeeded')
+  }
+
   function endRun(root, status) {
     const run = root.run
     if (!run?.open) return
     run.open = false
+    clearTreePending(root)
     const at = now()
     safeEmit({
       type: 'heartbeat.run.status',
@@ -611,6 +639,7 @@ export function createAgySessionsReader(options = {}) {
     if (json.type !== 'GENERIC') return
     const list = pending.get(entry.id)
     const call = list?.shift()
+    if (list && list.length === 0) pending.delete(entry.id)
     if (!call) return
     const run = root.run
     if (!run?.open) return
@@ -789,7 +818,7 @@ export function createAgySessionsReader(options = {}) {
       const skipped = skippedSessions()
       for (const source of homes) takeRows(source, readRows(source), skipped)
       for (const entry of conversations.values()) {
-        if (skipped.has(entry.rawId)) entry.skipped = true
+        if (!entry.skipped && skipped.has(entry.rawId)) markSkipped(entry)
       }
       const entries = [...conversations.values()].sort(byDepth)
       if (!primed) lookBack(entries)
@@ -843,6 +872,7 @@ export function createAgySessionsReader(options = {}) {
     projectRoot,
     sessions: () => conversations,
     metaFiles: () => metaFiles,
+    pending: () => pending,
     open: () => new Map([...conversations.values()].filter((entry) => entry.run?.open).map((entry) => [entry.id, entry.run])),
     emit,
   }
