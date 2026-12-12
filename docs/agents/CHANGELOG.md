@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Align `ROOM.md`, `CODE.md`, `OWNER-AUTH.md`, `ARCHITECTURE.md` and `README.md` with owner credential pairing and view-only modes (P991).
+- Lock the owner session on a bridge replacement and recover the unlock control after a failed status read (P992).
 - Test held owner reads and the Settings unlock control (P986d).
 - Place owner unlock inside Settings and hold private discovery and previews until unlocked (P986c).
 - Require a paired owner credential for private bridge reads and settings changes (P987c).

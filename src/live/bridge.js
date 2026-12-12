@@ -1,10 +1,20 @@
+import { ownerSession } from '../control/ownerSession.js'
 import { toAgents } from './source.js'
 import { FOLDER_SHAPE, FOLDER_SHAPE_ACCEPT, readFileList, readTreeVersion, rememberTreeVersion, treeVersionFor } from './tree.js'
 
 const treeStarts = new Map()
+const bridgeStarts = new Map()
 
 function readTreeStart(data) {
   return typeof data?.start === 'string' && data.start !== '' ? data.start : null
+}
+
+function noteBridgeStart(url, start) {
+  if (start === null) return
+  const key = String(url ?? '').replace(/\/+$/, '')
+  const previous = bridgeStarts.get(key) ?? null
+  bridgeStarts.set(key, start)
+  if (previous !== null && previous !== start) ownerSession.lock()
 }
 
 function treeNotice(event) {
@@ -41,8 +51,10 @@ export async function discoverBridge({ url, root, fetchImpl = fetch }) {
   const tree = readFileList(raw)
   if (tree.error) throw new Error(tree.error)
   const version = readTreeVersion(raw)
+  const start = readTreeStart(raw)
   rememberTreeVersion(url, version)
-  rememberTreeStart(url, readTreeStart(raw))
+  rememberTreeStart(url, start)
+  noteBridgeStart(url, start)
   const rootPath = typeof raw.rootPath === 'string' && raw.rootPath !== '' ? raw.rootPath : null
   return { agents: toAgents(agents), rootName: root ?? tree.root, rootPath, files: tree.files, version }
 }
@@ -131,6 +143,8 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
     } catch {
       return
     }
+    const frameStart = typeof event.lastEventId === 'string' ? /^([^:]+):\d+$/.exec(event.lastEventId)?.[1] ?? null : null
+    if (frameStart) noteBridgeStart(url, frameStart)
     const id = typeof event.lastEventId === 'string' && event.lastEventId !== '' ? event.lastEventId : frame?.id
     const known = typeof id === 'string' || typeof id === 'number'
     if (known) lastId = String(id)
@@ -144,8 +158,10 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
     } catch {
       return
     }
+    const start = readTreeStart(data)
+    noteBridgeStart(url, start)
     const tree = readFileList(data)
-    if (!tree.error) applyTree(tree, readTreeStart(data))
+    if (!tree.error) applyTree(tree, start)
   }
 
   function needsTree(start, version) {
@@ -194,6 +210,7 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
       if (pendingTree !== request) return
       const version = readTreeVersion(raw)
       const start = readTreeStart(raw)
+      noteBridgeStart(url, start)
       if (raw === null || (start !== null && start !== request.start) || version > request.version) {
         resetRecovery()
         return
@@ -273,6 +290,7 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
         data = JSON.parse(event.data)
       } catch {}
       const start = readTreeStart(data)
+      noteBridgeStart(url, start)
       lastId = start === null ? null : `${start}:0`
       onReset(data)
     })
@@ -297,6 +315,7 @@ export function openBridge({ url, since, onFrame, onTree, onStatus, onReset = ()
       if (source !== current) return
       const notice = treeNotice(event)
       if (!notice) return
+      noteBridgeStart(url, notice.start)
       if (pendingTree) {
         if (!bufferTreeEvent(pendingTree, 'tree-fetch', null, notice)) pauseForTree()
         return
