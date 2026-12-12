@@ -1334,6 +1334,101 @@ describe('the Antigravity session reader and its runs', () => {
     expect(frames).toEqual([])
     expect(reader.open().size).toBe(0)
   })
+
+  it('clears held lines when an undecided conversation is marked skipped', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const runs = join(base, 'runs')
+    mkdirSync(runs, { recursive: true })
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, runsFolder: runs, frames })
+    reader.tick()
+
+    addConversation(dbPath, { id: 'a6c00023' })
+    writeTranscript(home, 'a6c00023', [userInput(0), planner(1, [readCall(join(projectRoot, 'src', 'one.js'))])])
+    reader.tick()
+
+    const entry = reader.sessions().get('a6c00023')
+    expect(entry.decision).toBe('unknown')
+    expect(entry.held).toHaveLength(2)
+
+    writeFileSync(join(runs, 'agy-held.meta.json'), `${JSON.stringify({ lane: 'agy', project: projectRoot, sessionId: 'a6c00023' })}\n`)
+    const later = new Date(Date.now() + 60000)
+    utimesSync(runs, later, later)
+    appendTranscript(home, 'a6c00023', [planner(2, [projectRead(join(projectRoot, 'src', 'two.js'))])])
+    reader.tick()
+
+    expect(entry.skipped).toBe(true)
+    expect(entry.held).toEqual([])
+    expect(frames).toEqual([])
+  })
+
+  it('adjusts the root open calls when a child conversation is marked skipped', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const runs = join(base, 'runs')
+    mkdirSync(runs, { recursive: true })
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, runsFolder: runs, frames, quietMs: 60000 })
+    reader.tick()
+
+    addConversation(dbPath, { id: 'a6c00024' })
+    writeTranscript(home, 'a6c00024', [planner(1, [projectRead(join(projectRoot, 'src', 'root.js'))]), generic(2, 'ok')])
+    addConversation(dbPath, { id: 'a6c00025', parent: 'a6c00024', agent: 'child-lane', depth: 1 })
+    writeTranscript(home, 'a6c00025', [planner(1, [projectRead(join(projectRoot, 'src', 'child.js'))])])
+    reader.tick()
+
+    const root = reader.sessions().get('a6c00024')
+    const child = reader.sessions().get('a6c00025')
+    expect(reader.open().has('a6c00024')).toBe(true)
+    expect(root.run.openCalls).toBe(1)
+    expect(child.openCalls).toBe(1)
+    expect(reader.pending().has('a6c00025')).toBe(true)
+
+    writeFileSync(join(runs, 'agy-child.meta.json'), `${JSON.stringify({ lane: 'agy', project: projectRoot, sessionId: 'a6c00025' })}\n`)
+    const later = new Date(Date.now() + 60000)
+    utimesSync(runs, later, later)
+    setStatus(dbPath, 'a6c00024', 'CASCADE_RUN_STATUS_IDLE')
+    reader.tick()
+
+    expect(child.skipped).toBe(true)
+    expect(child.openCalls).toBe(0)
+    expect(root.run.openCalls).toBe(0)
+    expect(reader.pending().has('a6c00025')).toBe(false)
+    expect(reader.open().has('a6c00024')).toBe(false)
+    expect(frames.filter((frame) => frame.type === 'heartbeat.run.status').map((frame) => frame.payload.status)).toEqual([
+      'running',
+      'succeeded',
+    ])
+  })
+
+  it('clears the pending map when a tree ends with unanswered calls', () => {
+    const { projectRoot, home, dbPath } = setup()
+    let time = 1000000
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, frames, now: () => time, quietMs: 1000 })
+    reader.tick()
+
+    addConversation(dbPath, { id: 'a6c00026' })
+    writeTranscript(home, 'a6c00026', [planner(1, [projectRead(join(projectRoot, 'src', 'root.js'))])])
+    addConversation(dbPath, { id: 'a6c00027', parent: 'a6c00026', agent: 'worker', depth: 1 })
+    writeTranscript(home, 'a6c00027', [planner(1, [projectRead(join(projectRoot, 'src', 'worker.js'))])])
+    reader.tick()
+
+    expect(reader.open().has('a6c00026')).toBe(true)
+    expect(reader.pending().has('a6c00026')).toBe(true)
+    expect(reader.pending().has('a6c00027')).toBe(true)
+
+    time += 30 * 60 * 1000
+    reader.tick()
+
+    expect(reader.open().has('a6c00026')).toBe(false)
+    expect(reader.pending().size).toBe(0)
+
+    const beforeTurnTwo = frames.length
+    appendTranscript(home, 'a6c00026', [userInput(2, 'Next.'), generic(3, 'late answer')])
+    reader.tick()
+
+    expect(stepsOf(frames.slice(beforeTurnTwo))).toEqual([])
+  })
 })
 
 function setupHomeDb(dir) {
@@ -1351,6 +1446,13 @@ function writeHomeTranscript(dir, id, items) {
   const path = join(dir, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, items.map((item) => `${JSON.stringify(item)}\n`).join(''))
+  return path
+}
+
+function appendHomeTranscript(dir, id, items) {
+  const path = join(dir, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
+  mkdirSync(dirname(path), { recursive: true })
+  appendFileSync(path, items.map((item) => `${JSON.stringify(item)}\n`).join(''))
   return path
 }
 
@@ -1501,5 +1603,55 @@ describe('the Antigravity session reader across app and CLI homes', () => {
     expect(childDone.root_conversation_id).toBe('cli:a6c00055')
     expect(childDone.name).toBe('cli-worker')
     expect(childDone.tool_info.output).toBe('child ok')
+  })
+
+  it('closes an open run and emits nothing more when a CLI-home conversation is marked skipped after priming', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const cliDir = join(home, '.gemini', 'antigravity-cli')
+    const cliDbPath = setupHomeDb(cliDir)
+    const runs = join(base, 'runs')
+    mkdirSync(runs, { recursive: true })
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, runsFolder: runs, frames })
+    reader.tick()
+
+    addConversation(cliDbPath, { id: 'a6c00057' })
+    writeHomeTranscript(cliDir, 'a6c00057', [
+      userInput(0),
+      planner(1, [projectRead(join(projectRoot, 'src', 'cli.js'))]),
+    ])
+    reader.tick()
+
+    const entry = reader.sessions().get('cli:a6c00057')
+    expect(reader.open().has('cli:a6c00057')).toBe(true)
+    expect(reader.pending().has('cli:a6c00057')).toBe(true)
+    const beforeSkip = frames.length
+
+    writeFileSync(join(runs, 'agy-cli-late.meta.json'), `${JSON.stringify({ lane: 'agy', project: projectRoot, sessionId: 'a6c00057' })}\n`)
+    const later = new Date(Date.now() + 60000)
+    utimesSync(runs, later, later)
+    appendHomeTranscript(cliDir, 'a6c00057', [
+      generic(2, 'late result'),
+      planner(3, [projectRead(join(projectRoot, 'src', 'more.js'))]),
+    ])
+    reader.tick()
+
+    expect(entry.skipped).toBe(true)
+    expect(entry.held).toEqual([])
+    expect(reader.open().size).toBe(0)
+    expect(reader.pending().size).toBe(0)
+    expect(frames.slice(beforeSkip).map((frame) => [frame.type, frame.payload.status])).toEqual([
+      ['heartbeat.run.status', 'succeeded'],
+    ])
+    const afterSkip = frames.length
+
+    appendHomeTranscript(cliDir, 'a6c00057', [
+      generic(4, 'even later'),
+      planner(5, [projectRead(join(projectRoot, 'src', 'final.js'))]),
+    ])
+    reader.tick()
+
+    expect(frames).toHaveLength(afterSkip)
+    expect(entry.lines).toBe(2)
   })
 })
