@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read the owner's GitHub Copilot CLI sessions from `.copilot/session-state` and register `copilot-session` in `--sessions` (P998).
 - Read the owner's Codex sessions from `CODEX_HOME/sessions` and register `codex-session` in `--sessions` (P996).
 - Read Antigravity CLI sessions from `<home>/.gemini/antigravity-cli` beside `<home>/.gemini/antigravity` in `server/agy-sessions.js` with per-home ids and shared `skippedSessions` checks (P997).
 - Align `LIVE.md`, `OWNER-AUTH.md`, `ORCHESTRATOR-AGENT.md`, `FREE-HIERARCHY.md` and `HIERARCHY.md` with P988 owner credentials and actor limits (P995).

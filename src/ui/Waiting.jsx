@@ -6,8 +6,9 @@ const READER_LABELS = {
   'claude-session': 'Claude Code',
   'opencode-session': 'OpenCode',
   'codex-session': 'Codex',
+  'copilot-session': 'GitHub Copilot',
 }
-const READER_ORDER = ['Claude Code', 'OpenCode', 'Codex']
+const READER_ORDER = ['Claude Code', 'OpenCode', 'Codex', 'GitHub Copilot']
 
 function isSessionReader(agent) {
   const key = String(agent?.key ?? '').trim().toLowerCase()
