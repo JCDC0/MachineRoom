@@ -31,7 +31,8 @@ describe('laneStarter', () => {
     expect(cleanStartedBy(null)).toBe(null)
     expect(sessionKeyFor({ harness: 'claude', session: 's1' })).toBe('claude-session')
     expect(sessionKeyFor({ harness: 'opencode', session: 's1' })).toBe('opencode-session')
-    expect(sessionKeyFor({ harness: 'codex', session: 's1' })).toBe('')
+    expect(sessionKeyFor({ harness: 'codex', session: 's1' })).toBe('codex-session')
+    expect(sessionKeyFor({ harness: 'machineroom', session: 's1' })).toBe('')
   })
 
   it.each([['agy', 'antigravity-session'], ['hermes', 'hermes-session']])('seats a %s session that started a lane', (harness, key) => {
