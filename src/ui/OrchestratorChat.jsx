@@ -6,6 +6,7 @@ import { roomNoticeSummary } from './roomNotice.js'
 import LaneConversation from './LaneConversation.jsx'
 import CompactCard from './AgentStrip.jsx'
 import { useDialogFocus } from './dialogFocus.js'
+import { onPageVisible, pageHidden } from './pageVisibility.js'
 import { useHarnessModels } from './ModelRefresh.jsx'
 import ModelPicker from './ModelPicker.jsx'
 import {
@@ -342,12 +343,18 @@ export default function OrchestratorChat({
     }
 
     readListRef.current = readList
-    readList()
-    const timer = setInterval(readList, ORCH_REFRESH_MS)
+    function pollList() {
+      if (pageHidden()) return
+      readList()
+    }
+    pollList()
+    const timer = setInterval(pollList, ORCH_REFRESH_MS)
+    const stopVisible = onPageVisible(readList)
 
     return () => {
       stopped = true
       clearInterval(timer)
+      stopVisible()
       readListRef.current = null
     }
   }, [open, client, orchestrators])
@@ -448,12 +455,17 @@ export default function OrchestratorChat({
     }
 
     readChatRef.current = readChat
-    readChat()
-    const timer = setInterval(readChat, ORCH_REFRESH_MS)
+    function pollChat() {
+      if (pageHidden()) return
+      readChat()
+    }
+    pollChat()
+    const timer = setInterval(pollChat, ORCH_REFRESH_MS)
+    const stopVisible = onPageVisible(readChat)
     let unsubscribe = null
     if (typeof client.subscribe === 'function') {
       unsubscribe = client.subscribe((notice) => {
-        if (notice && notice.topic === 'orchestrator') {
+        if (notice && notice.topic === 'orchestrator' && !pageHidden()) {
           readChat()
           readListRef.current?.()
         }
@@ -463,6 +475,7 @@ export default function OrchestratorChat({
     return () => {
       stopped = true
       clearInterval(timer)
+      stopVisible()
       unsubscribe?.()
       readChatRef.current = null
     }
@@ -520,18 +533,24 @@ export default function OrchestratorChat({
     }
 
     readTeamRef.current = readTeam
-    readTeam()
-    const timer = setInterval(readTeam, ORCH_REFRESH_MS)
+    function pollTeam() {
+      if (pageHidden()) return
+      readTeam()
+    }
+    pollTeam()
+    const timer = setInterval(pollTeam, ORCH_REFRESH_MS)
+    const stopVisible = onPageVisible(readTeam)
     let unsubscribe = null
     if (typeof client.subscribe === 'function') {
       unsubscribe = client.subscribe((notice) => {
-        if (notice && notice.topic === 'orchestrator') readTeam()
+        if (notice && notice.topic === 'orchestrator' && !pageHidden()) readTeam()
       })
     }
 
     return () => {
       stopped = true
       clearInterval(timer)
+      stopVisible()
       unsubscribe?.()
       readTeamRef.current = null
     }
