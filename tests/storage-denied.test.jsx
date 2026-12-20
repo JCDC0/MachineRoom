@@ -26,7 +26,7 @@ describe('render faults', () => {
       await withDom(async ({ root, container, window }) => {
         window.innerWidth = 1280
         await act(async () => root.render(<Hud mode="replay" snapshot={snapshot} speeds={[1]} sidebar={<Broken />} inspector={<div>Inspector survives</div>} />))
-        expect(container.textContent).toContain('This panel stopped: Sidebar: broken part.')
+        expect(container.textContent).toContain('This panel (Sidebar) stopped: broken part. Pick another tab, then come back.')
         expect(container.textContent).toContain('Inspector survives')
       })
     } finally { error.mockRestore() }

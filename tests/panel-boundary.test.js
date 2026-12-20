@@ -9,11 +9,11 @@ const TAIL = 'Pick another tab, then come back.'
 
 const TAB_IDS = ['dispatch', 'tasks', 'meters', 'agents', 'reviews']
 const LOADING_TEXT = {
-  dispatch: 'Loading dispatch options...',
+  dispatch: 'Loading Start options...',
   tasks: 'Loading tasks...',
-  meters: 'Loading meters...',
+  meters: 'Loading cost data...',
   agents: 'Loading lanes...',
-  reviews: 'Loading reviews...',
+  reviews: 'Loading branches to merge...',
 }
 
 describe('panelStoppedText', () => {

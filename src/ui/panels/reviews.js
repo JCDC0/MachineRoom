@@ -14,9 +14,9 @@ function formatChecks(checks) {
 
 export function formatChecksNotice(checks) {
   const state = normalizeChecks(checks)
-  if (state === 'passed') return 'Checks passed for this head.'
-  if (state === 'failed') return 'Checks failed for this head.'
-  return 'Warning: checks are unchecked for this head.'
+  if (state === 'passed') return 'Checks passed for the latest commit.'
+  if (state === 'failed') return 'Checks failed for the latest commit.'
+  return 'Warning: the latest commit has not been checked.'
 }
 
 export function canMerge(review) {
@@ -107,11 +107,11 @@ export const CLAIMS_PREVIEW_LINES = 3
 
 export function formatEvidence(evidence) {
   if (!evidence || typeof evidence !== 'object') return null
-  const staleNote = evidence.stale === true ? ' (an older head was checked)' : ''
+  const staleNote = evidence.stale === true ? ' (an older commit was checked)' : ''
   const checkedHead =
     typeof evidence.checkedHead === 'string' ? evidence.checkedHead.trim() : ''
   if (checkedHead === '') {
-    return `Not checked on this head${staleNote}`
+    return `Not checked on the latest commit${staleNote}`
   }
   const checks = Array.isArray(evidence.checks) ? evidence.checks : []
   const result = checks.length > 0 ? checks[0]?.result : null

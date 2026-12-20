@@ -450,7 +450,7 @@ describe('Dispatch live touched overlap warning', () => {
       expect(container.textContent).toContain('Now editing in opencode: src/a.js')
       expect(container.textContent).not.toContain('Also declared by opencode:')
 
-      const confirmButton = buttonWithText(container, 'Confirm')
+      const confirmButton = buttonWithText(container.querySelector('.brief-confirm-card'), 'Run')
       expect(confirmButton.disabled).toBeFalsy()
       expect(confirmButton.hasAttribute('disabled')).toBe(false)
       await act(async () => {

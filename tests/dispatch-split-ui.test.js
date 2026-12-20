@@ -64,7 +64,7 @@ describe('DispatchPanel split run', () => {
       await act(async () => {
         runButton.click()
       })
-      const confirm = buttonWithText(container, 'Confirm')
+      const confirm = buttonWithText(container, 'Run')
       expect(confirm).not.toBeNull()
       await act(async () => {
         confirm.click()
@@ -123,7 +123,7 @@ describe('DispatchPanel split run', () => {
       await act(async () => {
         runButton.click()
       })
-      const confirm = buttonWithText(container, 'Confirm')
+      const confirm = buttonWithText(container, 'Run')
       await act(async () => {
         confirm.click()
       })
@@ -168,7 +168,7 @@ describe('DispatchPanel split run', () => {
       await act(async () => {
         runButton.click()
       })
-      const confirm = buttonWithText(container, 'Confirm')
+      const confirm = buttonWithText(container, 'Run')
       await act(async () => {
         confirm.click()
       })
@@ -229,7 +229,7 @@ describe('DispatchPanel split run', () => {
       await act(async () => {
         runButton.click()
       })
-      const confirm = buttonWithText(container, 'Confirm')
+      const confirm = buttonWithText(container, 'Run')
       await act(async () => {
         confirm.click()
       })

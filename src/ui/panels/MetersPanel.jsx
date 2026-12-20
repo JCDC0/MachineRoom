@@ -7,7 +7,7 @@ import { subscribeToNotices } from './notices.js'
 
 export const CostsModeContext = createContext('live')
 
-export const METERS_UNAVAILABLE = 'Cost needs a newer bridge.'
+export const METERS_UNAVAILABLE = 'Cost needs a newer bridge. Update the bridge and restart MachineRoom.'
 
 function tokenCount(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
@@ -76,8 +76,8 @@ export default function MetersPanel({ client, initialCosts = null }) {
       const costData = await client.costs()
       setCosts(costData && typeof costData === 'object' ? costData : null)
     } catch (err) {
-      if (isInitial) setLoadError(err.message || 'Could not load meters.')
-      else setRefreshError(err?.message || 'Could not refresh meters.')
+      if (isInitial) setLoadError(err.message || 'Could not load cost data. Check the bridge and try again.')
+      else setRefreshError(err?.message || 'Could not refresh cost data. Check the bridge and try again.')
     } finally {
       if (isInitial) {
         setLoading(false)
@@ -125,7 +125,7 @@ export default function MetersPanel({ client, initialCosts = null }) {
       {!canRead && !hasCosts ? (
         <div className="panel-state is-dim mono">{METERS_UNAVAILABLE}</div>
       ) : loading ? (
-        <div className="panel-state mono">Loading meters...</div>
+        <div className="panel-state mono">Loading cost data...</div>
       ) : loadError ? (
         <div className="panel-state">
           <div className="panel-error-message">{loadError}</div>

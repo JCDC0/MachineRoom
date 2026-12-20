@@ -367,7 +367,7 @@ describe('the Dispatch worktree box', () => {
       await act(async () => {
         runButton.click()
       })
-      const confirm = buttonWithText(container, 'Confirm')
+      const confirm = buttonWithText(container, 'Run')
       await act(async () => {
         confirm.click()
         await Promise.resolve()

@@ -84,7 +84,7 @@ describe('DispatchPanel auto lane', () => {
       expect(container.textContent).toContain(`Picked by the routing policy: ${REASON}`)
 
       await act(async () => {
-        buttonWithText(container, 'Confirm').click()
+        buttonWithText(container.querySelector('.brief-confirm-card'), 'Run').click()
       })
       await settleTimers()
       expect(calls.start).toEqual([{ lane: 'opencode2', body: { tasks: ['One.'], worktree: true } }])
@@ -145,7 +145,7 @@ describe('DispatchPanel auto lane', () => {
       expect(container.textContent).toContain('Lane: opencode2')
 
       await act(async () => {
-        buttonWithText(container, 'Confirm').click()
+        buttonWithText(container.querySelector('.brief-confirm-card'), 'Run').click()
       })
       await settleTimers()
       expect(calls.start).toEqual([{ lane: 'opencode2', body: { tasks: ['One.'], worktree: true } }])
@@ -173,7 +173,7 @@ describe('DispatchPanel auto lane', () => {
         buttonWithText(container, 'Run').click()
       })
       await act(async () => {
-        buttonWithText(container, 'Confirm').click()
+        buttonWithText(container.querySelector('.brief-confirm-card'), 'Run').click()
       })
       await settleTimers()
 
@@ -181,7 +181,7 @@ describe('DispatchPanel auto lane', () => {
       expect(container.textContent).toContain('That lane is already running.')
       expect(container.textContent).toContain('Preview the route again.')
       expect(buttonWithText(container, 'Preview again')).not.toBeNull()
-      const confirm = buttonWithText(container, 'Confirm')
+      const confirm = buttonWithText(container.querySelector('.brief-confirm-card'), 'Run')
       expect(confirm.disabled === true || confirm.getAttribute('disabled') !== null).toBe(true)
     })
   })

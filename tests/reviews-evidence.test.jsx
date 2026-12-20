@@ -88,14 +88,14 @@ describe('Reviews evidence helpers', () => {
       evidence: { checkedHead: null, checks: [], stale: false },
     })
     const row = reviewRow(review)
-    expect(row.evidenceText).toBe('Not checked on this head')
-    expect(row.evidenceText).not.toContain('an older head was checked')
+    expect(row.evidenceText).toBe('Not checked on the latest commit')
+    expect(row.evidenceText).not.toContain('an older commit was checked')
 
     const html = renderToString(
       createElement(ReviewsPanel, { client: makeClient([review]), initialReviews: [review] })
     )
-    expect(html).toContain('Not checked on this head')
-    expect(html).not.toContain('an older head was checked')
+    expect(html).toContain('Not checked on the latest commit')
+    expect(html).not.toContain('an older commit was checked')
   })
 
   it('adds the note when an older head was checked', () => {
@@ -103,13 +103,13 @@ describe('Reviews evidence helpers', () => {
       evidence: { checkedHead: null, checks: [], stale: true },
     })
     expect(reviewRow(review).evidenceText).toBe(
-      'Not checked on this head (an older head was checked)'
+      'Not checked on the latest commit (an older commit was checked)'
     )
 
     const html = renderToString(
       createElement(ReviewsPanel, { client: makeClient([review]), initialReviews: [review] })
     )
-    expect(html).toContain('Not checked on this head (an older head was checked)')
+    expect(html).toContain('Not checked on the latest commit (an older commit was checked)')
   })
 
   it('leaves the evidence line out when the review carries none', () => {

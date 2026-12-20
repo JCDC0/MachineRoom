@@ -874,8 +874,8 @@ describe('Dispatch when it cannot show the project form', () => {
   }
 
   it('chooses the sentence from lanes mode and the code lanes', () => {
-    expect(NO_LANES_FORM_LINE).toBe('Runs start from a room opened with --lanes: npm run serve -- up --lanes.')
-    expect(NO_CODE_LANE_FORM_LINE).toBe('No code lane is set up. Add one in Agents, Build a team.')
+    expect(NO_LANES_FORM_LINE).toBe('Runs need lanes. Start the room with: npm run serve -- up --lanes')
+    expect(NO_CODE_LANE_FORM_LINE).toBe('No lane is set up. Add one in the Agents tab.')
     expect(projectFormNotice({ lanesMode: false, lanes: [] })).toBe(NO_LANES_FORM_LINE)
     expect(projectFormNotice({ lanesMode: true, lanes: [] })).toBe(NO_CODE_LANE_FORM_LINE)
     expect(projectFormNotice({ lanesMode: true, lanes: [{ key: 'opencode' }] })).toBe('')
@@ -1008,7 +1008,7 @@ describe('Dispatch Own worktree confirm card', () => {
       await settle()
       const card = container.querySelector('.brief-confirm-card')
       expect(card.textContent).toContain(
-        'The lane works in its own worktree, .worktrees/opencode inside the project, on a new branch from detached HEAD 4f3c9a1.'
+        'The lane works in its own worktree, .worktrees/opencode inside the project, on a new branch from detached commit 4f3c9a1.'
       )
     })
   })
@@ -1218,7 +1218,7 @@ describe('Dispatch confirm card with multiple check commands', () => {
       expect(field.tagName).toBe('TEXTAREA')
       expect(field.getAttribute('rows')).toBe('2')
       expect(container.textContent).toContain(
-        'One command per line, run in order after each task; the queue commits what is left only when all pass. Empty uses npm test when package.json has one.'
+        'One command per line, run after each task. A task commits only when all pass. Empty runs npm test when package.json has one.'
       )
 
       await type(root, field, 'npm test\nnpm run check\nnpm run build')
@@ -1237,7 +1237,7 @@ describe('Dispatch confirm card with multiple check commands', () => {
       expect(card).not.toBeNull()
       expect(card.textContent).toContain('Check: npm test, then npm run check.')
 
-      await click(root, buttonWithText(container, 'Confirm'))
+      await click(root, buttonWithText(card, 'Run'))
       await settle()
       expect(saved).toEqual(['npm test\nnpm run check'])
       expect(started).toHaveLength(1)

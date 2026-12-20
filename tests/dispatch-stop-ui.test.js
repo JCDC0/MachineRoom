@@ -92,7 +92,7 @@ describe('DispatchPanel running row Stop action', () => {
       expect(card.textContent).toContain('Task: Fix the panel badge.')
       expect(card.textContent).toContain(secondStart)
 
-      await click(root, buttonWithText(card, 'Confirm'))
+      await click(root, buttonWithText(card, 'Stop'))
       await settle(15)
 
       expect(stopCalls).toEqual([
@@ -124,7 +124,7 @@ describe('DispatchPanel running row Stop action', () => {
       await click(root, buttonWithText(row, 'Stop'))
       await settle(10)
       const card = row.querySelector('.brief-confirm-card')
-      await click(root, buttonWithText(card, 'Confirm'))
+      await click(root, buttonWithText(card, 'Stop'))
       await settle(15)
 
       expect(card.querySelector('[role="alert"]').textContent).toBe('That start time does not match the running run.')

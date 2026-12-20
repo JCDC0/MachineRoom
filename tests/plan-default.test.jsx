@@ -279,7 +279,7 @@ describe('planByDefault setting and Dispatch behavior', () => {
       expect(card).not.toBeNull()
       expect(card.textContent).not.toContain('This lane has no Plan mode.')
 
-      await click(root, buttonWithText(container, 'Confirm'))
+      await click(root, buttonWithText(container.querySelector('[aria-label="Confirm project run"]'), 'Run'))
       await settle(20)
 
       expect(startCalls[0]).toEqual({
@@ -294,7 +294,7 @@ describe('planByDefault setting and Dispatch behavior', () => {
       await type(root, container.querySelector('#project-run-task'), 'Edit the route.')
       await click(root, buttonWithText(container, 'Run'))
       await settle(10)
-      await click(root, buttonWithText(container, 'Confirm'))
+      await click(root, buttonWithText(container.querySelector('[aria-label="Confirm project run"]'), 'Run'))
       await settle(20)
 
       expect(startCalls[1]).toEqual({
@@ -349,7 +349,7 @@ describe('planByDefault setting and Dispatch behavior', () => {
       expect(card).not.toBeNull()
       expect(card.textContent).toContain('This lane has no Plan mode.')
 
-      await click(root, buttonWithText(container, 'Confirm'))
+      await click(root, buttonWithText(container.querySelector('[aria-label="Confirm project run"]'), 'Run'))
       await settle(20)
 
       expect(startCalls[0]).toEqual({
@@ -366,7 +366,7 @@ describe('planByDefault setting and Dispatch behavior', () => {
       expect(secondCard).not.toBeNull()
       expect(secondCard.textContent).toContain('This lane has no Plan mode.')
 
-      await click(root, buttonWithText(container, 'Confirm'))
+      await click(root, buttonWithText(container.querySelector('[aria-label="Confirm project run"]'), 'Run'))
       await settle(20)
 
       expect(startCalls[1]).toEqual({
@@ -405,7 +405,7 @@ describe('planByDefault setting and Dispatch behavior', () => {
       expect(card).not.toBeNull()
       expect(card.textContent).not.toContain('This lane has no Plan mode.')
 
-      await click(root, buttonWithText(container, 'Confirm'))
+      await click(root, buttonWithText(container.querySelector('[aria-label="Confirm project run"]'), 'Run'))
       await settle(20)
       expect(startCalls[0]).toEqual({
         lane: 'hermes',
@@ -444,7 +444,7 @@ describe('planByDefault setting and Dispatch behavior', () => {
       expect(card).not.toBeNull()
       expect(card.textContent).not.toContain('This lane has no Plan mode.')
 
-      await click(root, buttonWithText(card, 'Confirm'))
+      await click(root, buttonWithText(card, 'Run'))
       await settleTimers()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3000)
@@ -484,7 +484,7 @@ describe('planByDefault setting and Dispatch behavior', () => {
       expect(entries[1].textContent).toContain('This lane has no Plan mode.')
       expect(entries[2].textContent).toContain('This lane has no Plan mode.')
 
-      await click(root, buttonWithText(card, 'Confirm'))
+      await click(root, buttonWithText(card, 'Run'))
       await settleTimers()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3000)
@@ -524,7 +524,7 @@ describe('planByDefault setting and Dispatch behavior', () => {
       expect(firstCard).not.toBeNull()
       expect(firstCard.textContent).not.toContain('This lane has no Plan mode.')
 
-      await click(root, buttonWithText(firstCard, 'Confirm'))
+      await click(root, buttonWithText(firstCard, 'Run'))
       await settleTimers()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3000)
@@ -548,7 +548,7 @@ describe('planByDefault setting and Dispatch behavior', () => {
       await type(root, container.querySelector('#project-run-task'), 'Four.\n---\nFive.')
       await click(root, buttonWithText(container, 'Run 2 tasks on 2 lanes'))
       await settleTimers()
-      await click(root, buttonWithText(container.querySelector('[aria-label="Confirm project runs"]'), 'Confirm'))
+      await click(root, buttonWithText(container.querySelector('[aria-label="Confirm project runs"]'), 'Run'))
       await settleTimers()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3000)
@@ -564,7 +564,7 @@ describe('planByDefault setting and Dispatch behavior', () => {
       await type(root, container.querySelector('#project-run-task'), 'Six.\n---\nSeven.')
       await click(root, buttonWithText(container, 'Run 2 tasks on 2 lanes'))
       await settleTimers()
-      await click(root, buttonWithText(container.querySelector('[aria-label="Confirm project runs"]'), 'Confirm'))
+      await click(root, buttonWithText(container.querySelector('[aria-label="Confirm project runs"]'), 'Run'))
       await settleTimers()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3000)
