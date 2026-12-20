@@ -72,5 +72,5 @@ Read back against main at `9ddc152a`.
 - Finding 3 holds. `codex.js:88` reads `change.path` on a `null` entry and the throw leaves the line reader. Medium, brief P971.
 - Finding 4 holds. `reset()` in `pipeline.js` clears every run map but `firstRunByAgent`. Medium, brief P972.
 - Finding 5 holds. `state.js` deletes `workByRun` on any `run.end`, including the synthetic expiry, and `run.resume` starts from an empty set. Medium, brief P972.
-- Finding 6 is Low and listed in `architecture/LIMITS.md`.
+- Finding 6 was fixed by P1024: `src/model/state.js` caps untracked touched files not in the current tree at `UNTRACKED_FILE_LIMIT` (2,000, oldest first), never drops tree files or files held by an open call, and drops an untracked folder only when nothing under it is left.
 - Finding 7 was fixed by P1023: `src/model/parsers/agy.js` tracks ended child conversation ids and evicts the oldest once more than `ENDED_CONVERSATION_LIMIT` (200) have ended, while keeping active and recent ended children resumable under their original keys.

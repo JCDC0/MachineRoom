@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { makeTree } from '../src/model/paths.js'
-import { CALL_LIMIT, RECENT_KEEP_MS, RECENT_LIMIT, apply, createState, freshRecent } from '../src/model/state.js'
+import { CALL_LIMIT, RECENT_KEEP_MS, RECENT_LIMIT, UNTRACKED_FILE_LIMIT, apply, createState, freshRecent } from '../src/model/state.js'
 
 const tree = makeTree({ root: 'demo', files: ['src/a.js', 'src/b.js', 'docs/notes.md'] })
 const agents = [{ key: 'hermes', name: 'Hermes' }, { key: 'agy', name: 'agy' }]
@@ -145,5 +145,93 @@ describe('tool calls in a long run', () => {
     expect(calls.has('c0')).toBe(false)
     apply(state, { type: 'tool.end', agent: 'hermes', runId: 'r1', time: 6001, order: 6001, id: 'last', ok: false })
     expect(state.files.get('src/b.js').failed).toBe(true)
+  })
+})
+
+describe('untracked touched files', () => {
+  const endCall = (agent, id, time, runId = 'r1') => ({ type: 'tool.end', agent, runId, time, order: time, id, ok: true })
+
+  it('caps untracked entries oldest first, keeps tree files, and drops empty untracked folders', () => {
+    const withCreated = makeTree({ root: 'demo', files: ['src/a.js', 'src/later.js'], created: ['src/later.js'] })
+    const state = createState(withCreated, agents)
+    const initialTreeCount = state.files.size
+    expect(UNTRACKED_FILE_LIMIT).toBe(2000)
+    expect(state.missingFiles).toBe(1)
+
+    apply(state, { type: 'run.start', agent: 'hermes', runId: 'r1', time: 0, order: 0 })
+    apply(state, call('hermes', 'tree-read', [touch('src/a.js')], 1))
+    apply(state, endCall('hermes', 'tree-read', 2))
+
+    apply(state, call('hermes', 'touch-old', [touch('gone-dir/sub/old.js')], 3))
+    apply(state, endCall('hermes', 'touch-old', 4))
+    apply(state, call('hermes', 'touch-src', [touch('src/missing-in-tree.js')], 5))
+    apply(state, endCall('hermes', 'touch-src', 6))
+    apply(state, call('hermes', 'touch-live-dir', [touch('shared-dir/temp.js')], 7))
+    apply(state, endCall('hermes', 'touch-live-dir', 8))
+    state.files.set('shared-dir/real.js', { path: 'shared-dir/real.js', exists: true, reads: 0, writes: 0, failed: false, yellow: false })
+
+    for (let i = 0; i < UNTRACKED_FILE_LIMIT + 5; i += 1) {
+      const time = 10 + i * 2
+      const id = `u${i}`
+      apply(state, call('hermes', id, [touch(`gen/f${i}.js`)], time))
+      apply(state, endCall('hermes', id, time + 1))
+    }
+
+    expect(state.files.has('src/a.js')).toBe(true)
+    expect(state.files.has('src/later.js')).toBe(true)
+    expect(state.files.has('shared-dir/real.js')).toBe(true)
+    expect(state.files.has('gone-dir/sub/old.js')).toBe(false)
+    expect(state.files.has('src/missing-in-tree.js')).toBe(false)
+    expect(state.files.has('shared-dir/temp.js')).toBe(false)
+    expect(state.files.has('gen/f0.js')).toBe(false)
+    expect(state.files.has('gen/f4.js')).toBe(false)
+    expect(state.files.has('gen/f5.js')).toBe(true)
+    expect(state.files.has(`gen/f${UNTRACKED_FILE_LIMIT + 4}.js`)).toBe(true)
+    expect(state.files.size).toBe(initialTreeCount + 1 + UNTRACKED_FILE_LIMIT)
+    expect(state.missingFiles).toBe(1 + UNTRACKED_FILE_LIMIT)
+    expect(state.existingFiles).toBe(2)
+
+    expect(state.dirs.has('')).toBe(true)
+    expect(state.dirs.has('src')).toBe(true)
+    expect(state.dirs.has('gen')).toBe(true)
+    expect(state.dirs.has('shared-dir')).toBe(true)
+    expect(state.dirs.has('gone-dir')).toBe(false)
+    expect(state.dirs.has('gone-dir/sub')).toBe(false)
+  })
+
+  it('never drops an untracked file held by an open call and prunes it once released', () => {
+    const state = createState(tree, agents)
+    apply(state, { type: 'run.start', agent: 'hermes', runId: 'r1', time: 0, order: 0 })
+    apply(state, call('hermes', 'held-unselected', [touch('held-dir/one.js')], 1, 'r1'))
+    apply(state, { type: 'run.start', agent: 'hermes', runId: 'r2', time: 2, order: 2 })
+    apply(state, call('hermes', 'held-selected', [touch('held-dir/two.js')], 3, 'r2'))
+
+    for (let i = 0; i < UNTRACKED_FILE_LIMIT + 10; i += 1) {
+      const time = 10 + i * 2
+      const id = `u${i}`
+      apply(state, call('hermes', id, [touch(`gen/f${i}.js`)], time, 'r2'))
+      apply(state, endCall('hermes', id, time + 1, 'r2'))
+    }
+
+    expect(state.files.has('held-dir/one.js')).toBe(true)
+    expect(state.files.has('held-dir/two.js')).toBe(true)
+    expect(state.dirs.has('held-dir')).toBe(true)
+    expect(state.files.has('gen/f0.js')).toBe(false)
+    expect(state.files.has('gen/f11.js')).toBe(false)
+    expect(state.files.has('gen/f12.js')).toBe(true)
+    expect(state.files.size).toBe(tree.files.length + UNTRACKED_FILE_LIMIT)
+
+    apply(state, call('hermes', 'extra', [touch('gen/extra.js')], 10000, 'r2'))
+    apply(state, endCall('hermes', 'extra', 10001, 'r2'))
+    expect(state.files.has('held-dir/one.js')).toBe(true)
+    expect(state.files.has('held-dir/two.js')).toBe(true)
+
+    apply(state, endCall('hermes', 'held-unselected', 10002, 'r1'))
+    expect(state.files.has('held-dir/one.js')).toBe(true)
+    apply(state, call('hermes', 'after', [touch('gen/after.js')], 10003, 'r2'))
+    apply(state, endCall('hermes', 'after', 10004, 'r2'))
+    expect(state.files.has('held-dir/one.js')).toBe(false)
+    expect(state.files.has('held-dir/two.js')).toBe(true)
+    expect(state.dirs.has('held-dir')).toBe(true)
   })
 })
