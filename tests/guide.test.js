@@ -67,7 +67,7 @@ afterEach(() => {
 })
 
 describe('guide steps', () => {
-  it('holds five short steps, each with a label and one sentence', () => {
+  it('holds five short steps, each with a label and short sentences', () => {
     expect(GUIDE_STEPS).toHaveLength(5)
     expect(GUIDE_STEPS.map((step) => step.label)).toEqual([
       'The lens',
@@ -78,7 +78,8 @@ describe('guide steps', () => {
     ])
     for (const step of GUIDE_STEPS) {
       expect(step.text.endsWith('.')).toBe(true)
-      expect(step.text.split('.').length - 1).toBe(1)
+      expect(step.text.split('.').length - 1).toBeGreaterThanOrEqual(1)
+      expect(step.text.split('.').length - 1).toBeLessThanOrEqual(3)
       expect(step.text.length).toBeGreaterThan(20)
       expect(step.text.length).toBeLessThan(180)
     }
@@ -86,30 +87,25 @@ describe('guide steps', () => {
 
   it('names the lens, the dock, the tunnel and colours, the chat and the keys', () => {
     expect(GUIDE_STEPS[0].text).toContain('room sits in the lens at the top')
-    expect(GUIDE_STEPS[0].text).toContain('project name is at its top left')
+    expect(GUIDE_STEPS[0].text).toContain('project name is at the top left')
     expect(GUIDE_STEPS[0].text).toContain('folder cards')
 
-    expect(GUIDE_STEPS[1].text).toContain('dock has three columns')
-    expect(GUIDE_STEPS[1].text).toContain('agent list on the left')
-    expect(GUIDE_STEPS[1].text).toContain('selected agent, else the first working, else the orchestrator in the middle')
-    expect(GUIDE_STEPS[1].text).toContain('settings and costs on the right')
+    expect(GUIDE_STEPS[1].text).toContain('Below the room, the bar shows agents, details, costs and settings.')
 
     expect(GUIDE_STEPS[2].text).toContain('grey tunnel')
-    expect(GUIDE_STEPS[2].text).toContain('a star in its own colour travels it')
-    expect(GUIDE_STEPS[2].text).toContain('white is a read or write')
+    expect(GUIDE_STEPS[2].text).toContain('with a star in its colour')
+    expect(GUIDE_STEPS[2].text).toContain('White is a read or write')
     expect(GUIDE_STEPS[2].text).toContain('green is finished')
     expect(GUIDE_STEPS[2].text).toContain('red is a failure')
 
-    expect(GUIDE_STEPS[3].text).toContain('chat sits at the bottom right')
-    expect(GUIDE_STEPS[3].text).toContain('runs with --lanes')
-    expect(GUIDE_STEPS[3].text).toContain('click Chat')
+    expect(GUIDE_STEPS[3].text).toContain('Press / or click Chat to talk to the orchestrator.')
     expect(GUIDE_STEPS[3].text).not.toContain('Attach')
-    expect(GUIDE_STEPS[3].text).toContain('tabs switch between them')
+    expect(GUIDE_STEPS[3].text).toContain('Use tabs to switch between orchestrators.')
 
-    expect(GUIDE_STEPS[4].text).toContain('C opens Work')
-    expect(GUIDE_STEPS[4].text).toContain('L the event log')
-    expect(GUIDE_STEPS[4].text).toContain('/ opens the chat with --lanes or the assistant in a replay')
-    expect(GUIDE_STEPS[4].text).toContain('? lists every key')
+    expect(GUIDE_STEPS[4].text).toContain('Press C for Work')
+    expect(GUIDE_STEPS[4].text).toContain('L for the event log')
+    expect(GUIDE_STEPS[4].text).toContain('Press / for chat or Assistant')
+    expect(GUIDE_STEPS[4].text).toContain('? for every key')
   })
 
   it('clamps a step number to the list', () => {
@@ -377,13 +373,10 @@ describe('first boot and Connect tour entry', () => {
     expect(html).toContain('Replay what this page has seen')
     expect(html).toContain('This visit')
     expect(html).not.toContain('5 min run')
-    expect(html).toContain('Plays back what this page has seen since the first conversation')
-    expect(html).toContain('For a sample run, take the tour.')
+    expect(html).toContain('Plays back what this page saw since your first chat.')
+    expect(html).toContain('Use the bottom bar to seek and set speed.')
     expect(html).toContain('machineroom YOUR-PROJECT')
-    expect(html).toContain('in the MachineRoom folder')
-    expect(html.indexOf('machineroom YOUR-PROJECT')).toBeLessThan(
-      html.indexOf('npm run serve -- up --root YOUR-PROJECT')
-    )
+    expect(html).toContain('Bridge URL')
   })
 
   it('starts the replay when Take the tour is clicked', async () => {
@@ -452,11 +445,13 @@ describe('tour steps, selector lookup and card placement', () => {
       '.hud-sessions-button',
     ])
     expect(TOUR_STEPS[0].text).toContain('This lens')
-    expect(TOUR_STEPS[1].text).toContain('This terminal chip')
+    expect(TOUR_STEPS[1].text).toContain('This card sits beside')
     expect(TOUR_STEPS[2].text).toContain('This tunnel runs grey')
     expect(TOUR_STEPS[2].text).toContain("a star in the agent's colour")
+    expect(TOUR_STEPS[5].text).toContain('Settings and costs')
+    expect(TOUR_STEPS[6].text).toContain('This bar plays or pauses')
     expect(TOUR_STEPS[7].text).toContain('This action row opens Work for tasks, runs and reviews')
-    expect(LIVE_TOUR_STEPS[1].text).toContain('This terminal chip')
+    expect(LIVE_TOUR_STEPS[1].text).toContain('This card shows')
     expect(LIVE_TOUR_STEPS[2].text).toContain('This model picker')
     expect(LIVE_TOUR_STEPS[5].text).toContain('This New conversation button')
     for (const step of [...TOUR_STEPS, ...LIVE_TOUR_STEPS]) {

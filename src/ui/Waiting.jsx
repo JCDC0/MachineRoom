@@ -48,7 +48,7 @@ const STATUS_COPY = {
   live: {
     badge: 'Connected',
     title: 'Waiting for the first run',
-    detail: 'The room is waiting for the first run. Start one from Work, then Start (C), or with npm run run-lane.',
+    detail: 'Waiting for the first run. Press C to open Work and start a task.',
     tone: 'live',
   },
   reconnecting: {
@@ -90,7 +90,7 @@ export default function Waiting({ agents = [], status = 'connecting', orchestrat
   const detail =
     status === 'live' && hasOrchestrator
       ? wide
-        ? 'Nothing is running yet. Press / or click Chat at the top, and the chat sits in the lower half, under the transport.'
+        ? 'Nothing is running yet. Press / or click Chat to open it below.'
         : 'Nothing is running yet. Press / or click Chat at the top, and the chat opens at the bottom right.'
       : copy.detail
   const roster = Array.isArray(agents) ? agents : []

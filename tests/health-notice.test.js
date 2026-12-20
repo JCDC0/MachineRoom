@@ -37,7 +37,7 @@ describe('healthNotice', () => {
   it('warns when the runner looks stopped', () => {
     expect(healthNotice({ ok: true, runner: { alive: false } })).toEqual({
       tone: 'red',
-      title: 'The runner looks stopped. Restart MachineRoom to start it again.',
+      title: 'The task runner stopped. Restart MachineRoom to start it again.',
       lines: [],
     })
     expect(healthNotice({ ok: true, runner: { alive: true } })).toBeNull()
@@ -48,7 +48,7 @@ describe('healthNotice', () => {
     const problem = "The last tree read failed: EACCES: permission denied, scandir 'C:\\Users\\<name>\\project'."
     expect(healthNotice({ ok: true, problems: [problem] })).toEqual({
       tone: 'red',
-      title: 'A source looks stopped',
+      title: 'One feed stopped. Check that its agent process is running.',
       lines: [problem],
     })
   })
@@ -57,7 +57,7 @@ describe('healthNotice', () => {
     const problem = 'The OpenCode session source stopped: The database file is missing.'
     expect(healthNotice({ ok: true, problems: [problem] })).toEqual({
       tone: 'red',
-      title: 'A source looks stopped',
+      title: 'One feed stopped. Check that its agent process is running.',
       lines: [problem],
     })
   })
@@ -73,7 +73,7 @@ describe('healthNotice', () => {
     const opencode = 'The OpenCode session source stopped: The database file is missing.'
     expect(healthNotice({ ok: true, problems: [tree, opencode] })).toEqual({
       tone: 'red',
-      title: 'A source looks stopped',
+      title: 'One feed stopped. Check that its agent process is running.',
       lines: [tree, opencode],
     })
   })
@@ -203,7 +203,7 @@ describe('Hud health chip rendering', () => {
       })
     )
     expect(html).toContain('class="hud-health is-red"')
-    expect(html).toContain('The runner looks stopped. Restart MachineRoom to start it again.')
+    expect(html).toContain('The task runner stopped. Restart MachineRoom to start it again.')
     expect(html).toContain('<span class="hud-health-chip mono">')
     expect(html).not.toContain('Health details')
   })
@@ -228,7 +228,7 @@ describe('Hud health chip rendering', () => {
       expect(String(hud.className)).not.toContain('is-disconnected')
       const chip = container.querySelector('.hud-health-chip')
       expect(chip).not.toBeNull()
-      expect(chip.textContent).toContain('A source looks stopped')
+      expect(chip.textContent).toContain('One feed stopped. Check that its agent process is running.')
       await click(root, chip)
       const lines = [...container.querySelectorAll('li')].map((item) => item.textContent)
       expect(lines).toEqual([tree, opencode])

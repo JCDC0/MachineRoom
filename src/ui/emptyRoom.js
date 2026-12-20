@@ -1,5 +1,5 @@
 export const EMPTY_ROOM_TEXT =
-  'This folder is empty. Open another project in Projects, or start a lane in Work, then Start, with C.'
+  'This folder is empty. Open another folder in Projects, or press C to start a task in Work.'
 
 export function emptyRoomLine({ live = false, simulated = false, status = '', files = 0, agents = [] } = {}) {
   if (!live || simulated) return ''

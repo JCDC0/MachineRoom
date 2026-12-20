@@ -75,7 +75,7 @@ function replayHtml(liveAvailable) {
 describe('the replay line', () => {
   it('names the recorded run and the Connect path', () => {
     expect(REPLAY_LINE).toBe(
-      'This is a recorded run. Connect to your project to talk to the orchestrator.'
+      'This is a replay. Connect to your project to talk to the orchestrator.'
     )
   })
 

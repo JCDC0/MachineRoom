@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update onboarding, empty room, waiting, guide, launcher, setup, health notice and replay wording from the UI text audit while keeping `MachineRoom` as one word (P1005).
+
 - Distrust folder and meta file stamps read within two seconds (or unreadable) via `server/folder-stamp.js` in the Claude, Antigravity, Hermes, Codex and Copilot session readers (P1003).
 - Bound `projectSessionIds` in `server/index.js` to `PROJECT_SESSION_LIMIT` (500) ids per session key, moving refreshed ids to the newest end and dropping the oldest (P1002).
 - The Codex session reader lists a folder again when its last listing came within two seconds of the folder's change, so a rollout added in the same clock tick is not missed (the Windows CI failure on `7e51799c`).

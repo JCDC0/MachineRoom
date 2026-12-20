@@ -27,7 +27,7 @@ describe('Waiting close button', () => {
         })
       )
       expect(html).toContain(
-        'Nothing is running yet. Press / or click Chat at the top, and the chat sits in the lower half, under the transport.'
+        'Nothing is running yet. Press / or click Chat to open it below.'
       )
       expect(html).not.toContain('bottom right')
     } finally {
