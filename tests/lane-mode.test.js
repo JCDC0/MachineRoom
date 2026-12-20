@@ -62,7 +62,7 @@ describe('a lane mode leaves the command line alone', () => {
   it('builds the AGY command with no mode', () => {
     expect(commandFor({ lane: lanes.agy, prompt, env, title })).toEqual({
       file: 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe',
-      args: ['--print', prompt, '--output-format', 'stream-json', '--model', 'gemini-4-hydrogen-xhigh', '--dangerously-skip-permissions'],
+      args: ['--print', prompt, '--output-format', 'stream-json', '--model', 'gemini-helium-xhigh', '--dangerously-skip-permissions'],
       cwd: lanes.agy.worktree,
     })
   })
@@ -95,7 +95,7 @@ describe('a lane mode reaches the harness', () => {
 
   it('gives an AGY lane --mode plan', () => {
     expect(commandArgs(lanes.agy, { ...lanes.agy.cli, mode: 'plan' })).toEqual([
-      '--print', prompt, '--output-format', 'stream-json', '--model', 'gemini-4-hydrogen-xhigh', '--mode', 'plan',
+      '--print', prompt, '--output-format', 'stream-json', '--model', 'gemini-helium-xhigh', '--mode', 'plan',
     ])
   })
 })
