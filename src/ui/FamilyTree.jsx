@@ -115,7 +115,7 @@ function ScopeFields({
 }
 
 function messageOf(error) {
-  return error instanceof Error && error.message ? error.message : 'The bridge refused the change.'
+  return error instanceof Error && error.message ? error.message : 'The bridge refused the change. Check the bridge and try again.'
 }
 
 function modeSetter(client) {
@@ -205,7 +205,7 @@ function groupSubLadder(ladder, draft, laneIds, laneKeys = [], allowedHarnesses 
   const picked = cleanLaneIds(laneIds)
   const problem = labelProblem(draft?.label)
   if (problem) return { problem, subs, sub: null, affected: [] }
-  if (picked.length === 0) return { problem: 'Select at least one code agent.', subs, sub: null, affected: [] }
+  if (picked.length === 0) return { problem: 'Select at least one lane.', subs, sub: null, affected: [] }
   if (subs.length >= MAX_SUBS) {
     return { problem: `There are at most ${MAX_SUBS} sub orchestrators.`, subs, sub: null, affected: [] }
   }
@@ -250,11 +250,11 @@ function removeSubLadder(ladder, subId) {
 function assignSubLadder(ladder, subId, laneIds) {
   const subs = ladderSubs(ladder)
   if (!subs.some((sub) => sub.id === subId)) {
-    return { problem: 'This sub orchestrator is not in the ladder.', subs, affected: [] }
+    return { problem: 'This sub orchestrator is not in the team.', subs, affected: [] }
   }
   const picked = cleanLaneIds(laneIds)
   if (picked.length === 0) {
-    return { problem: 'Select at least one code agent.', subs, affected: [] }
+    return { problem: 'Select at least one lane.', subs, affected: [] }
   }
   const affected = subsLosingLanes(
     subs.filter((sub) => sub.id !== subId),
@@ -437,12 +437,12 @@ export function FamilyTeams({ client = null, project = '' }) {
   function askApply() {
     if (!choice || busy) return
     if (!canApply) {
-      setError('This bridge cannot apply a team.')
+      setError('This bridge cannot apply a team. Update the bridge and try again.')
       return
     }
     const team = choice
     ask({
-      text: `Apply ${team} to ${where}? Its lanes, labels and sub orchestrators replace this project's.`,
+      text: `Apply ${team} to ${where}? Its lanes, labels and sub orchestrators replace the current setup.`,
       label: 'Apply',
       busyText: 'Applying the team...',
       run: async () => {
@@ -460,7 +460,7 @@ export function FamilyTeams({ client = null, project = '' }) {
       return
     }
     if (!canSave) {
-      setError('This bridge cannot save a team.')
+      setError('This bridge cannot save a team. Update the bridge and try again.')
       return
     }
     ask({
@@ -478,7 +478,7 @@ export function FamilyTeams({ client = null, project = '' }) {
   function askDelete() {
     if (!choice || busy) return
     if (!canDelete) {
-      setError('This bridge cannot delete a team.')
+      setError('This bridge cannot delete a team. Update the bridge and try again.')
       return
     }
     const team = choice
@@ -497,7 +497,7 @@ export function FamilyTeams({ client = null, project = '' }) {
   function askCopy() {
     if (!source || busy) return
     if (!canCopy) {
-      setError('This bridge cannot copy a team.')
+      setError('This bridge cannot copy a team. Update the bridge and try again.')
       return
     }
     const path = source
@@ -516,7 +516,7 @@ export function FamilyTeams({ client = null, project = '' }) {
   const rows = teams ?? []
 
   return (
-    <section className="mr-teams" aria-label="Saved teams">
+    <section className="mr-teams" aria-label="Teams">
       <button
         type="button"
         className="mr-side-head mr-family-heading is-button"
@@ -592,7 +592,6 @@ export function FamilyTeams({ client = null, project = '' }) {
             <span className="mr-side-field-label mono">Save as team</span>
             <input
               className="mr-side-input mono"
-              aria-label="Team name"
               maxLength={40}
               value={name}
               onChange={(event) => setName(event.target.value)}
@@ -608,7 +607,7 @@ export function FamilyTeams({ client = null, project = '' }) {
       {canCopy && projects.length > 0 ? (
         <>
           <label className="mr-side-field">
-            <span className="mr-side-field-label mono">Copy from</span>
+            <span className="mr-side-field-label mono">Copy from project</span>
             <select
               className="mr-side-select mono"
               aria-label="Copy from project"
@@ -1301,7 +1300,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     const label = cleanText(nodeDraft.label, AGENT_NAME_MAX)
     if (label === node.label) return
     if (typeof client?.setAgentLabel !== 'function') {
-      setActionError('This bridge cannot rename an agent.')
+      setActionError('This bridge cannot rename an agent. Update the bridge and try again.')
       return
     }
     const openDraft = nodeDraft
@@ -1363,20 +1362,20 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     const { harnessChanged, modelChanged, effortChanged, modeChanged } = changes(node, orchestrators)
     if (!harnessChanged && !modelChanged && !effortChanged && !modeChanged) return
     if (harnessChanged && typeof client?.setOrchestratorHarness !== 'function') {
-      setActionError('This bridge cannot set a harness.')
+      setActionError('This bridge cannot set a harness. Update the bridge and try again.')
       return
     }
     if (modelChanged && !harnessChanged && typeof client?.setOrchestratorModel !== 'function') {
-      setActionError('This bridge cannot set a model.')
+      setActionError('This bridge cannot set a model. Update the bridge and try again.')
       return
     }
     if (effortChanged && typeof client?.setOrchestratorEffort !== 'function') {
-      setActionError('This bridge cannot set an effort.')
+      setActionError('This bridge cannot set an effort. Update the bridge and try again.')
       return
     }
     const saveMode = modeSetter(client)
     if (modeChanged && typeof saveMode !== 'function') {
-      setActionError('This bridge cannot set a mode.')
+      setActionError('This bridge cannot set a mode. Update the bridge and try again.')
       return
     }
     const modeLabel = availableModes.find((entry) => entry.id === mode)?.label ?? mode
@@ -1391,10 +1390,10 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
         const current = editingNodeRef.current
         if (!current || current.id !== node.id) throw new Error('The editor is no longer open.')
         const { harnessChanged, modelChanged, effortChanged, modeChanged } = changes(current, orchestratorsRef.current)
-        if (harnessChanged && typeof client?.setOrchestratorHarness !== 'function') throw new Error('This bridge cannot set a harness.')
-        if (modelChanged && !harnessChanged && typeof client?.setOrchestratorModel !== 'function') throw new Error('This bridge cannot set a model.')
-        if (effortChanged && typeof client?.setOrchestratorEffort !== 'function') throw new Error('This bridge cannot set an effort.')
-        if (modeChanged && typeof saveMode !== 'function') throw new Error('This bridge cannot set a mode.')
+        if (harnessChanged && typeof client?.setOrchestratorHarness !== 'function') throw new Error('This bridge cannot set a harness. Update the bridge and try again.')
+        if (modelChanged && !harnessChanged && typeof client?.setOrchestratorModel !== 'function') throw new Error('This bridge cannot set a model. Update the bridge and try again.')
+        if (effortChanged && typeof client?.setOrchestratorEffort !== 'function') throw new Error('This bridge cannot set an effort. Update the bridge and try again.')
+        if (modeChanged && typeof saveMode !== 'function') throw new Error('This bridge cannot set a mode. Update the bridge and try again.')
         if (modelChanged && !harnessChanged && editingNodeRef.current?.harness !== modelHarness.current) {
           throw new Error('The harness changed while editing. Reopen the editor and choose a model again.')
         }
@@ -1446,7 +1445,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       return
     }
     if (typeof client?.updateLane !== 'function') {
-      setActionError('This bridge cannot change an agent.')
+      setActionError('This bridge cannot change an agent. Update the bridge and try again.')
       return
     }
     const harness = findHarness(harnesses, node.harness)
@@ -1457,13 +1456,13 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       return
     }
     if (choices.length > 0 && !choices.some((row) => row.id === model)) {
-      setActionError('Choose a model for this agent.')
+      setActionError('Choose a model for this harness.')
       return
     }
     const efforts = harnessEfforts(harness)
     const effort = cleanText(nodeDraft.effort, 20)
     if (efforts.length > 0 && effort && !efforts.includes(effort)) {
-      setActionError('Choose an effort for this agent.')
+      setActionError('Choose an effort for this harness.')
       return
     }
     const fallback = cleanText(nodeDraft.fallback, 60)
@@ -1489,7 +1488,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   function askHide(node) {
     if (node.kind !== 'lane' || isManualLane(node)) return
     if (typeof client?.hideLane !== 'function') {
-      setActionError('This bridge cannot hide an agent.')
+      setActionError('This bridge cannot hide an agent. Update the bridge and try again.')
       return
     }
     const made = node.custom === true
@@ -1508,7 +1507,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
 
   function askTop(node) {
     if (typeof client?.setFamilyTop !== 'function') {
-      setActionError('This bridge cannot set the top agent.')
+      setActionError('This bridge cannot set the top agent. Update the bridge and try again.')
       return
     }
     const key = node ? (node.kind === 'session' ? node.id.replace(/^session:/, '') : 'orchestrator') : ''
@@ -1540,7 +1539,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   function openGroupForm(laneIds, fresh = false) {
     const ids = cleanLaneIds(laneIds)
     if (ids.length === 0) {
-      setActionError('Select at least one code agent.')
+      setActionError('Select at least one lane.')
       return
     }
     setActionError('')
@@ -1602,11 +1601,11 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       return
     }
     if (pickedForPlan.length === 0) {
-      setSubProblem('Select at least one code agent.')
+      setSubProblem('Select at least one lane.')
       return
     }
     if (typeof client?.setLadder !== 'function' || typeof client?.orchestrators !== 'function') {
-      setActionError('This bridge cannot change the ladder.')
+      setActionError('This bridge cannot change the team. Update the bridge and try again.')
       return
     }
     setSubProblem('')
@@ -1645,7 +1644,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
           fresh.sub.id === plan.sub.id &&
           fresh.sub.name === plan.sub.name &&
           fresh.sub.lanes.join('\n') === plan.sub.lanes.join('\n')
-        if (!same) throw new Error('The team changed while the card was open. Open it again.')
+        if (!same) throw new Error('The agents list changed while this dialog was open. Open it again.')
         await client.setLadder({ subs: fresh.subs })
         endSelection()
         const mode = chosenSubMode(fresh.sub.harness, draftForPlan.mode)
@@ -1662,11 +1661,11 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     if (!nodeDraft || busy) return
     const picked = cleanLaneIds(nodeDraft.lanes)
     if (picked.length === 0) {
-      setActionError('Select at least one code agent.')
+      setActionError('Select at least one lane.')
       return
     }
     if (typeof client?.setLadder !== 'function' || typeof client?.orchestrators !== 'function') {
-      setActionError('This bridge cannot change the ladder.')
+      setActionError('This bridge cannot change the team. Update the bridge and try again.')
       return
     }
     setActionError('')
@@ -1700,7 +1699,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   async function askSubScope(node) {
     if (!nodeDraft || node.kind !== 'sub' || busy) return
     if (typeof client?.setLadder !== 'function' || typeof client?.orchestrators !== 'function') {
-      setActionError('This bridge cannot change the ladder.')
+      setActionError('This bridge cannot change the team. Update the bridge and try again.')
       return
     }
     setActionError('')
@@ -1743,7 +1742,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   async function askRemoveSub(node) {
     if (node.kind !== 'sub' || busy) return
     if (typeof client?.setLadder !== 'function' || typeof client?.orchestrators !== 'function') {
-      setActionError('This bridge cannot remove a sub orchestrator.')
+      setActionError('This bridge cannot remove a sub orchestrator. Update the bridge and try again.')
       return
     }
     setActionError('')
@@ -1776,7 +1775,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
 
   async function toggleLane(node, on) {
     if (typeof client?.setActiveLanes !== 'function') {
-      setActionError('This bridge cannot change the agents.')
+      setActionError('This bridge cannot change the agents. Update the bridge and try again.')
       return
     }
     if (!lanes) {
@@ -1795,7 +1794,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
   function askProposal(proposal, approve) {
     const method = approve ? client?.approveProposal : client?.declineProposal
     if (typeof method !== 'function') {
-      setActionError('This bridge cannot answer a request.')
+      setActionError('This bridge cannot answer a request. Update the bridge and try again.')
       return
     }
     const from = proposal.from || 'an orchestrator'
@@ -1855,7 +1854,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
 
   async function readLadder() {
     if (typeof client?.orchestrators !== 'function') {
-      throw new Error('This bridge cannot read the ladder.')
+      throw new Error('This bridge cannot read the team. Update the bridge and try again.')
     }
     const answer = await client.orchestrators()
     return ladderFromOrchestrators(answer)
@@ -1870,16 +1869,16 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     }
     setChildProblem('')
     if (typeof client?.createLane !== 'function') {
-      setActionError('This bridge cannot create an agent.')
+      setActionError('This bridge cannot create an agent. Update the bridge and try again.')
       return
     }
     const needsLadder = parent.kind === 'sub' || parent.kind === 'lane'
     if (needsLadder && (typeof client?.setLadder !== 'function' || typeof client?.orchestrators !== 'function')) {
-      setActionError('This bridge cannot change the ladder.')
+      setActionError('This bridge cannot change the team. Update the bridge and try again.')
       return
     }
     if (parent.kind === 'lane' && (typeof client?.setActiveLanes !== 'function' || typeof client?.lanes !== 'function')) {
-      setActionError('This bridge cannot change the active agents.')
+      setActionError('This bridge cannot change the active agents. Update the bridge and try again.')
       return
     }
     if (needsLadder) {
@@ -1891,7 +1890,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
         return
       }
       if (parent.kind === 'sub' && !ladder.subs.some((sub) => sub.id === parent.id)) {
-        setActionError('This sub orchestrator is not in the ladder.')
+        setActionError('This sub orchestrator is not in the team.')
         return
       }
       if (parent.kind === 'lane') {
@@ -1925,7 +1924,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
       if (parent.kind === 'sub') {
         const ladder = await readLadder()
         const sub = ladder.subs.find((entry) => entry.id === parent.id)
-        if (!sub) throw new Error('This sub orchestrator is not in the ladder.')
+        if (!sub) throw new Error('This sub orchestrator is not in the team.')
         const nextLanes = sub.lanes.includes(key) ? sub.lanes : [...sub.lanes, key]
         await client.setLadder(changeSub(ladder, { ...sub, lanes: nextLanes }), ladderOptions)
       } else if (parent.kind === 'lane') {
@@ -2182,7 +2181,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
                 <p className="mr-family-note mono">{`Model ${modelName(nodeDraft.model, choices)}`}</p>
                 <p className="mr-family-note mono">{`Effort ${nodeDraft.effort || 'default'}`}</p>
                 <p className="mr-family-note mono">{`Backup lane ${fallbackLabel}`}</p>
-                <p className="mr-side-note is-dim">Edit this agent in lanes.json.</p>
+                <p className="mr-side-note is-dim">Edit this lane in lanes.json.</p>
                 {!isManualLane(node) ? (
                   <div className="mr-side-form-actions">
                     <button
@@ -2224,7 +2223,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
                     placeholder={direct ? 'Choose a model' : 'Harness default'}
                   />
                 ) : (
-                  <p className="mr-side-note is-dim">No models listed for this harness.</p>
+                  <p className="mr-side-note is-dim">No models listed for this harness. Check Settings or refresh models.</p>
                 )}
                 {efforts.length > 0 ? (
                   <label className="mr-side-field">
@@ -2405,7 +2404,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
               <div className="mr-family-agents" role="group" aria-label={`Agents under ${node.label}`}>
                 <p className="mr-side-field-label mono">Agents</p>
                 {laneNodes.length === 0 ? (
-                  <p className="mr-side-note is-dim">No code agents are listed.</p>
+                  <p className="mr-side-note is-dim">No lanes are listed.</p>
                 ) : (
                   laneNodes.map((row) => {
                     const checked = cleanLaneIds(nodeDraft.lanes).includes(row.id)
@@ -2589,7 +2588,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
             Cancel
           </button>
         </div>
-        {!canCreate ? <p className="mr-side-note is-dim">This bridge cannot create an agent.</p> : null}
+        {!canCreate ? <p className="mr-side-note is-dim">This bridge cannot create an agent. Update the bridge and try again.</p> : null}
       </form>
     )
   }
@@ -2714,7 +2713,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
             Cancel
           </button>
         </div>
-        {!canGroup ? <p className="mr-side-note is-dim">This bridge cannot change the ladder.</p> : null}
+        {!canGroup ? <p className="mr-side-note is-dim">This bridge cannot change the team. Update the bridge and try again.</p> : null}
       </form>
     )
   }
@@ -2723,7 +2722,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     if (!selecting) return null
     return (
       <>
-        <div className="mr-family-selection" role="group" aria-label="Selected code agents">
+        <div className="mr-family-selection" role="group" aria-label="Selected lanes">
           <span className="mr-family-selection-count mono" role="status">{`${selectedLanes.length} selected`}</span>
           <Chip
             className="is-primary"
@@ -2803,7 +2802,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     const items = []
     if (!session && !manual) {
       items.push({
-        label: lane ? 'Make sub from this lane…' : 'Add a lane under this…',
+        label: lane ? 'Make sub from this lane...' : 'Add a lane under this...',
         disabled: busy,
         onSelect: () => toggleChild(node),
       })
@@ -2829,7 +2828,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
     }
     if ((lane && !manual) || sub) {
       items.push({
-        label: 'Delete…',
+        label: 'Remove...',
         danger: true,
         disabled: busy || (sub
           ? typeof client?.setLadder !== 'function' || typeof client?.orchestrators !== 'function'
@@ -2948,7 +2947,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
           />
           <Menu label="Agents actions" disabled={busy} items={[
             {
-              label: 'Add sub orchestrator…',
+              label: 'Add sub orchestrator...',
               disabled: !hasLanes,
               onSelect: () => {
                 startSelection()
@@ -2960,13 +2959,20 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
               disabled: !hasLanes,
               onSelect: startSelection,
             },
-            { label: 'Build a team…', onSelect: openTeamBuilder },
+            { label: 'Build a team...', onSelect: openTeamBuilder },
           ]} />
         </span>
       </div>
       {open ? (
         <div className="mr-family-body">
-          {readError ? <p className="mr-side-note" title={readError.detail}>{`Could not read ${readError.source}.`}</p> : null}
+          {readError ? (
+            <>
+              <p className="mr-side-note" title={readError.detail}>{`Could not read ${readError.source}. Check the bridge and try again.`}</p>
+              <button type="button" className="mr-side-action" onClick={() => refresh(!family || !models)}>
+                Retry
+              </button>
+            </>
+          ) : null}
           {actionError ? (
             <p className="mr-side-error mono" role="alert">
               {actionError}

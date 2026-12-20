@@ -122,7 +122,7 @@ describe('a harness pick keeps Harness default', () => {
     const { client } = makeClient()
     await withDom(async ({ container, root }) => {
       await mount(root, client)
-      await chooseAction(root, rowByLabel(container, 'Orchestrator'), 'Add a lane under this…')
+      await chooseAction(root, rowByLabel(container, 'Orchestrator'), 'Add a lane under this...')
       const form = container.querySelector('.mr-family-child')
 
       await click(root, harnessPill(form, 'Claude Code'))
@@ -137,7 +137,7 @@ describe('a harness pick keeps Harness default', () => {
     const { client } = makeClient()
     await withDom(async ({ container, root }) => {
       await mount(root, client)
-      await chooseAction(root, rowByLabel(container, 'OpenCode'), 'Make sub from this lane…')
+      await chooseAction(root, rowByLabel(container, 'OpenCode'), 'Make sub from this lane...')
       const form = container.querySelector('.mr-family-sub-form')
       const picker = form.querySelector('select[aria-label="Sub orchestrator harness"]')
 
@@ -156,7 +156,7 @@ describe('a harness pick keeps Harness default', () => {
     ])
     await withDom(async ({ container, root }) => {
       await mount(root, client)
-      await chooseAction(root, rowByLabel(container, 'Orchestrator'), 'Add a lane under this…')
+      await chooseAction(root, rowByLabel(container, 'Orchestrator'), 'Add a lane under this...')
       const form = container.querySelector('.mr-family-child')
 
       await click(root, harnessPill(form, 'Direct API'))

@@ -182,7 +182,7 @@ describe('a lane from lanes.json', () => {
       expect(editor.querySelector('button[aria-label="Model for OpenCode"]')).toBeNull()
       expect(editor.querySelector('select[aria-label="Effort for OpenCode"]')).toBeNull()
       expect(editor.querySelector('select[aria-label="Backup lane for OpenCode"]')).toBeNull()
-      expect(editor.textContent).toContain('Edit this agent in lanes.json.')
+      expect(editor.textContent).toContain('Edit this lane in lanes.json.')
       expect(editor.textContent).toContain('Model deepseek-v4.1-flash')
       expect(editor.textContent).not.toContain('opencode-go/')
       expect(editor.textContent).toContain('Backup lane claude')
