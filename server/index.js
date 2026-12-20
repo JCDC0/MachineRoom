@@ -86,6 +86,7 @@ export function isAllowedHost(host) {
 }
 
 const HISTORY_LIMIT = 500
+export const PROJECT_SESSION_LIMIT = 500
 const HISTORY_BYTE_LIMIT = 4 * 1024 * 1024
 const TREE_VERSIONS_KEPT = 4
 const OLDER_TREE_ANSWER_LIMIT = 16 * 1024 * 1024
@@ -2015,7 +2016,12 @@ export function createBridge(options = {}) {
 
   function rememberProjectSession(key, id) {
     if (!projectSessionIds.has(key)) projectSessionIds.set(key, new Set())
-    projectSessionIds.get(key).add(id)
+    const ids = projectSessionIds.get(key)
+    ids.delete(id)
+    ids.add(id)
+    while (ids.size > PROJECT_SESSION_LIMIT) {
+      ids.delete(ids.values().next().value)
+    }
   }
 
   function seedProjectSessions() {
