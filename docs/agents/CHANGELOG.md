@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accept finished project and queue records for the room's own checkout and its lane worktrees by real path in `matchesRoom` when `isThisRepo()` is true, and record `continues` and `interruptedBy` in `recordRefusal` only from a queue task's own `meta.continues` in `server/runs.js` (P1027, review 125 finding 1 and review 110 finding 3).
+
 - Cap untracked touched files outside the current tree at 2,000 oldest first in `src/model/state.js` (keeping tree files, files held by open calls, and non-empty folders) and split spare room evenly across cut replies in `boundNewInbox` in `scripts/mr-agent.mjs` (P1024, review 120 finding 6 and review 119 finding 3).
 
 - Reuse the capped 50-file partial touched list in `touchedForLog`, pass the configured runs folder to `createControlApi` and include `lanesSource.folder` for `createRunsApi`, reject `task` mixed with `briefs` on `POST /api/control/runs`, and make `laneStartProblem` use `recordsDir()` and saved active lanes when helpers are omitted (P1025, review 116 findings 3 to 6).

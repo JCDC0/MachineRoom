@@ -18,7 +18,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-107.md` (P924) | 4 | 4 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-108.md` (P929) | 5 | 3 | 2 | 0 |
 | `AUDIT-2026-12-REVIEW-109.md` (P933) | 5 | 2 | 3 | 0 |
-| `AUDIT-2026-12-REVIEW-110.md` (P944) | 3 | 2 | 1 | 0 |
+| `AUDIT-2026-12-REVIEW-110.md` (P944) | 3 | 3 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-111.md` (P935) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-112.md` (P938) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-113.md` (P941) | 2 | 2 | 0 | 0 |
@@ -33,10 +33,10 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-122.md` (P976) | 3 | 2 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-123.md` (P978) | 4 | 4 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-124.md` (P979) | 0 | 0 | 0 | 0 |
-| `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 1 | 1 | 0 |
+| `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-126.md` (P989) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-127.md` (P999) | 6 | 6 | 0 | 0 |
-| Total | 148 | 137 | 11 | 0 |
+| Total | 148 | 139 | 9 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -212,7 +212,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | ---: | --- | --- | --- | --- |
 | M1 | Medium | Detached brief backup can continue on the primary's feature branch | fixed by P956 | `scripts/run-lane.mjs:1653-1666, 2170, 2187, 2215, 2403, 685` recovers `primaryLane` from failover history and carries `branchSuffix` through prompt, `startLane`, detached lost-run check and `runnerCommit`. |
 | M2 | Medium | Later primary queue task cannot resume after an earlier task failed over | fixed by P957 | `server/runs.js:1402, 1453` reads the live branch and preserves `record.branch = branch` on killed queue rows after `runRecord(...)`. |
-| L3 | Low | Later stopped queue task inherits an earlier task's continuation link | open | `server/runs.js:1430-1432, 1450-1451` inside `recordRefusal` still read dispatch-wide `item.continueFrom` and `item.interruptedBy` instead of the stopped task's own metadata (listed in `LIMITS.md:30`). |
+| L3 | Low | Later stopped queue task inherits an earlier task's continuation link | fixed by P1027 | `server/runs.js:1437-1465` inside `recordRefusal` uses `meta.continues` when `meta.queue` is set, leaving `continues` and `interruptedBy` off later queue tasks, and reads `${continues}.interrupt.txt` inside the runs folder when `meta.continues` differs from `item.continueFrom`. |
 
 ## `AUDIT-2026-12-REVIEW-111.md` (P935)
 
@@ -323,7 +323,7 @@ No findings.
 
 | # | Severity | Title | Status | File and line / note |
 | ---: | --- | --- | --- | --- |
-| M1 | Low | Completed project run in the MachineRoom checkout loses its conversation | open | Orchestrator graded Low (Medium in review). `server/runs.js:2405-2409` (`matchesRoom`) returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project/queue records from both `GET /api/control/runs` and `/conversation` (listed in `LIMITS.md:40`). |
+| M1 | Low | Completed project run in the MachineRoom checkout loses its conversation | fixed by P1027 | Orchestrator graded Low (Medium in review). `server/runs.js:2419-2424` (`matchesRoom`) now checks `resolvedRoot` and `worktreeFor(resolvedRoot, lane)` by real path even when `thisRepo` is true, while still rejecting other projects. |
 | L2 | Low | Replay repeatedly reads a live conversation without new log entries | fixed by P983 | `src/ui/Hud.jsx:191-199, 788, 1236, 1409` tracks `logRevision.current.value` by the `log.at(-1)` reference, and `entriesUpTo` (`src/model/log.js:79-87`) slices existing objects without cloning, so advancing replay between entries does not change `tick`. |
 
 ## `AUDIT-2026-12-REVIEW-126.md` (P989)
@@ -348,7 +348,7 @@ Note: Review 126's unnumbered "Known gaps left for P988" section was merged in P
 
 ## Open findings
 
-No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 11 findings remain open (2 Medium including 1 by design, 9 Low).
+No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 9 findings remain open (2 Medium including 1 by design, 7 Low).
 
 ### Medium
 
@@ -363,9 +363,7 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 6. **Review 109 #3 (Low, Medium in review):** Continued backup's own failover leaves replies aimed at its ended attempt (`server/orchestrators.js:1077-1081`, `server/runs.js:2165-2177`). `takeOver` validates against `allLanes[held.lane]?.fallback` rather than the active lane, and `interruptLane` checks only `running.get(lane)` or `running.get(held.lane)`.
 7. **Review 109 #4 (Low, Medium in review):** Primary stop can miss a backup that starts while the stop command runs (`server/runs.js:1865-1866`, `scripts/run-lane.mjs:486-492`). `sharedBackupForStop` runs before `runStopCommand`, and `stopLane` reports only the target lane's lock.
 8. **Review 109 #5 (Low, Medium in review):** Reply disappears if continuation fails over before its harness reads it (`scripts/run-lane.mjs:2321, 2325`). Failover clears `continueFrom: ''` and rebuilds the prompt without `interruptText`.
-9. **Review 110 #3 (Low):** Later stopped queue task inherits an earlier task's continuation link (`server/runs.js:1430-1432, 1450-1451`). `recordRefusal` still reads dispatch-wide `item.continueFrom` and `item.interruptedBy`.
-10. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
-11. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
+9. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
 
 ## Not verified
 

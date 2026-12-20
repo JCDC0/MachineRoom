@@ -1826,6 +1826,70 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(calls[3].prompt.split(reply)).toHaveLength(2)
   })
 
+  it('records continues and interruptedBy only on the continued queue task when stopped', async () => {
+    async function stopContinuedQueueTask({ index, continued }) {
+      const rig = await makeRetryRig({ queue: true })
+      const firstReply = await pagePost(rig.url, '/api/orchestrator/messages', {
+        to: 'lane:opencode', text: `Continue task 1 for ${index}.`,
+      })
+      expect(firstReply.status).toBe(202)
+      const continuation = await waitFor(() => rig.launches[1], { timeoutMs: 3000, what: 'the queue continuation' })
+      const taskStart = new Date(Date.parse(continuation.startedAt) + 1000).toISOString()
+      const taskName = `opencode-queue-task-${index}`
+      const taskLog = join(rig.runs, `${taskName}.log`)
+      writeFileSync(taskLog, '{"type":"text","part":{"type":"text","text":"Working."}}\n')
+      writeFileSync(
+        join(rig.runs, `${taskName}.meta.json`),
+        JSON.stringify({
+          lane: 'opencode',
+          briefs: [],
+          project: rig.project,
+          queue: 'queue-branch',
+          index,
+          startedAt: taskStart,
+          bridgeStartedAt: continuation.startedAt,
+          ...(continued ? { continues: rig.run.first.name } : {}),
+        })
+      )
+      writeFileSync(
+        join(rig.runs, 'opencode.lock'),
+        JSON.stringify({
+          pid: continuation.pid,
+          projectRun: true,
+          startedAt: taskStart,
+          bridgeStartedAt: continuation.startedAt,
+          log: basename(taskLog),
+        })
+      )
+      const stop = await pagePost(rig.url, '/api/control/runs/stop', {
+        lane: 'opencode', startedAt: continuation.startedAt, confirmed: true,
+      })
+      expect(stop.status).toBe(200)
+      const record = readRecords(rig.runs).find((entry) => entry.log === taskLog)
+      return { record, firstName: rig.run.first.name }
+    }
+
+    const taskOne = await stopContinuedQueueTask({ index: 1, continued: true })
+    expect(taskOne.record).toMatchObject({
+      lane: 'opencode',
+      killed: true,
+      queue: 'queue-branch',
+      queueIndex: 1,
+      continues: taskOne.firstName,
+      interruptedBy: 'owner',
+    })
+
+    const taskTwo = await stopContinuedQueueTask({ index: 2, continued: false })
+    expect(taskTwo.record).toMatchObject({
+      lane: 'opencode',
+      killed: true,
+      queue: 'queue-branch',
+      queueIndex: 2,
+    })
+    expect(Object.hasOwn(taskTwo.record, 'continues')).toBe(false)
+    expect(Object.hasOwn(taskTwo.record, 'interruptedBy')).toBe(false)
+  })
+
   it.each(['attached', 'detached'])('resumes an owned brief through the CLI and commits on the %s backup branch', async (checkout) => {
     const brief = { ...BRIEF, id: 'P438x' }
     const base = tempDir('mr-interrupt-brief-backup-')

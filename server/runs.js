@@ -1434,8 +1434,15 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         : note !== ''
           ? note.slice(0, 200)
           : 'the runner refused to start or could not start'
-    const interruptedBy = item.continueFrom
-      ? (item.interruptedBy || interruptSenderFrom(readTextAt(join(recordsDir(), `${item.continueFrom}.interrupt.txt`)) ?? ''))
+    const metaContinues = typeof meta?.continues === 'string' ? meta.continues.trim() : ''
+    const continues = meta?.queue ? metaContinues : item.continueFrom
+    const interruptFile = continues ? join(folder, `${continues}.interrupt.txt`) : ''
+    const interruptedBy = continues
+      ? (continues === item.continueFrom && item.interruptedBy
+        ? item.interruptedBy
+        : runLogInside(interruptFile, folder)
+          ? interruptSenderFrom(readTextAt(interruptFile) ?? '')
+          : '')
       : ''
     const record = runRecord({
       lane: item.entry.lane,
@@ -1454,8 +1461,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       ...(item.project ? { project: item.project, task: taskText } : {}),
       ...(queueInfo ? { queue: queueInfo } : {}),
       ...(item.startedBy ? { startedBy: item.startedBy } : {}),
-      ...(item.continueFrom ? { continues: item.continueFrom } : {}),
-      ...(item.continueFrom && interruptedBy ? { interruptedBy } : {}),
+      ...(continues ? { continues } : {}),
+      ...(continues && interruptedBy ? { interruptedBy } : {}),
     })
     if (killed && queueInfo && branch !== null) record.branch = branch
     try {
@@ -2413,7 +2420,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     if (!record || typeof record !== 'object') return false
     const raw = typeof record.project === 'string' ? record.project.trim() : ''
     if (raw === '') return thisRepo
-    if (thisRepo || !resolvedRoot) return false
+    if (!resolvedRoot) return false
 
     let matchesRoot = memo ? memo.rootMatch.get(raw) : undefined
     let rawRes = null
