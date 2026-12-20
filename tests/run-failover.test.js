@@ -586,6 +586,51 @@ describe('a lane that hits its quota hands its run to a backup lane', { timeout:
     }
   })
 
+  it('returns a project to its branch when the bridge refuses the backup', async () => {
+    const base = makeTempDir('machine-room-failover-project-refused-')
+    let requests = 0
+    const server = createServer((req, res) => {
+      req.resume()
+      req.on('end', () => {
+        if (req.method === 'POST' && req.url === '/api/orchestrator/failover') requests += 1
+        res.writeHead(req.url === '/api/orchestrator/failover' ? 409 : 404, { 'content-type': 'application/json' })
+        res.end('{}')
+      })
+    })
+    await new Promise((done) => server.listen(0, '127.0.0.1', done))
+    try {
+      const project = join(base, 'project')
+      const runs = join(base, 'runs')
+      const failCount = join(base, 'fail-count.txt')
+      mkdirSync(runs, { recursive: true })
+      makeRepo(project, failScript(failCount))
+      const lanes = {
+        opencode: { name: 'Fail lane', worktree: join(base, 'first'), fallback: 'agy', cli: { harness: 'opencode', bin: process.execPath, model: 'fake/fail' } },
+        agy: { name: 'Backup lane', worktree: join(base, 'backup'), cli: { harness: 'opencode', bin: process.execPath, model: 'fake/ok' } },
+      }
+      const lanesFile = join(base, 'lanes.json')
+      writeFileSync(lanesFile, `${JSON.stringify(lanes, null, 2)}\n`)
+      const queueFile = join(base, 'queue.txt')
+      writeFileSync(queueFile, 'Do the task.\n')
+      const result = await runLane(['opencode', '--project', project, '--queue', queueFile], {
+        MACHINEROOM_RUNS: runs,
+        MACHINEROOM_LANES_FILE: lanesFile,
+        MACHINEROOM_LANE_TICKET: '00112233445566778899aabbccddeeff',
+        MACHINEROOM_BRIDGE: `http://127.0.0.1:${server.address().port}`,
+      })
+      expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(1)
+      expect(requests).toBe(1)
+      expect(result.stdout).toContain('The bridge refused the backup lane agy (409)')
+      const branch = readRecords(runs)[0].branch
+      expect(gitIn(project, ['branch', '--show-current'])).toBe(branch)
+      expect(gitIn(project, ['branch', '--list', `${branch}-on-agy`])).toBe('')
+    } finally {
+      server.close()
+      server.closeAllConnections?.()
+      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
   it('keeps a queue record and its summary on the branch the backup used', async () => {
     const base = makeTempDir('machine-room-failover-queue-')
     try {

@@ -2320,6 +2320,7 @@ async function startFailover({ laneKey, target, lanes, options, wanted, prompt, 
     const claim = await claimBackupTicket(process.env.MACHINEROOM_LANE_TICKET, target, startedAt)
     if (claim.refused) {
       console.log(`The bridge refused the backup lane ${target} (${claim.status}), so the run stays failed.`)
+      if (project && gitRead(project, ['switch', branchBefore]) !== null) gitRead(project, ['branch', '-d', `${branchBefore}-on-${target}`])
       return null
     }
     const rebuiltPrompt = !project && typeof promptFor === 'function'
