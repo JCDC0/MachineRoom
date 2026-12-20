@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from 'node:child_process'
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
@@ -337,11 +337,11 @@ function sanitize(text, key) {
 }
 
 function parseArgs(argv) {
-  const options = { model: '', cwd: process.cwd(), endpoint: '', prompt: '', reasoning: '' }
+  const options = { model: '', cwd: process.cwd(), endpoint: '', prompt: '', reasoning: '', transcript: '' }
   const words = []
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
-    if (arg === '--model' || arg === '--cwd' || arg === '--endpoint' || arg === '--reasoning') {
+    if (arg === '--model' || arg === '--cwd' || arg === '--endpoint' || arg === '--reasoning' || arg === '--transcript') {
       const value = argv[index + 1]
       if (value === undefined) throw new Error(`${arg} needs a value.`)
       options[arg.slice(2)] = value
@@ -349,7 +349,7 @@ function parseArgs(argv) {
       continue
     }
     if (arg === '--help' || arg === '-h') {
-      process.stdout.write('Usage: node scripts/mr-agent.mjs --model ID [--endpoint NAME] [--cwd FOLDER] [--reasoning EFFORT] PROMPT\n')
+      process.stdout.write('Usage: node scripts/mr-agent.mjs --model ID [--endpoint NAME] [--cwd FOLDER] [--reasoning EFFORT] [--transcript FILE] PROMPT\n')
       return null
     }
     if (arg.startsWith('--')) throw new Error(`Unknown option ${arg}.`)
@@ -1519,14 +1519,69 @@ function inboxText(lines) {
   return lines.length === 0 ? '' : `Messages for you while you work:\n${lines.join('\n')}`
 }
 
-async function readLaneInbox(seen, env = process.env) {
+function inboxConfig(env = process.env) {
   const bridge = String(env?.MACHINEROOM_BRIDGE ?? '').trim().replace(/\/+$/, '')
   const ticket = String(env?.MACHINEROOM_LANE_TICKET ?? '').trim()
-  if (!bridge || !ticket) return NO_INBOX
+  if (bridge && ticket) {
+    return { url: `${bridge}/api/orchestrator/messages`, headers: { 'X-MachineRoom-Lane': ticket } }
+  }
+  const token = String(env?.MACHINEROOM_ORCHESTRATOR_TOKEN ?? '').trim()
+  if (bridge && token && String(env?.MACHINEROOM_ORCHESTRATOR_INBOX ?? '').trim() === '1') {
+    return { url: `${bridge}/api/orchestrator/inbox`, headers: { 'X-MachineRoom-Orchestrator': token } }
+  }
+  return null
+}
+
+function loadTranscript(file) {
+  if (!file) return null
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    const raw = Array.isArray(parsed?.messages) ? parsed.messages : null
+    if (!raw || raw.length === 0) return null
+    const list = raw.filter((item) => item && typeof item === 'object' && typeof item.role === 'string')
+    if (list.length === 0) return null
+    while (list.length > 0 && list.at(-1).role === 'tool') {
+      const assistantIndex = list.findLastIndex((item) => item.role === 'assistant')
+      if (assistantIndex === -1) break
+      const calls = Array.isArray(list[assistantIndex].tool_calls) ? list[assistantIndex].tool_calls : []
+      const done = new Set(list.slice(assistantIndex + 1).filter((item) => item.role === 'tool').map((item) => item.tool_call_id))
+      if (calls.every((call) => done.has(call?.id))) break
+      list.splice(assistantIndex)
+    }
+    while (list.length > 0 && list.at(-1).role === 'assistant' && Array.isArray(list.at(-1).tool_calls) && list.at(-1).tool_calls.length > 0) {
+      list.pop()
+    }
+    return list.length > 0 ? list : null
+  } catch {
+    return null
+  }
+}
+
+function saveTranscript(file, messages) {
+  if (!file) return
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    const content = `${JSON.stringify({ version: 1, messages })}\n`
+    const temp = `${file}.${process.pid}.tmp`
+    writeFileSync(temp, content, { mode: 0o600 })
+    try {
+      renameSync(temp, file)
+    } catch {
+      writeFileSync(file, content, { mode: 0o600 })
+      try {
+        unlinkSync(temp)
+      } catch {}
+    }
+  } catch {}
+}
+
+async function readLaneInbox(seen, env = process.env) {
+  const target = inboxConfig(env)
+  if (!target) return NO_INBOX
   let data = null
   try {
-    const response = await fetch(`${bridge}/api/orchestrator/messages`, {
-      headers: { 'X-MachineRoom-Lane': ticket },
+    const response = await fetch(target.url, {
+      headers: target.headers,
       signal: AbortSignal.timeout(INBOX_TIMEOUT_MS),
     })
     if (!response.ok) return NO_INBOX
@@ -1643,10 +1698,14 @@ async function main() {
   }
   const web = { runsFolder: runsFolderFrom(process.env) }
   const shell = shellFor('')
-  const messages = [
-    { role: 'system', content: systemPrompt({ cwd: options.cwd, shell }) },
-    { role: 'user', content: options.prompt },
-  ]
+  const transcriptFile = String(options.transcript || process.env.MACHINEROOM_TRANSCRIPT || '').trim()
+  const savedMessages = loadTranscript(transcriptFile)
+  const messages = savedMessages
+    ? [...savedMessages, { role: 'user', content: options.prompt }]
+    : [
+        { role: 'system', content: systemPrompt({ cwd: options.cwd, shell }) },
+        { role: 'user', content: options.prompt },
+      ]
   const limit = contextLimit(process.env)
   const stepLimit = maxSteps(process.env)
   const costLimit = costLimitOf(process.env)
@@ -1667,12 +1726,11 @@ async function main() {
   let lastFailure = ''
   let failureRun = 0
   const seenInbox = new Set()
-  const watchInbox =
-    String(process.env.MACHINEROOM_BRIDGE ?? '').trim() !== '' &&
-    String(process.env.MACHINEROOM_LANE_TICKET ?? '').trim() !== ''
+  const watchInbox = inboxConfig(process.env) !== null
   const heldLines = []
 
   const finish = (isError, result, exitCode = isError ? 1 : 0) => {
+    saveTranscript(transcriptFile, messages)
     const pending = heldLines.splice(0)
     writeJson({
       type: 'result',
@@ -1817,8 +1875,10 @@ async function main() {
         heldLines.push(...inbox.lines)
         if (heldLines.length > 0) {
           messages.push({ role: 'assistant', content: text })
+          saveTranscript(transcriptFile, messages)
           continue
         }
+        messages.push({ role: 'assistant', content: text })
         finish(false, lastText)
         return
       }
@@ -1859,6 +1919,7 @@ async function main() {
           text = toolResultWithMinutes(text, { used, limit: minuteLimit, warned: shouldWarn })
         }
         messages.push({ role: 'tool', tool_call_id: call.id, content: text })
+        saveTranscript(transcriptFile, messages)
         writeJson({
           type: 'user',
           message: {

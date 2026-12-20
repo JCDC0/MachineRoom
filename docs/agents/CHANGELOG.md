@@ -7,6 +7,7 @@
 - Update HUD, transport, dock and compact card wording and aria-labels from the UI text audit, including `Overview`, `Event Log`, `Projects & Chat`, `Help and shortcuts`, `Main`, `Separate worktree`, `Context not reported`, `this month`, `ago` on finished and failed ages, and next steps on errors (P1006).
 - Update orchestrator chat, lane conversation, composer, autocompact, model picker and slash command wording, Retry controls, next steps on errors and aria-labels from the UI text audit (P1007).
 
+- Orchestrators follow `Messages to a working agent`: interrupt cuts and resumes the same session (native via `GET /api/orchestrator/inbox` and saved transcript), CLI orchestrators stop at the next tool result, compaction turns are never cut, waiting `ask` approvals are denied first, and interrupts are capped at 3 per turn chain (P725).
 - Distrust folder and meta file stamps read within two seconds (or unreadable) via `server/folder-stamp.js` in the Claude, Antigravity, Hermes, Codex and Copilot session readers (P1003).
 - Bound `projectSessionIds` in `server/index.js` to `PROJECT_SESSION_LIMIT` (500) ids per session key, moving refreshed ids to the newest end and dropping the oldest (P1002).
 - The Codex session reader lists a folder again when its last listing came within two seconds of the folder's change, so a rollout added in the same clock tick is not missed (the Windows CI failure on `7e51799c`).
