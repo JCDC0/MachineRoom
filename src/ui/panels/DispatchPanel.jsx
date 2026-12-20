@@ -322,7 +322,7 @@ export default function DispatchPanel({
       const agentList = await client.agents()
       setAgents(Array.isArray(agentList) ? agentList : [])
     } catch (err) {
-      setLoadError(err.message || 'Could not load lanes.')
+      setLoadError(err.message || 'Could not load lanes. Check the bridge and try again.')
     } finally {
       setLoading(false)
     }
@@ -336,7 +336,7 @@ export default function DispatchPanel({
       const list = await client.briefs()
       setBriefs(Array.isArray(list) ? list : [])
     } catch (err) {
-      setBriefsError(err.message || 'Could not load briefs.')
+      setBriefsError(err.message || 'Could not load briefs. Check the bridge and try again.')
     } finally {
       setBriefsLoading(false)
     }
@@ -364,7 +364,7 @@ export default function DispatchPanel({
       }
       setProjectName(nextProject)
     } catch (err) {
-      setRunsError(err.message || 'Could not load runs.')
+      setRunsError(err.message || 'Could not load runs. Check the bridge and try again.')
     } finally {
       setRunsLoading(false)
     }
@@ -386,7 +386,7 @@ export default function DispatchPanel({
     } catch (err) {
       setRecoveryStatus((current) => ({
         ...current,
-        [key]: { ok: false, message: err?.message || 'Could not send the message.' },
+        [key]: { ok: false, message: err?.message || 'Could not send the message. Check the bridge and try again.' },
       }))
     } finally {
       setRecoverySending(false)
@@ -434,7 +434,7 @@ export default function DispatchPanel({
       await loadRuns()
     } catch (err) {
       if (!mountedRef.current) return
-      setStopError(err.message || 'Could not stop the run.')
+      setStopError(err.message || 'Could not stop the run. Check the bridge and try again.')
     } finally {
       if (mountedRef.current) setStoppingRun(false)
     }
@@ -687,7 +687,7 @@ export default function DispatchPanel({
         setAutoRoute({ text, answer, error: null })
       } catch (err) {
         if (routeReqRef.current !== reqId) return
-        setAutoRoute({ text, answer: null, error: err.message || 'Could not route the task.' })
+        setAutoRoute({ text, answer: null, error: err.message || 'Could not route the task. Check the bridge and try again.' })
       }
     }, 400)
     return () => clearTimeout(timer)
@@ -763,7 +763,7 @@ export default function DispatchPanel({
 
     setNotForAgent(false)
     if (typeof client?.briefPrompt !== 'function') {
-      setPromptError('Could not load prompt.')
+      setPromptError('Could not load prompt. Check the bridge and try again.')
       return
     }
 
@@ -783,7 +783,7 @@ export default function DispatchPanel({
       setPromptModel(typeof result?.model === 'string' ? result.model : '')
     } catch (err) {
       if (promptReqRef.current !== reqId) return
-      setPromptError(err.message || 'Could not load prompt.')
+      setPromptError(err.message || 'Could not load prompt. Check the bridge and try again.')
     } finally {
       if (promptReqRef.current === reqId) {
         setPromptLoading(false)
@@ -839,7 +839,7 @@ export default function DispatchPanel({
       setShowConfirm(false)
       loadRuns()
     } catch (err) {
-      setRunError(err.message || 'Could not start run.')
+      setRunError(err.message || 'Could not start the run. Check the bridge and try again.')
     } finally {
       setStartingRun(false)
     }
@@ -912,7 +912,7 @@ export default function DispatchPanel({
       if (typeof answer?.hasTestScript === 'boolean') setProjectHasTestScript(answer.hasTestScript)
       return true
     } catch (err) {
-      setProjectError(err?.message || 'Could not save the check command.')
+      setProjectError(err?.message || 'Could not save the check command. Check the bridge and try again.')
       return false
     }
   }
@@ -935,7 +935,7 @@ export default function DispatchPanel({
     } catch (err) {
       if (!mountedRef.current || (targetProject && projectKey(projectName) !== projectKey(targetProject))) return
       setProjectPlanByDefault(previous)
-      setProjectPlanError(err?.message || 'Could not save the Plan default.')
+      setProjectPlanError(err?.message || 'Could not save the Plan default. Check the bridge and try again.')
     } finally {
       if (mountedRef.current) setProjectPlanSaving(false)
     }
@@ -944,7 +944,7 @@ export default function DispatchPanel({
   async function handleConfirmProjectRun() {
     if (projectSplitPlan) {
       if (projectSplitPlan.problem || projectSplitPlan.pairs.length === 0) {
-        setProjectError(projectSplitPlan.problem || 'Could not plan these tasks.')
+        setProjectError(projectSplitPlan.problem || 'Could not plan these tasks. Check the task list and idle lanes.')
         return
       }
       if (typeof client?.startRun !== 'function') return
@@ -957,7 +957,7 @@ export default function DispatchPanel({
       const started = await startSplitRun({ client, pairs, checkCommand: projectCheckCommand, worktree: projectOwnWorktree })
       if (!started) {
         splitProjectRef.current = ''
-        setProjectError('The split run is already starting.')
+        setProjectError('The split run is already starting. Wait for it to finish.')
         return
       }
       if (!splitRunSnapshot().failed) {
@@ -981,7 +981,7 @@ export default function DispatchPanel({
         setAutoRoute({ text: '', answer: null, error: null })
         setProjectNeedsPreview(true)
       } else {
-        setProjectError('That lane is already running.')
+        setProjectError('That lane is already running. Wait for it to finish or pick another lane.')
       }
       return
     }
@@ -1017,7 +1017,7 @@ export default function DispatchPanel({
       setFirstTaskStarted(true)
       loadRuns()
     } catch (err) {
-      const message = err.message || 'Could not start run.'
+      const message = err.message || 'Could not start the run. Check the bridge and try again.'
       if (message === 'That lane is already running.' && projectLane === 'auto') {
         setProjectError(`${message} Preview the route again.`)
         setAutoRoute({ text: '', answer: null, error: null })
@@ -1051,7 +1051,7 @@ export default function DispatchPanel({
   }
 
   if (loading) {
-    return <div className="panel-state mono">Loading dispatch options...</div>
+    return <div className="panel-state mono">Loading Start options...</div>
   }
 
   if (loadError) {
@@ -1218,7 +1218,7 @@ export default function DispatchPanel({
               </div>
             )}
             {projectLaneRunning && !projectSplitRun && (
-              <div className="brief-state is-dim mono">That lane is already running.</div>
+              <div className="brief-state is-dim mono">That lane is already running. Wait for it to finish or pick another lane.</div>
             )}
             {projectSplitRun && (
               <div className="brief-state is-dim mono">
@@ -1238,7 +1238,7 @@ export default function DispatchPanel({
                   dismissProjectConfirm()
                 }}
               >
-                <option value="">The lane's model</option>
+                <option value="">Harness default</option>
                 {projectModels.choices.map((row) => (
                   <option key={row.id} value={row.id}>
                     {row.label && row.label !== row.id ? `${row.label} (${row.id})` : row.id}
@@ -1328,7 +1328,7 @@ export default function DispatchPanel({
                 }}
               />
               <div className="brief-state is-dim mono">
-                One command per line, run in order after each task; the queue commits what is left only when all pass. Empty uses npm test when package.json has one.
+                One command per line, run after each task. All checks must pass before committing.
               </div>
             </div>
           )}
@@ -1503,7 +1503,7 @@ export default function DispatchPanel({
                     </div>
                   ))}
                   <div className="brief-confirm-warning">
-                    This starts {projectSplitTaskCount} agents on this computer three seconds apart and spends money.
+                    This starts {projectSplitTaskCount} agents three seconds apart. Each run uses model quota or balance.
                   </div>
                   {splitOffline && (
                     <div className="brief-confirm-warning" role="status">
@@ -1541,7 +1541,7 @@ export default function DispatchPanel({
                       : splitAnswers.length >= projectSplitPlan.pairs.length &&
                           projectSplitPlan.pairs.length > 0
                         ? 'Done'
-                        : 'Confirm'}
+                        : 'Run'}
                 </button>
                 <button
                   type="button"
@@ -1564,7 +1564,7 @@ export default function DispatchPanel({
             <div className="brief-confirm-card" role="region" aria-label="Confirm project run">
               <div className="brief-confirm-meta mono">
                 <span className="brief-confirm-lane">Lane: {projectConfirm.lane}</span>
-                <span className="brief-confirm-model">Model: {projectConfirm.model || "The lane's model"}</span>
+                <span className="brief-confirm-model">Model: {projectConfirm.model || 'Harness default'}</span>
                 <span className="brief-confirm-project">Project: {projectConfirm.project}</span>
                 {projectQueue ? (
                   <span className="brief-confirm-tasks">Tasks: {projectConfirm.count} in order</span>
@@ -1602,9 +1602,7 @@ export default function DispatchPanel({
               )}
               {projectQueue && (
                 <div className="brief-confirm-warning">
-                  The tasks run one after another on a new branch
-                  {projectOwnWorktree ? ' in its own worktree' : ' in the project'}, each committed when the
-                  project's tests pass, stopping at the first failure, and never pushed.
+                  Tasks run one by one on a new branch. Each passes checks and commits locally without pushing.
                 </div>
               )}
               <div className="brief-confirm-warning">
@@ -1622,7 +1620,7 @@ export default function DispatchPanel({
                   disabled={projectStarting || projectNeedsPreview}
                   onClick={handleConfirmProjectRun}
                 >
-                  {projectStarting ? 'Starting' : 'Confirm'}
+                  {projectStarting ? 'Starting' : 'Run'}
                 </button>
                 {projectNeedsPreview && (
                   <button
@@ -1698,7 +1696,7 @@ export default function DispatchPanel({
 
           {notForAgent && (
             <div className="brief-state is-dim mono" role="status">
-              This brief is not for an agent
+              This brief is not assigned to an agent. Assign an owner in the brief file to run it here.
             </div>
           )}
 
@@ -1748,7 +1746,7 @@ export default function DispatchPanel({
                       loadRuns()
                     }}
                   >
-                    Run now
+                    Run
                   </button>
                 )}
                 {copyStatus && (
@@ -1764,7 +1762,7 @@ export default function DispatchPanel({
                 <div className="brief-confirm-card" role="region" aria-label="Confirm run">
                   <div className="brief-confirm-meta mono">
                     <span className="brief-confirm-lane">Lane: {runLane}</span>
-                    <span className="brief-confirm-model">Model: {promptModel || 'Default model'}</span>
+                    <span className="brief-confirm-model">Model: {promptModel || 'Harness default'}</span>
                     <span className="brief-confirm-id">Brief: {selectedBriefId}</span>
                   </div>
                   {briefOverlapLines.map((line, index) => (
@@ -1787,7 +1785,7 @@ export default function DispatchPanel({
                       disabled={startingRun}
                       onClick={handleConfirmRun}
                     >
-                      {startingRun ? 'Starting' : 'Confirm'}
+                      {startingRun ? 'Starting' : 'Run'}
                     </button>
                     <button
                       type="button"
@@ -1877,7 +1875,7 @@ export default function DispatchPanel({
                           <span className="brief-confirm-id">Started: {stopStartedLabel(entry.startedAt)}</span>
                         </div>
                         <div className="brief-confirm-warning">
-                          This stops the running lane and tells its orchestrator.
+                          This stops the running lane and tells Main.
                         </div>
                         <div className="brief-confirm-actions">
                           <button
@@ -1886,7 +1884,7 @@ export default function DispatchPanel({
                             disabled={stoppingRun}
                             onClick={() => handleConfirmStop(entry)}
                           >
-                            {stoppingRun ? 'Stopping' : 'Confirm'}
+                            {stoppingRun ? 'Stopping' : 'Stop'}
                           </button>
                           <button
                             type="button"
@@ -1971,7 +1969,7 @@ export default function DispatchPanel({
                             disabled={recoverySending}
                             onClick={() => sendQueueRecovery(record, key)}
                           >
-                            {recoverySending ? 'Sending' : 'Confirm'}
+                            {recoverySending ? 'Sending' : 'Send'}
                           </button>
                           <button
                             type="button"

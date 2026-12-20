@@ -948,7 +948,7 @@ describe('review routes on another project', () => {
 
       await click(root, container.querySelector('.review-merge-btn'))
       let card = container.querySelector('.review-confirm-card')
-      expect(card.querySelector('.review-confirm-checks')?.textContent).toBe('Checks failed for this head.')
+      expect(card.querySelector('.review-confirm-checks')?.textContent).toBe('Checks failed for the latest commit.')
       await click(root, buttonWithText(card, 'Merge'))
       await waitUi(() => {
         expect(card.querySelector('[role="alert"]')).not.toBeNull()
@@ -975,7 +975,7 @@ describe('review routes on another project', () => {
       await click(root, container.querySelector('.review-merge-btn'))
       card = container.querySelector('.review-confirm-card')
       expect(card.querySelector('.review-confirm-checks')?.textContent).toBe(
-        'Warning: checks are unchecked for this head.'
+        'Warning: the latest commit has not been checked.'
       )
       let beforeMerge = reviewsCount
       await click(root, buttonWithText(card, 'Merge'))
@@ -1001,7 +1001,7 @@ describe('review routes on another project', () => {
 
       await click(root, container.querySelector('.review-merge-btn'))
       card = container.querySelector('.review-confirm-card')
-      expect(card.querySelector('.review-confirm-checks')?.textContent).toBe('Checks passed for this head.')
+      expect(card.querySelector('.review-confirm-checks')?.textContent).toBe('Checks passed for the latest commit.')
       beforeMerge = reviewsCount
       await click(root, buttonWithText(card, 'Merge'))
       await waitUi(() => {

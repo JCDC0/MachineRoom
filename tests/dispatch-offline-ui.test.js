@@ -76,7 +76,7 @@ describe('the DispatchPanel confirm card while offline', () => {
       await openConfirm(container, 'alpha', 'Fix the typo')
 
       expect(container.textContent).toContain(OFFLINE_LINE)
-      const confirm = buttonWithText(container, 'Confirm')
+      const confirm = buttonWithText(container.querySelector('.brief-confirm-card'), 'Run')
       expect(confirm).not.toBeNull()
       expect(confirm.getAttribute('disabled')).toBeNull()
 
@@ -97,7 +97,7 @@ describe('the DispatchPanel confirm card while offline', () => {
       await openConfirm(container, 'alpha', 'Fix the typo')
 
       expect(container.textContent).not.toContain(OFFLINE_LINE)
-      expect(buttonWithText(container, 'Confirm')).not.toBeNull()
+      expect(buttonWithText(container.querySelector('.brief-confirm-card'), 'Run')).not.toBeNull()
     })
   })
 

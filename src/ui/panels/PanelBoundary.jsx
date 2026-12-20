@@ -6,7 +6,9 @@ export function panelStoppedText(error, label) {
   const raw = error && typeof error === 'object' ? error.message : error
   const message = typeof raw === 'string' ? raw : ''
   const shown = message.length > 0 ? message.slice(0, MESSAGE_LIMIT) : 'no message'
-  return label ? `This panel stopped: ${label}: ${shown}.` : `This panel stopped: ${shown}. Pick another tab, then come back.`
+  return label
+    ? `This panel (${label}) stopped: ${shown}. Pick another tab, then come back.`
+    : `This panel stopped: ${shown}. Pick another tab, then come back.`
 }
 
 export default class PanelBoundary extends Component {

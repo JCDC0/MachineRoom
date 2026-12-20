@@ -201,7 +201,7 @@ describe('First task card in DispatchPanel', () => {
       await type(root, container.querySelector('#project-run-task'), 'Read package.json only.')
       await click(root, buttonWithText(container, 'Run'))
       await settle(10)
-      await click(root, buttonWithText(container, 'Confirm'))
+      await click(root, buttonWithText(container.querySelector('.brief-confirm-card'), 'Run'))
       await settle(20)
 
       expect(runSetup.startCalls).toHaveLength(1)
@@ -215,7 +215,7 @@ describe('First task card in DispatchPanel', () => {
       await type(root, container.querySelector('#project-run-task'), 'Second task.')
       await click(root, buttonWithText(container, 'Run'))
       await settle(10)
-      await click(root, buttonWithText(container, 'Confirm'))
+      await click(root, buttonWithText(container.querySelector('.brief-confirm-card'), 'Run'))
       await settle(20)
 
       expect(runSetup.startCalls).toHaveLength(2)

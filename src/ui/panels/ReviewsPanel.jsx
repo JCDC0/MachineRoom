@@ -148,7 +148,7 @@ function PrepareConfirmCard({ target, sending, onConfirm, onCancel }) {
         {`Ask Main to prepare ${target.lane}'s ${branch} (${target.headShort}) into ${base}?`}
       </div>
       <div className="review-last-run mono">
-        {"Main rebases or merges the branch onto the destination in the lane's worktree, runs the project's checks and reports. It does not merge into the destination."}
+        {"Main updates the branch in the lane's worktree, runs checks and reports back before merging."}
       </div>
       <div className="brief-confirm-actions">
         <button
@@ -182,7 +182,7 @@ function OutsideConfirmCard({ target, files, mergeError, merging, onConfirm, onC
       aria-label={`Confirm merge anyway for ${target.lane}`}
     >
       <div className="brief-confirm-warning">
-        {`Merge ${branch} (${target.headShort}) even though it changes files outside the sub's scope?`}
+        {`Merge ${branch} (${target.headShort}) even though it edits files outside the sub orchestrator's scope?`}
       </div>
       <ul className="review-conflict-files mono">
         {files.map((file) => (
@@ -244,7 +244,7 @@ function RewindControl({ client, lane, head, enabled, onDone }) {
       setOpen(false)
       onDone()
     } catch (err) {
-      setMessage({ error: err.message || 'Could not rewind the lane.' })
+      setMessage({ error: err.message || 'Could not rewind the lane. Check the bridge and try again.' })
     } finally {
       setBusy(false)
     }
@@ -261,7 +261,7 @@ function RewindControl({ client, lane, head, enabled, onDone }) {
       {allowed && open && (
         <div className="brief-confirm-card review-confirm-card" role="region" aria-label={`Confirm rewind for ${lane}`}>
           <div className="brief-confirm-text">
-            {`Rewind ${lane} to ${preview.checkpointHead.slice(0, 7)}? It drops these commits from the branch and keeps them at the recovery ref ${preview.recoveryRef}.`}
+            {`Rewind ${lane} to ${preview.checkpointHead.slice(0, 7)}? Dropped commits stay saved at backup ref ${preview.recoveryRef}.`}
           </div>
           <div className="brief-confirm-text">Commits on this branch since the run started</div>
           <ul className="review-conflict-files">
@@ -383,9 +383,9 @@ export default function ReviewsPanel({
     } catch (err) {
       if (!mountedRef.current || !isLatest()) return
       if (isInitial) {
-        setLoadError(err.message || 'Could not load reviews.')
+        setLoadError(err.message || 'Could not load branches to merge. Check the bridge and try again.')
       } else {
-        setRefreshError(err?.message || 'Could not refresh reviews.')
+        setRefreshError(err?.message || 'Could not refresh branches to merge. Check the bridge and try again.')
       }
     } finally {
       if (mountedRef.current && isLatest()) {
@@ -428,7 +428,7 @@ export default function ReviewsPanel({
       setDiff(data)
     } catch (err) {
       if (diffReqRef.current !== reqId) return
-      setDiffError(err.message || 'Could not load diff.')
+      setDiffError(err.message || 'Could not load diff. Click Retry or check the bridge.')
     } finally {
       if (diffReqRef.current === reqId) {
         setDiffLoading(false)
@@ -535,7 +535,7 @@ export default function ReviewsPanel({
       if (!mountedRef.current) return
       setPrepareErrorByLane((prev) => ({
         ...prev,
-        [target.lane]: err?.message || 'Could not send to Main.',
+        [target.lane]: err?.message || 'Could not send to Main. Check the bridge and try again.',
       }))
     } finally {
       if (mountedRef.current) {
@@ -597,7 +597,7 @@ export default function ReviewsPanel({
       await loadReviews({ isInitial: false })
     } catch (err) {
       if (!mountedRef.current) return
-      const text = err.message || 'Could not merge lane.'
+      const text = err.message || 'Could not merge lane. Check the bridge and try again.'
       if (isOutsideScopeRefusal(err)) {
         setOutsideByLane((prev) => ({
           ...prev,
@@ -692,7 +692,7 @@ export default function ReviewsPanel({
       )}
 
       {loading ? (
-        <div className="panel-state mono">Loading reviews...</div>
+        <div className="panel-state mono">Loading branches to merge...</div>
       ) : loadError ? (
         <div className="panel-state">
           <div className="panel-error-message">{loadError}</div>
@@ -712,10 +712,10 @@ export default function ReviewsPanel({
               ))}
             </div>
           )}
-          {needsReview.length === 0 && <div className="panel-state is-dim mono">Nothing to review.</div>}
+          {needsReview.length === 0 && <div className="panel-state is-dim mono">Nothing to merge.</div>}
           {emptyReviews.length > 0 && (
             <button type="button" className="review-expand-btn" aria-expanded={emptyOpen} onClick={() => setEmptyOpen(!emptyOpen)}>
-              {`${emptyReviews.length} ${emptyReviews.length === 1 ? 'lane has' : 'lanes have'} nothing to review`}
+              {`${emptyReviews.length} ${emptyReviews.length === 1 ? 'lane has' : 'lanes have'} nothing to merge`}
             </button>
           )}
           {[...needsReview, ...(emptyOpen ? emptyReviews : [])].map((review) => {
@@ -974,7 +974,7 @@ export default function ReviewsPanel({
 
                         {diff.truncated && (
                           <div className="review-patch-truncated mono">
-                            The patch was cut at 400 KB.
+                            The diff was cut at 400 KB.
                           </div>
                         )}
 
@@ -990,7 +990,7 @@ export default function ReviewsPanel({
                             ))}
                           </pre>
                         ) : (
-                          <div className="review-diff-state is-dim mono">No patch.</div>
+                          <div className="review-diff-state is-dim mono">No diff.</div>
                         )}
                       </>
                     ) : null}

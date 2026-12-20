@@ -12,7 +12,7 @@ const OPEN_ORDER = {
   backlog: 5,
 }
 
-export const TASKS_UNAVAILABLE = 'Tasks need a newer bridge.'
+export const TASKS_UNAVAILABLE = 'Tasks need a newer bridge. Update the bridge and restart MachineRoom.'
 
 export function openRank(status) {
   return Object.hasOwn(OPEN_ORDER, status) ? OPEN_ORDER[status] : 99
@@ -87,8 +87,8 @@ export default function TasksPanel({ client, controlTarget = null, initialIssues
       setIssues(issueList)
       setAgents(agentList)
     } catch (err) {
-      if (isInitial) setLoadError(err.message || 'Could not load tasks.')
-      else setRefreshError(err?.message || 'Could not refresh tasks.')
+      if (isInitial) setLoadError(err.message || 'Could not load tasks. Check the bridge and try again.')
+      else setRefreshError(err?.message || 'Could not refresh tasks. Check the bridge and try again.')
     } finally {
       if (isInitial) {
         setLoading(false)
@@ -162,13 +162,13 @@ export default function TasksPanel({ client, controlTarget = null, initialIssues
         if (targetReqRef.current !== ticket || lastHandledNonceRef.current !== nonce) return
         if (fresh !== issues) setIssues(fresh)
         setSelectedIssueId(issue ? issue.id : null)
-        setNotice(issue ? null : 'That task was not found.')
+        setNotice(issue ? null : 'That task was not found. Refresh the list and try again.')
       })
       .catch(() => {
         if (!mountedRef.current) return
         if (targetReqRef.current !== ticket || lastHandledNonceRef.current !== nonce) return
         setSelectedIssueId(null)
-        setNotice('That task was not found.')
+        setNotice('That task was not found. Refresh the list and try again.')
       })
   }, [loading, loadError, issues, controlTarget])
 

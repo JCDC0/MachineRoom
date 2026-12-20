@@ -229,7 +229,7 @@ describe('ReviewsPanel and ControlDrawer', () => {
         root.render(createElement(ReviewsPanel, { client }))
       })
       await settle()
-      expect(container.textContent).toContain('Nothing to review.')
+      expect(container.textContent).toContain('Nothing to merge.')
 
       fail = true
       const refresh = container
@@ -419,7 +419,7 @@ describe('ReviewsPanel and ControlDrawer', () => {
     expect(html).toContain('12 min, $0.42, exit 0')
     expect(html).toContain('no run yet')
     expect(html).toContain('That worktree is missing.')
-    expect(html).toContain('The patch was cut at 400 KB.')
+    expect(html).toContain('The diff was cut at 400 KB.')
     expect(html).toContain('review-patch-line is-added')
     expect(html).toContain('review-patch-line is-hunk')
   })
@@ -626,7 +626,7 @@ describe('ReviewsPanel and ControlDrawer', () => {
 
       await click(root, mergeButtons[2])
       let card = container.querySelector('.review-confirm-card')
-      expect(card.querySelector('.review-confirm-checks')?.textContent).toBe('Checks failed for this head.')
+      expect(card.querySelector('.review-confirm-checks')?.textContent).toBe('Checks failed for the latest commit.')
       await click(root, buttonWithText(card, 'Merge'))
       await settle()
       expect(card.querySelector('[role="alert"]')?.textContent).toBe(
@@ -636,7 +636,7 @@ describe('ReviewsPanel and ControlDrawer', () => {
       await click(root, container.querySelectorAll('.review-merge-btn')[1])
       card = container.querySelector('.review-confirm-card')
       expect(card.querySelector('.review-confirm-checks')?.textContent).toBe(
-        'Warning: checks are unchecked for this head.'
+        'Warning: the latest commit has not been checked.'
       )
       await click(root, buttonWithText(card, 'Merge'))
       await settle()
@@ -644,7 +644,7 @@ describe('ReviewsPanel and ControlDrawer', () => {
 
       await click(root, container.querySelectorAll('.review-merge-btn')[0])
       card = container.querySelector('.review-confirm-card')
-      expect(card.querySelector('.review-confirm-checks')?.textContent).toBe('Checks passed for this head.')
+      expect(card.querySelector('.review-confirm-checks')?.textContent).toBe('Checks passed for the latest commit.')
       await click(root, buttonWithText(card, 'Merge'))
       await settle()
       expect(mergedLanes).toEqual(['opencode', 'hermes'])
@@ -825,6 +825,6 @@ describe('ReviewsPanel Ask to prepare', () => {
       initialDiff: { lane: 'hermes', patch: '', files: [] },
     }))
     expect(html).toContain('review-card')
-    expect(html).not.toContain('nothing to review')
+    expect(html).not.toContain('nothing to merge')
   })
 })

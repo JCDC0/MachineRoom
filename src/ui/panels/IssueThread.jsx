@@ -22,7 +22,7 @@ export default function IssueThread({ issue, client, agents = [], onBack, onRefr
     } catch (err) {
       if (commentsReqRef.current !== ticket) return
       if (isInitial) {
-        setLoadError(err.message || 'Could not load comments.')
+        setLoadError(err.message || 'Could not load comments. Check the bridge and try again.')
       }
     } finally {
       if (commentsReqRef.current === ticket) {
@@ -78,7 +78,7 @@ export default function IssueThread({ issue, client, agents = [], onBack, onRefr
       </header>
 
       <section className="thread-comments" aria-label="Comments">
-        <h4 className="thread-subtitle">Activity</h4>
+        <h4 className="thread-subtitle">Comments</h4>
 
         {loading && <div className="panel-state mono">Loading comments...</div>}
 

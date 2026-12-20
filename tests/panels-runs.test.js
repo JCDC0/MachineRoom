@@ -613,8 +613,8 @@ describe('projectRunBody with a check command', () => {
 
 describe('projectCheckLine', () => {
   it('names the command, npm test or no check', () => {
-    expect(projectCheckLine({ checkCommand: 'node check.mjs', hasTestScript: false })).toBe('Check: node check.mjs')
-    expect(projectCheckLine({ checkCommand: '', hasTestScript: true })).toBe('Check: npm test')
+    expect(projectCheckLine({ checkCommand: 'node check.mjs', hasTestScript: false })).toBe('Check: node check.mjs.')
+    expect(projectCheckLine({ checkCommand: '', hasTestScript: true })).toBe('Check: npm test.')
     expect(projectCheckLine({ checkCommand: '', hasTestScript: false })).toBe(
       'No check: this project has no npm test script.'
     )
@@ -842,7 +842,7 @@ describe('Dispatch project check command', () => {
       expect(field).not.toBeNull()
       expect(field.value).toBe('node scripts/check.mjs')
       expect(container.textContent).toContain(
-        'One command per line, run in order after each task; the queue commits what is left only when all pass. Empty uses npm test when package.json has one.'
+        'One command per line, run after each task. All checks must pass before committing.'
       )
 
       const lane = container.querySelector('#project-run-lane')
@@ -852,10 +852,10 @@ describe('Dispatch project check command', () => {
         buttonWithText(container, 'Run').click()
       })
       await settle()
-      expect(container.textContent).toContain('Check: node scripts/check.mjs')
+      expect(container.textContent).toContain('Check: node scripts/check.mjs.')
 
       await act(async () => {
-        buttonWithText(container, 'Confirm').click()
+        buttonWithText(container.querySelector('.brief-confirm-card'), 'Run').click()
       })
       await settle()
       expect(saved).toEqual(['node scripts/check.mjs'])
@@ -920,7 +920,7 @@ describe('Dispatch queue recovery', () => {
       expect(container.textContent).toContain('Task 2: Fix the parser')
       expect(container.textContent).toContain('2 tasks did not run.')
 
-      const confirm = buttonWithText(container, 'Confirm')
+      const confirm = buttonWithText(container.querySelector('.brief-confirm-card'), 'Send')
       expect(confirm).not.toBeNull()
       await act(async () => {
         confirm.click()
@@ -946,7 +946,7 @@ describe('Dispatch queue recovery', () => {
         ask.click()
       })
       await settle()
-      const confirm = buttonWithText(container, 'Confirm')
+      const confirm = buttonWithText(container.querySelector('.brief-confirm-card'), 'Send')
       await act(async () => {
         confirm.click()
       })
@@ -1126,7 +1126,7 @@ describe('Dispatch draft per project', () => {
       })
       await settle()
       await act(async () => {
-        buttonWithText(container, 'Confirm').click()
+        buttonWithText(container.querySelector('.brief-confirm-card'), 'Run').click()
       })
       await settle()
       expect(started).toHaveLength(1)

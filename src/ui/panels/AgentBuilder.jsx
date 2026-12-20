@@ -4,8 +4,8 @@ import { visibleText } from '../../model/paths.js'
 import { statusLabel } from './format.js'
 import { subscribeToNotices } from './notices.js'
 
-export const NEW_LANES_TEXT = 'New lanes are made in the family tree.'
-export const AGENTS_UNAVAILABLE = 'The lanes need a newer bridge.'
+export const NEW_LANES_TEXT = 'New lanes are added in the Agents tab.'
+export const AGENTS_UNAVAILABLE = 'The lanes need a newer bridge. Update the bridge and restart MachineRoom.'
 
 export default function AgentBuilder({
   client,
@@ -28,8 +28,8 @@ export default function AgentBuilder({
       const agentList = await client.agents()
       setAgents(Array.isArray(agentList) ? agentList : [])
     } catch (err) {
-      if (isInitial) setLoadError(err.message || 'Could not load the lanes.')
-      else setRefreshError(err?.message || 'Could not refresh the lanes.')
+      if (isInitial) setLoadError(err.message || 'Could not load the lanes. Check the bridge and try again.')
+      else setRefreshError(err?.message || 'Could not refresh the lanes. Check the bridge and try again.')
     } finally {
       if (isInitial) {
         setLoading(false)
