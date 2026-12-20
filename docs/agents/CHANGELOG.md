@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bound OpenCode message `handled` and tool `sent` caches at 200 entries (pruning timestamps below `info.since` and tracking `evictedSeq` at the current timestamp), and retire idle Hermes sessions and children past `retentionMs` (default 60 minutes) into a 200-entry `retired` map with message id and time floors so resumed sessions emit only new messages (P1022, review 117 findings 1 and 2).
+
 - Detect replaced transcript files by `dev`, `ino` and birthtime (where usable) in `server/claude-sessions.js` and `server/agy-sessions.js`, and confine Claude child transcript paths with `realpathSync.native` to the session's `subagents` folder (P1021, review 117 findings 3 and 4).
 
 - Send the mode shown on the Family Tree confirm card with implicit harness changes and refuse a stale or mismatched mode with 409 `The mode changed while the card was open. Open it again.` on `POST /api/orchestrator/harness` (P1019, review 100 finding 3).

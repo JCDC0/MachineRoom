@@ -10,6 +10,8 @@ const DEFAULT_SESSION_POLL_MS = 1000
 const DEFAULT_IDLE_SESSION_POLL_MS = 5000
 const TEXT_LIMIT = 2000
 const MAX_FORGOTTEN = 200
+const MAX_HANDLED = 200
+const MAX_SENT = 200
 const FULL_READ_MS = 60 * 1000
 
 export const OPENCODE_SESSION_AGENT = {
@@ -242,28 +244,65 @@ export function createOpencodeSessionsReader(options = {}) {
     return included
   }
 
+  function pruneHandled(info) {
+    if (Number.isFinite(info.since)) {
+      for (const [id, entry] of info.handled) {
+        if (Number.isFinite(entry.time) && entry.time < info.since) info.handled.delete(id)
+      }
+    }
+    while (info.handled.size > MAX_HANDLED) {
+      let dropId = null
+      let dropEntry = null
+      for (const [id, entry] of info.handled) {
+        if (Number.isFinite(entry.time) && entry.time === info.since && Number.isFinite(entry.seq)) {
+          if (!dropEntry || entry.seq < dropEntry.seq) {
+            dropId = id
+            dropEntry = entry
+          }
+        }
+      }
+      if (dropId === null) {
+        dropId = info.handled.keys().next().value
+        dropEntry = info.handled.get(dropId)
+      }
+      info.handled.delete(dropId)
+      if (Number.isFinite(dropEntry?.time) && dropEntry.time === info.since && Number.isFinite(dropEntry.seq)) {
+        info.evictedSeq = Math.max(info.evictedSeq, dropEntry.seq)
+      }
+    }
+  }
+
+  function rememberHandled(info, row) {
+    info.handled.delete(row.id)
+    info.handled.set(row.id, { time: row.time_updated, seq: row.seq })
+    pruneHandled(info)
+  }
+
   function prime() {
     sessionRows()
     const rows = [...knownRows.values()]
     const included = includedSessions(rows)
     const at = now()
     for (const [id, rootId] of included) {
-      const handled = new Map()
-      let since = dbExistedAtStart ? -1 : startupAt
-      if (dbExistedAtStart) {
-        for (const row of messageRows(id, -1)) {
-          handled.set(row.id, row.time_updated)
-          if (Number.isFinite(row.time_updated) && row.time_updated > since) since = row.time_updated
-        }
-      }
-      sessions.set(id, {
-        handled,
-        since,
+      const info = {
+        handled: new Map(),
+        since: dbExistedAtStart ? -1 : startupAt,
+        evictedSeq: -Infinity,
         rootId,
         lastSeen: at,
         lastPolled: at,
         lastSessionUpdated: knownRows.get(id)?.time_updated ?? null,
-      })
+      }
+      if (dbExistedAtStart) {
+        for (const row of messageRows(id, -1)) {
+          if (Number.isFinite(row.time_updated) && row.time_updated > info.since) {
+            info.since = row.time_updated
+            info.evictedSeq = -Infinity
+          }
+          rememberHandled(info, row)
+        }
+      }
+      sessions.set(id, info)
     }
     verifiedSessionIds = new Set(included.values())
     lastSessionScanAt = at
@@ -379,9 +418,16 @@ export function createOpencodeSessionsReader(options = {}) {
         seen = new Set()
         sent.set(sessionId, seen)
       }
-      if (seen.has(itemId)) return
+      if (seen.has(itemId)) {
+        seen.delete(itemId)
+        seen.add(itemId)
+        return
+      }
       const run = ensureRun(rootId, row)
       seen.add(itemId)
+      while (seen.size > MAX_SENT) {
+        seen.delete(seen.values().next().value)
+      }
       const line = JSON.stringify({
         type: 'tool_use',
         timestamp: at,
@@ -425,10 +471,14 @@ export function createOpencodeSessionsReader(options = {}) {
   function processSession(sessionId, info) {
     for (const row of messageRows(sessionId, info.since)) {
       const last = info.handled.get(row.id)
-      if (last !== undefined && row.time_updated <= last) continue
-      info.handled.set(row.id, row.time_updated)
+      if (last !== undefined && row.time_updated <= last.time) continue
+      if (last === undefined && Number.isFinite(info.since) && row.time_updated === info.since && Number.isFinite(row.seq) && row.seq <= info.evictedSeq) continue
+      if (Number.isFinite(row.time_updated) && row.time_updated > info.since) {
+        info.since = row.time_updated
+        info.evictedSeq = -Infinity
+      }
+      rememberHandled(info, row)
       info.lastSeen = now()
-      if (Number.isFinite(row.time_updated) && row.time_updated > info.since) info.since = row.time_updated
       handleRow(sessionId, info.rootId, row)
     }
   }
@@ -466,6 +516,7 @@ export function createOpencodeSessionsReader(options = {}) {
         info = {
           handled: new Map(),
           since: forgottenEntry?.since ?? sessionRow?.resumeSince ?? (dbExistedAtStart ? -1 : startupAt),
+          evictedSeq: -Infinity,
           rootId,
           lastSeen: at,
           lastPolled: 0,
@@ -556,6 +607,7 @@ export function createOpencodeSessionsReader(options = {}) {
     note: () => fallbackNote,
     verifiedSessionIds: () => verifiedSessionIds,
     sessions: () => sessions,
+    sent: () => sent,
     open: () => open,
     forgotten: () => forgotten,
   }

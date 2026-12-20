@@ -10,6 +10,8 @@ import { isRacyStamp } from './folder-stamp.js'
 
 const DEFAULT_QUIET_MS = 30000
 const OPEN_CALL_QUIET_MS = 30 * 60 * 1000
+const DEFAULT_RETENTION_MS = 60 * 60 * 1000
+const MAX_RETIRED = 200
 const READ_LIMIT = 200
 const SESSION_COLUMNS = 'id, source, model, parent_session_id, started_at, ended_at, cwd, git_repo_root, last_activity_at, title'
 const MESSAGE_COLUMNS = 'id, session_id, role, content, tool_calls, tool_call_id, tool_name, timestamp'
@@ -172,11 +174,16 @@ export function createHermesSessionsReader(options = {}) {
   const stateHome = dirname(dbPath)
   const now = typeof options.now === 'function' ? options.now : Date.now
   const quietMs = Number.isFinite(Number(options.quietMs)) ? Number(options.quietMs) : DEFAULT_QUIET_MS
+  const rawRetention = Number(options.retentionMs)
+  const retentionMs = Number.isFinite(rawRetention) && rawRetention >= 0 ? rawRetention : DEFAULT_RETENTION_MS
   const emit = typeof options.emit === 'function' ? options.emit : () => {}
   const listFolder = typeof options.listFolder === 'function' ? options.listFolder : (dir) => readdirSync(dir, { withFileTypes: true })
   const statFile = options.statFile ?? statSync
   const startupAt = now()
   const sessions = new Map()
+  const retired = new Map()
+  let retiredFloorId = -1
+  let retiredFloorTime = -1
   const metaFiles = new Map()
   const confirmedIds = new Set()
   const tentativeLocks = new Map()
@@ -416,14 +423,43 @@ export function createHermesSessionsReader(options = {}) {
     return source === 'subagent' || source === '' ? 'subagent' : source
   }
 
-  function addSession(row, parent) {
+  function rowStamp(row) {
+    return Math.max(timeMs(row?.last_activity_at), timeMs(row?.started_at), timeMs(row?.ended_at))
+  }
+
+  function rowChangedSinceRetired(row, entry) {
+    return rowStamp(row) > entry.rowTime || timeMs(row?.ended_at) !== entry.endedAt
+  }
+
+  function rememberRetired(info) {
+    retired.delete(info.id)
+    retired.set(info.id, {
+      lastId: info.lastId,
+      rowTime: rowStamp(info.row),
+      endedAt: timeMs(info.row?.ended_at),
+    })
+    while (retired.size > MAX_RETIRED) {
+      const oldest = retired.keys().next().value
+      const dropped = retired.get(oldest)
+      retired.delete(oldest)
+      if (Number.isFinite(dropped?.lastId)) retiredFloorId = Math.max(retiredFloorId, dropped.lastId)
+      if (Number.isFinite(dropped?.rowTime)) retiredFloorTime = Math.max(retiredFloorTime, dropped.rowTime)
+    }
+  }
+
+  function initialLastId() {
+    return retiredFloorId >= 0 ? Math.max(startupId, retiredFloorId) : startupId
+  }
+
+  function addSession(row, parent, lastId = initialLastId()) {
     const info = {
       id: row.id,
       parentId: parent ? parent.id : '',
       name: childName(row),
-      lastId: startupId,
+      lastId,
       endedAt: timeMs(row.ended_at),
       lastGrowth: null,
+      lastSeen: now(),
       open: new Set(),
       knownServers: new Set(),
       root: null,
@@ -455,6 +491,9 @@ export function createHermesSessionsReader(options = {}) {
       if (!row || typeof row.id !== 'string' || row.id === '') continue
       present.set(row.id, row)
     }
+    for (const id of [...retired.keys()]) {
+      if (!present.has(id)) retired.delete(id)
+    }
     for (const info of [...sessions.values()]) {
       const row = present.get(info.id)
       if (!row || skipped.has(info.id)) {
@@ -468,6 +507,14 @@ export function createHermesSessionsReader(options = {}) {
     for (const row of present.values()) {
       if (skipped.has(row.id) || sessions.has(row.id)) continue
       if (!qualifies(row)) continue
+      const retiredEntry = retired.get(row.id)
+      if (retiredEntry) {
+        if (!rowChangedSinceRetired(row, retiredEntry)) continue
+        retired.delete(row.id)
+        addSession(row, null, retiredEntry.lastId)
+        continue
+      }
+      if (retiredFloorTime >= 0 && rowStamp(row) <= retiredFloorTime) continue
       addSession(row, null)
     }
     let added = true
@@ -477,6 +524,14 @@ export function createHermesSessionsReader(options = {}) {
         if (skipped.has(row.id) || sessions.has(row.id)) continue
         const parent = sessions.get(textOf(row.parent_session_id))
         if (!parent) continue
+        const retiredEntry = retired.get(row.id)
+        if (retiredEntry) {
+          if (!rowChangedSinceRetired(row, retiredEntry)) continue
+          retired.delete(row.id)
+          addSession(row, parent, retiredEntry.lastId)
+          added = true
+          continue
+        }
         addSession(row, parent)
         added = true
       }
@@ -539,6 +594,8 @@ export function createHermesSessionsReader(options = {}) {
       for (const row of rows) {
         if (Number.isFinite(row.id)) info.lastId = row.id
         info.lastGrowth = now()
+        info.lastSeen = info.lastGrowth
+        if (info.root) info.root.lastSeen = info.lastGrowth
         if (info.root.run?.open) info.root.run.lastGrowth = info.lastGrowth
         handleRow(info, row)
       }
@@ -565,6 +622,42 @@ export function createHermesSessionsReader(options = {}) {
     }
   }
 
+  function retireIdle() {
+    const at = now()
+    const trees = new Map()
+    for (const info of sessions.values()) {
+      let group = trees.get(info.root)
+      if (!group) {
+        group = []
+        trees.set(info.root, group)
+      }
+      group.push(info)
+    }
+    for (const [root, group] of trees) {
+      if (!root.run?.open && !group.some((info) => info.open.size > 0 || at - info.lastSeen < retentionMs)) {
+        for (const info of group) {
+          rememberRetired(info)
+          sessions.delete(info.id)
+        }
+        continue
+      }
+      const activeIds = new Set()
+      for (const info of group) {
+        if (info.open.size === 0 && at - info.lastSeen >= retentionMs) continue
+        let current = info
+        while (current) {
+          activeIds.add(current.id)
+          current = current.parentId ? sessions.get(current.parentId) : null
+        }
+      }
+      for (const info of group) {
+        if (info === root || activeIds.has(info.id)) continue
+        rememberRetired(info)
+        sessions.delete(info.id)
+      }
+    }
+  }
+
   function tick() {
     if (stopped) return
     if (!openDatabase()) return
@@ -576,6 +669,7 @@ export function createHermesSessionsReader(options = {}) {
       const ordered = [...sessions.values()].sort((one, two) => (one.id < two.id ? -1 : one.id > two.id ? 1 : 0))
       for (const info of ordered) readSession(info)
       endRuns()
+      retireIdle()
       lastError = ''
     } catch {
       lastError = 'The Hermes sessions tables could not be read.'
@@ -585,6 +679,9 @@ export function createHermesSessionsReader(options = {}) {
   function stop() {
     stopped = true
     sessions.clear()
+    retired.clear()
+    retiredFloorId = -1
+    retiredFloorTime = -1
     metaFiles.clear()
     confirmedIds.clear()
     tentativeLocks.clear()
@@ -619,6 +716,7 @@ export function createHermesSessionsReader(options = {}) {
     projectRoot,
     dbPath,
     sessions: () => sessions,
+    retired: () => retired,
     metaFiles: () => metaFiles,
     open: () => new Map([...sessions.values()].filter((info) => info.root?.run?.open).map((info) => [info.root.id, info.root.run])),
     problem: () => lastError,

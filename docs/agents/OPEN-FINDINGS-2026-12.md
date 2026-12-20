@@ -25,7 +25,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-114.md` (P950) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-115.md` (P953) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-116.md` (P959) | 6 | 2 | 4 | 0 |
-| `AUDIT-2026-12-REVIEW-117.md` (P960) | 4 | 2 | 2 | 0 |
+| `AUDIT-2026-12-REVIEW-117.md` (P960) | 4 | 4 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-118.md` (P962) | 4 | 3 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-119.md` (P965) | 3 | 2 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-120.md` (P968) | 7 | 4 | 3 | 0 |
@@ -36,7 +36,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 1 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-126.md` (P989) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-127.md` (P999) | 6 | 6 | 0 | 0 |
-| Total | 148 | 127 | 21 | 0 |
+| Total | 148 | 129 | 19 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -260,8 +260,8 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 
 | # | Severity | Title | Status | File and line / note |
 | ---: | --- | --- | --- | --- |
-| L1 | Low | OpenCode keeps every message and tool ID during a long active session | open | `server/opencode-sessions.js:378-383, 428-431, 499-501` retain every tool ID in `sent` and every message ID in `info.handled` until the session closes and passes `retentionMs` in `forgetFinished` (listed in `LIMITS.md:33`). |
-| L2 | Low | Hermes keeps ended sessions until the database row disappears | open | `server/hermes-sessions.js:439-448, 459-465` call `dropSession` only when the DB row disappears or enters `skipped`, so ended entries remain in `sessions` (listed in `LIMITS.md:33`). |
+| L1 | Low | OpenCode keeps every message and tool ID during a long active session | fixed by P1022 | `server/opencode-sessions.js` prunes `handled` entries older than `info.since`, caps `handled` and per-session `sent` at 200 (refreshing seen tool ids and dropping lowest-`seq` entries at `info.since` with `evictedSeq`), and bounds `handled` during `prime()`. |
+| L2 | Low | Hermes keeps ended sessions until the database row disappears | fixed by P1022 | `server/hermes-sessions.js` retires idle roots and children past `retentionMs` (default 60 minutes) into a 200-entry `retired` map with floor id/time cursors, keeping each session's `lastId` so resumed sessions emit only new messages without replay. |
 | L3 | Low | Replacement or fast truncation can skip transcript data | fixed by P1021 | `server/claude-sessions.js` and `server/agy-sessions.js` reset to offset 0 when `dev`, `ino` or birthtime (where usable) changes on the `stat` already taken, including Claude's primed, evicted and forgotten scans. A same-file truncate and regrow between polls is left as-is. |
 | L4 | Low | Malformed Claude child ID can point outside the session folder | fixed by P1021 | Orchestrator commit `1f50b11b` checks `/^[\w-]{1,128}$/` on `agentId`, and P1021 confines the resolved session folder, `subagents` folder and child transcript path with `realpathSync.native` in `registerChild` (`server/claude-sessions.js`), skipping any child that escapes. |
 
@@ -348,7 +348,7 @@ Note: Review 126's unnumbered "Known gaps left for P988" section was merged in P
 
 ## Open findings
 
-No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 21 findings remain open (2 Medium including 1 by design, 19 Low).
+No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 19 findings remain open (2 Medium including 1 by design, 17 Low).
 
 ### Medium
 
@@ -368,14 +368,12 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 11. **Review 116 #4 (Low):** `createControlApi` reads `defaultRunsFolder()` instead of the configured runs folder (`server/control.js:175, 188-194`, `server/index.js:789, 822-826, 872`). `createControlApi` takes no `runsFolder` option and `createRunsApi` omits `lanesSourceObject.folder`.
 12. **Review 116 #5 (Low):** `POST /api/control/runs` ignores `task` when sent alongside `briefs` (`server/runs.js:2765-2769`). Validation rejects `tasks` mixed with `task` or `briefs`, but not `task` mixed with `briefs`.
 13. **Review 116 #6 (Low):** `laneStartProblem` defaults `laneActive` to `true` and skips `recordsDir()` (`server/runs.js:1004-1020`). Direct callers omitting `isLaneActive` read raw `runsFolder` and default the lane active.
-14. **Review 117 #1 (Low):** OpenCode keeps every message and tool ID during a long active session (`server/opencode-sessions.js:378-383, 428-431, 499-501`). `sent` and `info.handled` are cleared only after the session closes and passes `retentionMs`.
-15. **Review 117 #2 (Low):** Hermes keeps ended sessions until the database row disappears (`server/hermes-sessions.js:439-448, 459-465`). `dropSession` runs only when the row vanishes or enters `skipped`.
-16. **Review 118 #4 (Low):** ACP calls with the same ID in two sessions collide (`src/harnesses/acp.js:195-215, 240-241`). `calls` is keyed by `toolCallId` alone instead of session and tool ID.
-17. **Review 119 #3 (Low):** Later replies in a cut batch drop to a bare mark (`scripts/mr-agent.mjs:1486-1510`). `boundNewInbox` gives the first overflowing reply the longest tail that fits, leaving later replies at `sender: [start cut]`.
-18. **Review 120 #6 (Low):** Touched files outside the tree can accumulate without a bound (`src/model/state.js:171-181`). `ensureFile` inserts every unknown touched file and its ancestor directories with no cap or pruning.
-19. **Review 120 #7 (Low):** AGY retains every child conversation for an open run (`src/model/parsers/agy.js:129-133, 154, 176`). `endChild` marks `child.ended = true` without deleting the entry from `conversations`.
-20. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
-21. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
+14. **Review 118 #4 (Low):** ACP calls with the same ID in two sessions collide (`src/harnesses/acp.js:195-215, 240-241`). `calls` is keyed by `toolCallId` alone instead of session and tool ID.
+15. **Review 119 #3 (Low):** Later replies in a cut batch drop to a bare mark (`scripts/mr-agent.mjs:1486-1510`). `boundNewInbox` gives the first overflowing reply the longest tail that fits, leaving later replies at `sender: [start cut]`.
+16. **Review 120 #6 (Low):** Touched files outside the tree can accumulate without a bound (`src/model/state.js:171-181`). `ensureFile` inserts every unknown touched file and its ancestor directories with no cap or pruning.
+17. **Review 120 #7 (Low):** AGY retains every child conversation for an open run (`src/model/parsers/agy.js:129-133, 154, 176`). `endChild` marks `child.ended = true` without deleting the entry from `conversations`.
+18. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
+19. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
 
 ## Not verified
 
