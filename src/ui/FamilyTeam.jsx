@@ -127,8 +127,12 @@ function FamilyTeam({ client = null }) {
     }
     const results = await Promise.allSettled(jobs)
     const failed = results.find((result) => result.status === 'rejected')
-    if (failed) setActionError(messageOf(failed.reason))
-    else if (includeModels) setReadError('')
+    if (failed) {
+      if (includeModels) setReadError(messageOf(failed.reason))
+      else setActionError(messageOf(failed.reason))
+    } else if (includeModels) {
+      setReadError('')
+    }
   }
 
   useEffect(() => {
