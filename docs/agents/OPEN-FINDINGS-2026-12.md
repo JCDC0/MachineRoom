@@ -16,7 +16,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-105.md` (P921) | 3 | 3 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-106.md` (P923) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-107.md` (P924) | 4 | 4 | 0 | 0 |
-| `AUDIT-2026-12-REVIEW-108.md` (P929) | 5 | 4 | 1 | 0 |
+| `AUDIT-2026-12-REVIEW-108.md` (P929) | 5 | 5 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-109.md` (P933) | 5 | 3 | 2 | 0 |
 | `AUDIT-2026-12-REVIEW-110.md` (P944) | 3 | 2 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-111.md` (P935) | 1 | 1 | 0 | 0 |
@@ -36,7 +36,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 1 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-126.md` (P989) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-127.md` (P999) | 6 | 6 | 0 | 0 |
-| Total | 148 | 140 | 8 | 0 |
+| Total | 148 | 141 | 7 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -193,7 +193,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | M1 | Medium | Stopped queue/brief backup cannot continue from its recorded branch | fixed by P930 | `server/runs.js:1469-1485` reads the live worktree branch separately from `meta.queue` and sets `record.branch = branch` after `runRecord(...)` (brief ownership/suffix later covered by P934 and P956). |
 | M2 | Medium | Interrupt addressed to finished primary can kill live backup | fixed by P931 | P931 (`08092f53`) and `4c5255a2` (no brief): `receiveLaneMessage` (`server/orchestrators.js:957-995`) routes primary replies to the live backup, `stillSelected` (`server/runs.js:2174-2176`) rejects primary interrupts while `hasLiveBackup` (`server/orchestrators.js:1927`) is true. |
 | M3 | Medium | Stopping the shared runner can leave the backup with no stop record | fixed by P931 | `sharedBackupForStop` (`server/runs.js:1843-1865`) snapshots a live backup sharing the primary runner PID before `runStopCommand`, and line `1922` calls `recordStoppedBackup`. |
-| M4 | Low | Harness kill reports success while runner still owns the lane | open | Orchestrator graded Low (Medium in review). `scripts/run-lane.mjs:486-498, 552` prints `reportStop(attempt)` on the first successful kill even when killing the runner fails, and `server/runs.js:1758-1760` accepts `attempt.log` without verifying the runner exited (listed in `LIMITS.md:28`). |
+| M4 | Low | Harness kill reports success while runner still owns the lane | fixed by P1030b | Orchestrator graded Low (Medium in review). `scripts/run-lane.mjs` (`stopLane`) prints `reportStop(attempt)` only after the kill loop finishes with no failed kill and no unseen run, before descendants and leftovers are handled; a failed runner kill or unseen run prints no success report and exits 1. |
 | M5 | Low | Runner starts a backup after sector Stop refuses its claim | fixed by P1026 | `scripts/run-lane.mjs:2232-2248, 2320-2324` distinguishes an HTTP refusal from no bridge, no ticket or a network failure; on refusal `startFailover` prints one plain line, releases the backup lock, starts no backup and leaves the run failed. |
 
 ## `AUDIT-2026-12-REVIEW-109.md` (P933)
@@ -348,7 +348,7 @@ Note: Review 126's unnumbered "Known gaps left for P988" section was merged in P
 
 ## Open findings
 
-No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 8 findings remain open (2 Medium including 1 by design, 6 Low).
+No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 7 findings remain open (2 Medium including 1 by design, 5 Low).
 
 ### Medium
 
@@ -358,11 +358,10 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 ### Low
 
 3. **Review 104 L1 (Low):** Shutdown during `waitForItemClose` still writes a record, and retry overwrite before `holder.pid` kill reports first log (`server/runs.js:1903-1925`, `scripts/run-lane.mjs:476-489, 518-522`). `stopRunningItem` has no `if (stopped)` guard after `waitForItemClose`, and `stopLane` reports `checked` if a retry overwrites the lock right before `holder.pid` is killed.
-4. **Review 108 #4 (Low, Medium in review):** Harness kill reports success while runner still owns the lane (`scripts/run-lane.mjs:486-498, 552`, `server/runs.js:1758-1760`). `stopLane` prints `reportStop(attempt)` on the first successful kill even if killing the runner fails, and the bridge accepts `attempt.log` without confirming the runner exited.
-5. **Review 109 #3 (Low, Medium in review):** Continued backup's own failover leaves replies aimed at its ended attempt (`server/orchestrators.js:1077-1081`, `server/runs.js:2165-2177`). `takeOver` validates against `allLanes[held.lane]?.fallback` rather than the active lane, and `interruptLane` checks only `running.get(lane)` or `running.get(held.lane)`.
-6. **Review 109 #4 (Low, Medium in review):** Primary stop can miss a backup that starts while the stop command runs (`server/runs.js:1865-1866`, `scripts/run-lane.mjs:486-492`). `sharedBackupForStop` runs before `runStopCommand`, and `stopLane` reports only the target lane's lock.
-7. **Review 110 #3 (Low):** Later stopped queue task inherits an earlier task's continuation link (`server/runs.js:1430-1432, 1450-1451`). `recordRefusal` still reads dispatch-wide `item.continueFrom` and `item.interruptedBy`.
-8. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
+4. **Review 109 #3 (Low, Medium in review):** Continued backup's own failover leaves replies aimed at its ended attempt (`server/orchestrators.js:1077-1081`, `server/runs.js:2165-2177`). `takeOver` validates against `allLanes[held.lane]?.fallback` rather than the active lane, and `interruptLane` checks only `running.get(lane)` or `running.get(held.lane)`.
+5. **Review 109 #4 (Low, Medium in review):** Primary stop can miss a backup that starts while the stop command runs (`server/runs.js:1865-1866`, `scripts/run-lane.mjs:486-492`). `sharedBackupForStop` runs before `runStopCommand`, and `stopLane` reports only the target lane's lock.
+6. **Review 110 #3 (Low):** Later stopped queue task inherits an earlier task's continuation link (`server/runs.js:1430-1432, 1450-1451`). `recordRefusal` still reads dispatch-wide `item.continueFrom` and `item.interruptedBy`.
+7. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
 
 ## Not verified
 
