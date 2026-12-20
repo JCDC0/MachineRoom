@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -1607,6 +1607,109 @@ describe('the Antigravity session reader across app and CLI homes', () => {
     expect(childDone.root_conversation_id).toBe('cli:a6c00055')
     expect(childDone.name).toBe('cli-worker')
     expect(childDone.tool_info.output).toBe('child ok')
+  })
+
+  it('reads a replaced transcript of the same byte size from its start', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, frames })
+    reader.tick()
+
+    const id = 'a6c04001'
+    addConversation(dbPath, { id })
+    const build = (fileName, padLen) => [
+      userInput(0),
+      planner(1, [projectRead(join(projectRoot, 'src', fileName))]),
+      generic(2, 'p'.repeat(padLen)),
+    ].map((item) => `${JSON.stringify(item)}\n`).join('')
+
+    let first = build('old-same.js', 20)
+    let second = build('new-same.js', 20)
+    const diff = Buffer.byteLength(first) - Buffer.byteLength(second)
+    if (diff > 0) second = build('new-same.js', 20 + diff)
+    else if (diff < 0) first = build('old-same.js', 20 - diff)
+    expect(Buffer.byteLength(first)).toBe(Buffer.byteLength(second))
+
+    const target = transcript(home, id)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, first)
+    reader.tick()
+    expect(stepsOf(frames).some((step) => step.tool_info?.parameters?.Path?.endsWith('old-same.js'))).toBe(true)
+
+    const replacement = join(base, 'agy-same.jsonl')
+    writeFileSync(replacement, second)
+    renameSync(replacement, target)
+    reader.tick()
+
+    expect(stepsOf(frames).some((step) => step.tool_info?.parameters?.Path?.endsWith('new-same.js'))).toBe(true)
+  })
+
+  it('reads a larger replaced transcript from its start', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, frames })
+    reader.tick()
+
+    const id = 'a6c04002'
+    addConversation(dbPath, { id })
+    const first = [
+      userInput(0),
+      planner(1, [projectRead(join(projectRoot, 'src', 'old-big.js'))]),
+      generic(2, 'ok'),
+    ].map((item) => `${JSON.stringify(item)}\n`).join('')
+    const second = [
+      userInput(0),
+      planner(1, [projectRead(join(projectRoot, 'src', 'new-big.js'))]),
+      generic(2, 'z'.repeat(500)),
+    ].map((item) => `${JSON.stringify(item)}\n`).join('')
+    expect(Buffer.byteLength(second)).toBeGreaterThan(Buffer.byteLength(first))
+
+    const target = transcript(home, id)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, first)
+    reader.tick()
+    expect(stepsOf(frames).some((step) => step.tool_info?.parameters?.Path?.endsWith('old-big.js'))).toBe(true)
+
+    const replacement = join(base, 'agy-big.jsonl')
+    writeFileSync(replacement, second)
+    renameSync(replacement, target)
+    reader.tick()
+
+    expect(stepsOf(frames).some((step) => step.tool_info?.parameters?.Path?.endsWith('new-big.js'))).toBe(true)
+  })
+
+  it('reads an existing transcript replaced with the same size after startup from its start', () => {
+    const { base, projectRoot, home, dbPath } = setup()
+    const id = 'a6c04003'
+    addConversation(dbPath, { id })
+    const build = (fileName, padLen) => [
+      userInput(0),
+      planner(1, [projectRead(join(projectRoot, 'src', fileName))]),
+      generic(2, 'p'.repeat(padLen)),
+    ].map((item) => `${JSON.stringify(item)}\n`).join('')
+
+    let first = build('pre-same.js', 20)
+    let second = build('post-same.js', 20)
+    const diff = Buffer.byteLength(first) - Buffer.byteLength(second)
+    if (diff > 0) second = build('post-same.js', 20 + diff)
+    else if (diff < 0) first = build('pre-same.js', 20 - diff)
+    expect(Buffer.byteLength(first)).toBe(Buffer.byteLength(second))
+
+    const target = transcript(home, id)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, first)
+
+    const frames = []
+    const reader = makeReader({ projectRoot, home, dbPath, frames })
+    reader.tick()
+    expect(reader.sessions().get(id).lines).toBe(0)
+
+    const replacement = join(base, 'agy-primed-same.jsonl')
+    writeFileSync(replacement, second)
+    renameSync(replacement, target)
+    reader.tick()
+
+    expect(stepsOf(frames).some((step) => step.tool_info?.parameters?.Path?.endsWith('post-same.js'))).toBe(true)
   })
 
   it('closes an open run and emits nothing more when a CLI-home conversation is marked skipped after priming', () => {
