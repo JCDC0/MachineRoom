@@ -124,7 +124,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | # | Severity | Title | Status | File and line / note |
 | ---: | --- | --- | --- | --- |
 | 1 | Medium | Starting lane rereads other runs' logs on every interrupt poll | fixed by P899 | `server/runs.js:2103-2129` checks `readLockState(lane)` first and gates `currentOpenRuns()` to once per 1000 ms while polling locks every 20 ms (`tests/lane-interrupt.test.js:1325-1379`). |
-| 2 | Medium | Hermes database guess can leave a lane in the owner feed | open | `scripts/run-lane.mjs:2548, 2560, 2590-2598, 2800-2803` and `server/hermes-sessions.js:310-337`: `refreshSession` saves the first `tentativeSessionId` and stops polling, and exiting without a printed or usage ID clears it so the session is no longer excluded from the owner feed (listed in `LIMITS.md:41`). |
+| 2 | Medium | Hermes database guess can leave a lane in the owner feed | open | `scripts/run-lane.mjs:2548, 2560, 2590-2598, 2800-2803` and `server/hermes-sessions.js:310-337`: `refreshSession` saves the first `tentativeSessionId` and stops polling, and exiting without a printed or usage ID clears it so the session is no longer excluded from the owner feed (listed in `LIMITS.md:41`). It stays open as a recorded limit: P1020 kept the guess after exit, which brings back review 99 finding 1 (an owner session hidden for good), so it was not merged. |
 | 3 | Medium | Family Tree confirmation can show one mode and save another | fixed by P1019 | `src/ui/FamilyTree.jsx`, `src/control/client.js`, `src/control/mock.js` and `server/orchestrator.js`: `askSetup` sends the shown `mode` on implicit-mode harness changes, and `setHarness` answers 409 `The mode changed while the card was open. Open it again.` when the resulting mode does not match. Requests without `mode` keep the old behaviour. |
 
 ## `AUDIT-2026-12-REVIEW-101.md` (P900)
@@ -352,7 +352,7 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 
 ### Medium
 
-1. **Review 100 #2 (Medium):** Hermes database guess can leave a lane in the owner feed (`scripts/run-lane.mjs:2548, 2560, 2590-2598, 2800-2803`, `server/hermes-sessions.js:310-337`). `refreshSession` saves the first `tentativeSessionId` and stops polling, and exiting without a printed or usage ID clears it so the session can reappear in the owner feed.
+1. **Review 100 #2 (Medium):** Hermes database guess can leave a lane in the owner feed (`scripts/run-lane.mjs:2548, 2560, 2590-2598, 2800-2803`, `server/hermes-sessions.js:310-337`). `refreshSession` saves the first `tentativeSessionId` and stops polling, and exiting without a printed or usage ID clears it so the session can reappear in the owner feed. A recorded limit: recording the guess instead would bring back review 99 finding 1, so P1020 was not merged.
 2. **Review 100 #3 (Medium):** Family Tree confirmation can show one mode and save another (`src/ui/FamilyTree.jsx:134-137, 989-991, 1289, 1376-1435`, `server/orchestrator.js:2835-2869`). `askSetup` computes `modeLabel` when opening the dialog and calls `setOrchestratorHarness` without passing a predicted mode to verify on the bridge.
 3. **Review 120 #2 (Medium, by design):** Lane worktrees outside the project lose file touches (`src/model/parsers/common.js:84-90`, `tests/outside-paths.test.js:264-305`). Paths matching `inWorktree(ctx, rawPath)` omit `outsidePath` and return no touches by design.
 
