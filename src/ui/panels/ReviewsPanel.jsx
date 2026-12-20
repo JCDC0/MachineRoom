@@ -148,7 +148,7 @@ function PrepareConfirmCard({ target, sending, onConfirm, onCancel }) {
         {`Ask Main to prepare ${target.lane}'s ${branch} (${target.headShort}) into ${base}?`}
       </div>
       <div className="review-last-run mono">
-        {"Main updates the branch in the lane's worktree, runs checks and reports back before merging."}
+        {"Main updates the branch in the lane's worktree, runs the checks and reports. It does not merge."}
       </div>
       <div className="brief-confirm-actions">
         <button

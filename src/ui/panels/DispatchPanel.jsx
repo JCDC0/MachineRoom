@@ -1238,7 +1238,7 @@ export default function DispatchPanel({
                   dismissProjectConfirm()
                 }}
               >
-                <option value="">Harness default</option>
+                <option value="">The lane's model</option>
                 {projectModels.choices.map((row) => (
                   <option key={row.id} value={row.id}>
                     {row.label && row.label !== row.id ? `${row.label} (${row.id})` : row.id}
@@ -1328,7 +1328,7 @@ export default function DispatchPanel({
                 }}
               />
               <div className="brief-state is-dim mono">
-                One command per line, run after each task. All checks must pass before committing.
+                One command per line, run after each task. A task commits only when all pass. Empty runs npm test when package.json has one.
               </div>
             </div>
           )}
@@ -1564,7 +1564,7 @@ export default function DispatchPanel({
             <div className="brief-confirm-card" role="region" aria-label="Confirm project run">
               <div className="brief-confirm-meta mono">
                 <span className="brief-confirm-lane">Lane: {projectConfirm.lane}</span>
-                <span className="brief-confirm-model">Model: {projectConfirm.model || 'Harness default'}</span>
+                <span className="brief-confirm-model">Model: {projectConfirm.model || "The lane's model"}</span>
                 <span className="brief-confirm-project">Project: {projectConfirm.project}</span>
                 {projectQueue ? (
                   <span className="brief-confirm-tasks">Tasks: {projectConfirm.count} in order</span>
@@ -1602,7 +1602,8 @@ export default function DispatchPanel({
               )}
               {projectQueue && (
                 <div className="brief-confirm-warning">
-                  Tasks run one by one on a new branch. Each passes checks and commits locally without pushing.
+                  Tasks run one by one on a new branch{projectOwnWorktree ? ' in its own worktree' : ''}. Each commits
+                  when the checks pass, the run stops at the first failure, and nothing is pushed.
                 </div>
               )}
               <div className="brief-confirm-warning">
@@ -1762,7 +1763,7 @@ export default function DispatchPanel({
                 <div className="brief-confirm-card" role="region" aria-label="Confirm run">
                   <div className="brief-confirm-meta mono">
                     <span className="brief-confirm-lane">Lane: {runLane}</span>
-                    <span className="brief-confirm-model">Model: {promptModel || 'Harness default'}</span>
+                    <span className="brief-confirm-model">Model: {promptModel || "The lane's model"}</span>
                     <span className="brief-confirm-id">Brief: {selectedBriefId}</span>
                   </div>
                   {briefOverlapLines.map((line, index) => (
@@ -1875,7 +1876,7 @@ export default function DispatchPanel({
                           <span className="brief-confirm-id">Started: {stopStartedLabel(entry.startedAt)}</span>
                         </div>
                         <div className="brief-confirm-warning">
-                          This stops the running lane and tells Main.
+                          This stops the running lane and tells its orchestrator.
                         </div>
                         <div className="brief-confirm-actions">
                           <button

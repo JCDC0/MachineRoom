@@ -453,7 +453,7 @@ export function projectRunLanes(agents, running, activeKeys = null) {
 }
 
 export const NO_LANES_FORM_LINE =
-  'Start MachineRoom with lane support enabled to run tasks here.'
+  'Runs need lanes. Start the room with: npm run serve -- up --lanes'
 export const NO_CODE_LANE_FORM_LINE =
   'No lane is set up. Add one in the Agents tab.'
 const PICK_LANES_FORM_LINE =
@@ -620,9 +620,9 @@ export function projectRunBody({ task, tasks, allowDirty, worktree, checkCommand
 
 export function projectCheckLine({ checkCommand, hasTestScript } = {}) {
   const lines = typeof checkCommand === 'string' ? checkCommandLines(checkCommand) : []
-  if (lines.length === 1) return `Check: ${lines[0]}.`
+  if (lines.length === 1) return `Check: ${lines[0]}`
   if (lines.length > 1) return `Check: ${lines.join(', then ')}.`
-  if (hasTestScript === true) return 'Check: npm test.'
+  if (hasTestScript === true) return 'Check: npm test'
   return 'No check: this project has no npm test script.'
 }
 

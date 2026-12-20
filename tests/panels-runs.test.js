@@ -613,8 +613,8 @@ describe('projectRunBody with a check command', () => {
 
 describe('projectCheckLine', () => {
   it('names the command, npm test or no check', () => {
-    expect(projectCheckLine({ checkCommand: 'node check.mjs', hasTestScript: false })).toBe('Check: node check.mjs.')
-    expect(projectCheckLine({ checkCommand: '', hasTestScript: true })).toBe('Check: npm test.')
+    expect(projectCheckLine({ checkCommand: 'node check.mjs', hasTestScript: false })).toBe('Check: node check.mjs')
+    expect(projectCheckLine({ checkCommand: '', hasTestScript: true })).toBe('Check: npm test')
     expect(projectCheckLine({ checkCommand: '', hasTestScript: false })).toBe(
       'No check: this project has no npm test script.'
     )
@@ -842,7 +842,7 @@ describe('Dispatch project check command', () => {
       expect(field).not.toBeNull()
       expect(field.value).toBe('node scripts/check.mjs')
       expect(container.textContent).toContain(
-        'One command per line, run after each task. All checks must pass before committing.'
+        'One command per line, run after each task. A task commits only when all pass. Empty runs npm test when package.json has one.'
       )
 
       const lane = container.querySelector('#project-run-lane')
@@ -852,7 +852,7 @@ describe('Dispatch project check command', () => {
         buttonWithText(container, 'Run').click()
       })
       await settle()
-      expect(container.textContent).toContain('Check: node scripts/check.mjs.')
+      expect(container.textContent).toContain('Check: node scripts/check.mjs')
 
       await act(async () => {
         buttonWithText(container.querySelector('.brief-confirm-card'), 'Run').click()
