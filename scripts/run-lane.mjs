@@ -466,6 +466,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
     console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
     return reportStop({ changed: true })
   }
+  const killLines = []
   let attempt = null
   let failed = 0
   let triedKill = false
@@ -475,24 +476,23 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
     if (name === 'the run') {
       const current = lockText(path)
       if (current && current !== checked && laneLockPids(current).pid === pid) {
+        if (attempt && failed === 0) reportStop(attempt)
+        for (const line of killLines) console.log(line)
         console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
         return reportStop({ changed: true })
       }
     }
     if (isStranger(pid)) {
-      console.log(`stale: ${pid} was not this run`)
+      killLines.push(`stale: ${pid} was not this run`)
     } else if (byPid.has(pid) || (!saved.recorded.has(pid) && (platform !== 'win32' || processes.length === 0))) {
       triedKill = true
       if (kill({ pid })) {
-        if (!attempt) {
-          attempt = { log: laneLockLog(checked), startedAt: laneLockStartedAt(checked) }
-          reportStop(attempt)
-        }
-        console.log(`stopped: ${pid} (${name})`)
+        if (!attempt) attempt = { log: laneLockLog(checked), startedAt: laneLockStartedAt(checked) }
+        killLines.push(`stopped: ${pid} (${name})`)
       } else if (!alive(pid)) {
-        console.log(`already ended: ${pid} (${name})`)
+        killLines.push(`already ended: ${pid} (${name})`)
       } else {
-        console.log(`could not stop: ${pid} (${name})`)
+        killLines.push(`could not stop: ${pid} (${name})`)
         failed += 1
       }
     } else if (alive(pid)) {
@@ -500,9 +500,12 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
     }
   }
   if (unseen) {
-    console.log(`could not see the ${laneKey} run in the process list, so the lock stays`)
+    killLines.push(`could not see the ${laneKey} run in the process list, so the lock stays`)
     failed += 1
   }
+  const reported = Boolean(attempt && failed === 0)
+  if (reported) reportStop(attempt)
+  for (const line of killLines) console.log(line)
   const ended = triedKill && !attempt && failed === 0
   if (ended) {
     console.log(`Nothing was running for the ${laneKey} lane.`)
@@ -518,7 +521,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
   const afterKill = lockText(path)
   if (afterKill.trim() !== '' && afterKill !== before) {
     console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
-    return attempt ? 0 : reportStop({ changed: true })
+    return reported ? 0 : reportStop({ changed: true })
   }
   const current = before ? descendantsResult.processes : processes.length > 0 ? list() : processes
   if (!before && lockText(path) !== before) {
@@ -547,7 +550,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
   const afterFinal = lockText(path)
   if (afterFinal.trim() !== '' && afterFinal !== before) {
     console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
-    return attempt ? 0 : reportStop({ changed: true })
+    return reported ? 0 : reportStop({ changed: true })
   }
   if (failed > 0) {
     const kept = before ? 'lock' : 'recorded process data'
@@ -556,7 +559,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
   }
   rmSync(`${path}.processes`, { force: true })
   rmSync(path, { force: true })
-  return attempt || ended ? 0 : reportStop(null)
+  return reported || ended ? 0 : reportStop(null)
 }
 
 function gitStatus(cwd) {

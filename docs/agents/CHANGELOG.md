@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a lane stop attempt in `stopLane` only after the kill loop finishes with no failed kill and no unseen run (still before descendants and leftovers), so a failed runner kill or unseen run prints no success report and exits 1 (P1030b, review 108 finding 4).
+
 - Pause the ladder, family, git, network, roster and costs reads of `src/Stage.jsx` while the tab is hidden with `pollWhileVisible` in `src/ui/pageVisibility.js`, reading once on return (P1029, review 122 finding 3 part two).
 - Add `src/ui/pageVisibility.js` (`pageHidden`, `onPageVisible`) and pause hidden-tab timer and notice reads in `src/ui/useBridgeHealth.js` and `src/ui/OrchestratorChat.jsx`, reading once on return (P1028, review 122 finding 3 part one).
 

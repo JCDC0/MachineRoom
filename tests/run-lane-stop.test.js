@@ -991,6 +991,40 @@ describe('stopLane creation time rules', () => {
     }
   })
 
+  it('still reports the killed attempt when the same runner takes a newer lock after the harness kill', () => {
+    const { runs, env } = setup('mr-stop-same-runner-')
+    const lockPath = join(runs, 'fake.lock')
+    writeFileSync(lockPath, laneLockText({ pid: 100, child: 200, log: 'first.log' }))
+    const lines = []
+    const processes = [
+      { pid: 100, ppid: 1, created: 9000 },
+      { pid: 200, ppid: 100, created: 9500 },
+    ]
+    const log = console.log
+    console.log = (msg) => lines.push(msg)
+    try {
+      withEnv({ ...env, MACHINEROOM_STOP_REPORT: '' }, () => {
+        const code = stopLane('fake', {
+          platform: 'win32',
+          report: true,
+          stat: () => ({ mtimeMs: 10000 }),
+          list: () => processes,
+          kill: ({ pid }) => {
+            if (pid === 200) writeFileSync(lockPath, laneLockText({ pid: 100, child: 400, log: 'second.log' }))
+            return true
+          },
+          alive: fakeAlive(processes),
+        })
+        expect(code).toBe(0)
+      })
+      const attempt = lines.find((line) => line.startsWith('lane stop result: {"log"'))
+      expect(attempt).toContain('first.log')
+      expect(lines).toContain('kept the fake lock: a newer run took it while the stop ran')
+    } finally {
+      console.log = log
+    }
+  })
+
   it('keeps a newer lock that a run took while the stop ran', () => {
     const { runs, env } = setup('mr-stop-newer-')
     const lockPath = join(runs, 'fake.lock')
@@ -1281,6 +1315,128 @@ describe('stopLane creation time rules', () => {
       'kept the fake lock: 1 process could not be stopped, so the lane stays busy',
     ])
     expect(existsSync(lockPath)).toBe(true)
+  })
+
+  it('prints no stop report and exits 1 when the harness kill works and the runner kill fails', () => {
+    const { runs, env } = setup('mr-stop-runner-kill-fail-')
+    const lockPath = join(runs, 'fake.lock')
+    const startedAt = '2026-12-06T08:00:00.000Z'
+    writeFileSync(lockPath, laneLockText({ pid: 100, child: 200, log: 'run.log', startedAt }))
+    const killed = []
+    const lines = []
+    const processes = [
+      { pid: 100, ppid: 1, created: 9000 },
+      { pid: 200, ppid: 100, created: 9500 },
+    ]
+    const log = console.log
+    console.log = (msg) => lines.push(msg)
+    try {
+      withEnv(env, () => {
+        const code = stopLane('fake', {
+          platform: 'win32',
+          report: true,
+          stat: () => ({ mtimeMs: 10000 }),
+          list: () => processes,
+          kill: ({ pid }) => {
+            killed.push(pid)
+            return pid === 200
+          },
+          alive: (pid) => pid === 100,
+        })
+        expect(code).toBe(1)
+      })
+      expect(killed).toEqual([200, 100])
+      expect(lines.filter((line) => line.startsWith('lane stop result: '))).toEqual([])
+      expect(lines).toContain('stopped: 200 (the harness)')
+      expect(lines).toContain('could not stop: 100 (the run)')
+      expect(existsSync(lockPath)).toBe(true)
+    } finally {
+      console.log = log
+    }
+  })
+
+  it('prints no stop report and exits 1 when the harness kill works and the runner is unseen', () => {
+    const { runs, env } = setup('mr-stop-runner-unseen-')
+    const lockPath = join(runs, 'fake.lock')
+    const startedAt = '2026-12-06T08:00:00.000Z'
+    writeFileSync(lockPath, laneLockText({ pid: 100, child: 200, log: 'run.log', startedAt }))
+    const killed = []
+    const lines = []
+    const processes = [
+      { pid: 200, ppid: 100, created: 9500 },
+    ]
+    const log = console.log
+    console.log = (msg) => lines.push(msg)
+    try {
+      withEnv(env, () => {
+        const code = stopLane('fake', {
+          platform: 'win32',
+          report: true,
+          stat: () => ({ mtimeMs: 10000 }),
+          list: () => processes,
+          kill: ({ pid }) => {
+            killed.push(pid)
+            return true
+          },
+          alive: (pid) => pid === 100,
+        })
+        expect(code).toBe(1)
+      })
+      expect(killed).toEqual([200])
+      expect(lines.filter((line) => line.startsWith('lane stop result: '))).toEqual([])
+      expect(lines).toContain('stopped: 200 (the harness)')
+      expect(lines).toContain('could not see the fake run in the process list, so the lock stays')
+      expect(existsSync(lockPath)).toBe(true)
+    } finally {
+      console.log = log
+    }
+  })
+
+  it('prints the stop report once after both kills work and before any leftover output', () => {
+    const { runs, env } = setup('mr-stop-report-after-both-')
+    const lockPath = join(runs, 'fake.lock')
+    const startedAt = '2026-12-06T08:00:00.000Z'
+    writeFileSync(lockPath, laneLockText({ pid: 100, child: 200, log: 'run.log', startedAt, folder: 'C:\\fake\\worktree' }))
+    const killed = []
+    const lines = []
+    let sawReportDuringRunnerKill = null
+    const processes = [
+      { pid: 100, ppid: 1, created: 9000 },
+      { pid: 200, ppid: 100, created: 9500 },
+      { pid: 300, ppid: 200, created: 9600 },
+      { pid: 400, ppid: 1, created: 9700, command: 'node C:\\fake\\worktree\\worker.js' },
+    ]
+    const log = console.log
+    console.log = (msg) => lines.push(msg)
+    try {
+      withEnv(env, () => {
+        const code = stopLane('fake', {
+          platform: 'win32',
+          report: true,
+          stat: () => ({ mtimeMs: 10000 }),
+          list: () => processes,
+          kill: ({ pid }) => {
+            if (pid === 100) {
+              sawReportDuringRunnerKill = lines.some((line) => line.startsWith('lane stop result: '))
+            }
+            killed.push(pid)
+            return true
+          },
+          alive: fakeAlive(processes, killed),
+        })
+        expect(code).toBe(0)
+      })
+      const reportLine = `lane stop result: ${JSON.stringify({ log: 'run.log', startedAt })}`
+      expect(killed).toEqual([200, 100, 300, 400])
+      expect(sawReportDuringRunnerKill).toBe(false)
+      expect(lines.filter((line) => line.startsWith('lane stop result: '))).toEqual([reportLine])
+      const reportIndex = lines.indexOf(reportLine)
+      const leftoverIndex = lines.findIndex((line) => line.startsWith('leftover:'))
+      expect(reportIndex).toBeGreaterThanOrEqual(0)
+      expect(leftoverIndex).toBeGreaterThan(reportIndex)
+    } finally {
+      console.log = log
+    }
   })
 
   it('does not kill a descendant whose pid is reused by a newer process and removes the lock', () => {
