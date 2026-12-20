@@ -4,7 +4,7 @@ P933, 2026-12-07. Reviewed `1cab665f..f7d6c67f` on main as one change. The revie
 
 **High 0, Medium 5, Low 0.**
 
-Orchestrator's grading: Findings 1 and 2 stay Medium and are fixed by P934. Findings 3 to 5 are Low by likelihood (a chained failover A to B to C after a continuation; a backup that starts inside the few seconds a stop command runs; a continuation whose own start fails and fails over) and are listed in `architecture/LIMITS.md`. Finding 5 was fixed by P1026: `startLane` passes `interruptText` to `startFailover`, which appends it to the backup prompt without passing `continueFrom` or resuming the session on the backup.
+Orchestrator's grading: Findings 1 and 2 stay Medium and are fixed by P934. Findings 3 to 5 are Low by likelihood (a chained failover A to B to C after a continuation; a backup that starts inside the few seconds a stop command runs; a continuation whose own start fails and fails over) and are listed in `architecture/LIMITS.md`. Finding 5 was fixed by P1026: `startLane` passes `interruptText` to `startFailover`, which appends it to the backup prompt without passing `continueFrom` or resuming the session on the backup. Finding 4 was fixed by P1032: `stopRunningItem` snapshots the primary lock before `runStopCommand`, checks `sharedBackupForStop` again after the stop command returns (falling back to that primary snapshot if `stopLane` removed the primary lock), and records a backup that was not in the first snapshot once with `recordStoppedBackup`.
 
 ## Checks against review 108
 

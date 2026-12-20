@@ -1854,9 +1854,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     lastNotedSource = list
   }
 
-  function sharedBackupForStop(primaryLane, wantedStart) {
-    const primary = readLockState(primaryLane)
-    if (!primary.pid || !lockMatchesAttempt(primary, wantedStart)) return null
+  function sharedBackupForStop(primaryLane, wantedStart, knownPrimary = null) {
+    const current = readLockState(primaryLane)
+    const primary = current.pid && lockMatchesAttempt(current, wantedStart) ? current : knownPrimary
+    if (!primary?.pid || !lockMatchesAttempt(primary, wantedStart)) return null
     const folder = recordsDir()
     for (const lane of lockFileNames(folder)) {
       if (lane === primaryLane) continue
@@ -1876,7 +1877,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
 
   async function stopRunningItem(item, targetLane, wantedStart, selectedLog = '') {
     if (item) item.stopPending = true
-    const sharedBackup = sharedBackupForStop(targetLane, wantedStart)
+    const primaryBefore = readLockState(targetLane)
+    const sharedBackup = sharedBackupForStop(targetLane, wantedStart, primaryBefore)
     let result = await runStopCommand(targetLane, Boolean(item?.project), wantedStart)
     const lock = result.attempt === null && item && !item.closed ? readLockState(targetLane) : null
     const retry = lock?.log && (matchesLockStart(lock.startedAt, wantedStart) || matchesLockStart(lock.bridgeStartedAt, wantedStart))
@@ -1904,6 +1906,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       releaseUnstopped()
       return result.ok ? endedResult() : result
     }
+    const sharedBackupAfter = sharedBackupForStop(targetLane, wantedStart, primaryBefore)
     const attemptLog = result.attempt?.log ? join(recordsDir(), result.attempt.log) : ''
     const logPath = attemptLog && runLogInside(attemptLog, recordsDir()) && existsSync(attemptLog)
       ? attemptLog
@@ -1937,6 +1940,9 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       recordStoppedBackup(targetLane, logPath, item?.interrupting)
     }
     if (sharedBackup) recordStoppedBackup(sharedBackup.lane, sharedBackup.log, item?.interrupting)
+    if (sharedBackupAfter && (sharedBackupAfter.lane !== sharedBackup?.lane || sharedBackupAfter.log !== sharedBackup?.log)) {
+      recordStoppedBackup(sharedBackupAfter.lane, sharedBackupAfter.log, item?.interrupting)
+    }
     if (item) {
       item.stopPending = false
       if (result.attempt || enteredKill || item.exitCode) recordRefusal(item, item.exitCode || 1)
