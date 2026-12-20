@@ -30,13 +30,13 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-119.md` (P965) | 3 | 3 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-120.md` (P968) | 7 | 6 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-121.md` (P975) | 0 | 0 | 0 | 0 |
-| `AUDIT-2026-12-REVIEW-122.md` (P976) | 3 | 2 | 1 | 0 |
+| `AUDIT-2026-12-REVIEW-122.md` (P976) | 3 | 3 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-123.md` (P978) | 4 | 4 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-124.md` (P979) | 0 | 0 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 1 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-126.md` (P989) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-127.md` (P999) | 6 | 6 | 0 | 0 |
-| Total | 148 | 139 | 9 | 0 |
+| Total | 148 | 140 | 8 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -304,7 +304,7 @@ No findings.
 | ---: | --- | --- | --- | --- |
 | M1 | Medium | Full live log stops lane conversation from refreshing | fixed by P977 | P977 switched `tick={log.length}` to `tick={log}`, and P983 refined it to `logRevision.current.value` at `src/ui/Hud.jsx:191-199, 788, 1236, 1409` so refreshes continue past `LIVE_LOG_LIMIT` (200). |
 | L2 | Low | Sent lane messages accumulate and finished statuses are polled again | fixed by P983 | `src/ui/LaneConversation.jsx:22-23, 37-45, 352, 559, 633` caps retained messages at `SENT_MESSAGE_LIMIT` (200) and skips polling statuses in `FINAL_MESSAGE_STATUSES` (`'fetched'`, `'prompted'`). Caveat: `'interrupted'` (line `30`) is not in `FINAL_MESSAGE_STATUSES`. |
-| L3 | Low | Hidden room keeps making periodic and notice-driven requests | open | `src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524` and `src/ui/useBridgeHealth.js:39` do not check `visibilityState` or `document.hidden` (listed in `LIMITS.md:38`). Part one (`src/ui/pageVisibility.js`, `src/ui/useBridgeHealth.js` and the timer and notice reads of `src/ui/OrchestratorChat.jsx`) is fixed by P1028; the finding stays open until the `src/Stage.jsx` part lands. |
+| L3 | Low | Hidden room keeps making periodic and notice-driven requests | fixed by P1028 and P1029 | `src/ui/pageVisibility.js` adds `pageHidden`, `onPageVisible` and `pollWhileVisible`. P1028 pauses the hidden-tab reads of `src/ui/useBridgeHealth.js` and `src/ui/OrchestratorChat.jsx`, and P1029 the ladder, family, git, network, roster and costs reads of `src/Stage.jsx`; each reads once when the tab is visible again. |
 
 ## `AUDIT-2026-12-REVIEW-123.md` (P978)
 
@@ -348,7 +348,7 @@ Note: Review 126's unnumbered "Known gaps left for P988" section was merged in P
 
 ## Open findings
 
-No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 9 findings remain open (2 Medium including 1 by design, 7 Low).
+No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 8 findings remain open (2 Medium including 1 by design, 6 Low).
 
 ### Medium
 
@@ -362,8 +362,7 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 5. **Review 109 #3 (Low, Medium in review):** Continued backup's own failover leaves replies aimed at its ended attempt (`server/orchestrators.js:1077-1081`, `server/runs.js:2165-2177`). `takeOver` validates against `allLanes[held.lane]?.fallback` rather than the active lane, and `interruptLane` checks only `running.get(lane)` or `running.get(held.lane)`.
 6. **Review 109 #4 (Low, Medium in review):** Primary stop can miss a backup that starts while the stop command runs (`server/runs.js:1865-1866`, `scripts/run-lane.mjs:486-492`). `sharedBackupForStop` runs before `runStopCommand`, and `stopLane` reports only the target lane's lock.
 7. **Review 110 #3 (Low):** Later stopped queue task inherits an earlier task's continuation link (`server/runs.js:1430-1432, 1450-1451`). `recordRefusal` still reads dispatch-wide `item.continueFrom` and `item.interruptedBy`.
-8. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
-9. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
+8. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
 
 ## Not verified
 

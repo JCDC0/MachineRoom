@@ -16,3 +16,19 @@ export function onPageVisible(callback, doc = globalThis.document) {
     doc.removeEventListener?.('visibilitychange', onVisibilityChange)
   }
 }
+
+export function pollWhileVisible(read, everyMs, doc = globalThis.document) {
+  const tick = () => {
+    if (!pageHidden(doc)) read()
+  }
+  tick()
+  const timer = setInterval(tick, everyMs)
+  const stopVisible = onPageVisible(read, doc)
+  return {
+    tick,
+    stop() {
+      clearInterval(timer)
+      stopVisible()
+    },
+  }
+}

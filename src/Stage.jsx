@@ -43,6 +43,7 @@ import { displayName } from './ui/agentList.js'
 import { addFailureActivities, emptyFailureTray, failureAge, failureRows, FAILURE_TRAY_LIMIT } from './ui/failureTray.js'
 import Waiting from './ui/Waiting.jsx'
 import LensRail from './ui/LensRail.jsx'
+import { pollWhileVisible } from './ui/pageVisibility.js'
 import { multiplierText } from './ui/lensResize.js'
 
 const SPEEDS = [1, 2, 4, 8]
@@ -971,13 +972,12 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
       }
     }
 
-    updateLadder()
-    const timer = setInterval(updateLadder, 60000)
-    const unsubscribe = subscribeToNotices(client, ['orchestrator'], updateLadder)
+    const poll = pollWhileVisible(updateLadder, 60000)
+    const unsubscribe = subscribeToNotices(client, ['orchestrator'], poll.tick)
 
     return () => {
       active = false
-      clearInterval(timer)
+      poll.stop()
       unsubscribe()
     }
   }, [client, demoLadder, live])
@@ -1013,13 +1013,12 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
       })
     }
 
-    updateLabels()
-    const timer = setInterval(updateLabels, 60000)
-    const unsubscribe = subscribeToNotices(client, ['family', 'agents'], updateLabels)
+    const poll = pollWhileVisible(updateLabels, 60000)
+    const unsubscribe = subscribeToNotices(client, ['family', 'agents'], poll.tick)
 
     return () => {
       active = false
-      clearInterval(timer)
+      poll.stop()
       unsubscribe()
     }
   }, [client, live])
@@ -1048,13 +1047,12 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
       }
     }
 
-    updateGit()
-    const timer = setInterval(updateGit, 60000)
-    const unsubscribe = subscribeToNotices(client, ['git'], updateGit)
+    const poll = pollWhileVisible(updateGit, 60000)
+    const unsubscribe = subscribeToNotices(client, ['git'], poll.tick)
 
     return () => {
       active = false
-      clearInterval(timer)
+      poll.stop()
       unsubscribe()
     }
   }, [client, live])
@@ -1086,15 +1084,14 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
       apply(false)
     }
 
-    updateNetwork()
-    const timer = setInterval(updateNetwork, 30000)
-    const unsubscribe = subscribeToNotices(client, ['network'], updateNetwork)
+    const poll = pollWhileVisible(updateNetwork, 30000)
+    const unsubscribe = subscribeToNotices(client, ['network'], poll.tick)
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
 
     return () => {
       active = false
-      clearInterval(timer)
+      poll.stop()
       unsubscribe()
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
@@ -1140,13 +1137,12 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
       } catch {}
     }
 
-    updateRoster()
-    const timer = setInterval(updateRoster, 60000)
-    const unsubscribe = subscribeToNotices(client, ['agents'], updateRoster)
+    const poll = pollWhileVisible(updateRoster, 60000)
+    const unsubscribe = subscribeToNotices(client, ['agents'], poll.tick)
 
     return () => {
       active = false
-      clearInterval(timer)
+      poll.stop()
       unsubscribe()
     }
   }, [client, live])
@@ -1237,13 +1233,12 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
       }
     }
 
-    updateCosts()
-    const timer = setInterval(updateCosts, 60000)
-    const unsubscribe = subscribeToNotices(client, ['agents', 'costs'], updateCosts)
+    const poll = pollWhileVisible(updateCosts, 60000)
+    const unsubscribe = subscribeToNotices(client, ['agents', 'costs'], poll.tick)
 
     return () => {
       active = false
-      clearInterval(timer)
+      poll.stop()
       unsubscribe()
     }
   }, [client, costMode])

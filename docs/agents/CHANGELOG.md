@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pause the ladder, family, git, network, roster and costs reads of `src/Stage.jsx` while the tab is hidden with `pollWhileVisible` in `src/ui/pageVisibility.js`, reading once on return (P1029, review 122 finding 3 part two).
 - Add `src/ui/pageVisibility.js` (`pageHidden`, `onPageVisible`) and pause hidden-tab timer and notice reads in `src/ui/useBridgeHealth.js` and `src/ui/OrchestratorChat.jsx`, reading once on return (P1028, review 122 finding 3 part one).
 
 - Refuse to start a failover backup when the bridge rejects `/api/orchestrator/failover` (releasing the backup lock and leaving the run failed while keeping no-bridge, no-ticket and network-failure failover unchanged), and carry a continuation's `interruptText` into the backup prompt without passing `continueFrom` or resuming the session (P1026, review 108 finding 5 and review 109 finding 5).

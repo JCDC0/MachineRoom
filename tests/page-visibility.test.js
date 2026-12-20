@@ -1,6 +1,6 @@
 import { act, createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { onPageVisible, pageHidden } from '../src/ui/pageVisibility.js'
+import { onPageVisible, pageHidden, pollWhileVisible } from '../src/ui/pageVisibility.js'
 import { useBridgeHealth } from '../src/ui/useBridgeHealth.js'
 import { ORCH_REFRESH_MS, TEAM_TAB } from '../src/ui/orchestratorChat.js'
 import OrchestratorChat from '../src/ui/OrchestratorChat.jsx'
@@ -265,5 +265,33 @@ describe('hidden-tab pause in OrchestratorChat', () => {
       expect(calls.chat).toBe(2)
       expect(calls.sub).toBe(2)
     })
+  })
+})
+
+describe('pollWhileVisible', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('reads at once and on each tick only while visible, and once on return', () => {
+    vi.useFakeTimers()
+    const doc = fakeDocument({ hidden: false })
+    const read = vi.fn()
+    const poll = pollWhileVisible(read, 1000, doc)
+    expect(read).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1000)
+    expect(read).toHaveBeenCalledTimes(2)
+    doc.hidden = true
+    vi.advanceTimersByTime(3000)
+    poll.tick()
+    expect(read).toHaveBeenCalledTimes(2)
+    doc.hidden = false
+    doc.emit('visibilitychange')
+    expect(read).toHaveBeenCalledTimes(3)
+    poll.stop()
+    vi.advanceTimersByTime(3000)
+    doc.emit('visibilitychange')
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(doc.listenerCount('visibilitychange')).toBe(0)
   })
 })

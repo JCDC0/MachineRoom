@@ -210,6 +210,41 @@ describe('the top options Stage hands the room from the family answer', () => {
     })
   })
 
+  it('reads the family once when a hidden room is shown again, and not on timers or notices while hidden', async () => {
+    const answer = () => Promise.resolve({ top: 'orchestrator', nodes: [] })
+    const fake = fakeClient([answer, answer, answer])
+    harness.client = fake.client
+    const tree = makeTree({ root: 'agent-sandbox', files: [], created: [] })
+    const live = { simulated: true, frames: [], speed: 1 }
+
+    await withDom(async ({ root }) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+      try {
+        await act(async () => {
+          root.render(createElement(Stage, {
+            mode: 'live',
+            data: { agents: [], tree, activities: [], live },
+          }))
+        })
+        await settle(20)
+        expect(fake.family).not.toHaveBeenCalled()
+
+        fake.emit({ topic: 'family' })
+        await settle(160)
+        expect(fake.family).not.toHaveBeenCalled()
+
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+        await act(async () => {
+          document.dispatchEvent({ type: 'visibilitychange' })
+        })
+        await settle(20)
+        expect(fake.family).toHaveBeenCalledTimes(1)
+      } finally {
+        delete document.hidden
+      }
+    })
+  })
+
   it('hands the saved pinned top options to a recreated room after data updates', async () => {
     const fake = fakeClient([
       () => Promise.resolve({
