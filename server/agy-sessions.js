@@ -66,16 +66,41 @@ function parseArgs(args) {
   return out
 }
 
-function sizeOf(stat, path) {
-  try {
-    return stat(path).size
-  } catch {
-    return 0
+function usableId(value, positive = false) {
+  if (typeof value === 'bigint') return positive ? value > 0n : value >= 0n
+  return typeof value === 'number' && Number.isFinite(value) && (positive ? value > 0 : value >= 0)
+}
+
+function fileIdentity(stat) {
+  if (!stat || typeof stat !== 'object') return null
+  const hasFileId = usableId(stat.dev) && usableId(stat.ino, true)
+  const birth = usableId(stat.birthtimeNs, true) ? stat.birthtimeNs : usableId(stat.birthtimeMs, true) ? stat.birthtimeMs : null
+  if (!hasFileId && birth === null) return null
+  return {
+    dev: hasFileId ? stat.dev : null,
+    ino: hasFileId ? stat.ino : null,
+    birth,
   }
 }
 
-function newStream(path, offset) {
-  return { path, offset, buffer: '', decoder: new StringDecoder('utf8'), skipLine: false }
+function fileReplaced(previous, current) {
+  if (!previous || !current) return false
+  if (previous.dev !== null && current.dev !== null && typeof previous.dev === typeof current.dev && previous.dev !== current.dev) return true
+  if (previous.ino !== null && current.ino !== null && typeof previous.ino === typeof current.ino && previous.ino !== current.ino) return true
+  if (previous.birth !== null && current.birth !== null && typeof previous.birth === typeof current.birth && previous.birth !== current.birth) return true
+  return false
+}
+
+function statOf(stat, path) {
+  try {
+    return stat(path)
+  } catch {
+    return null
+  }
+}
+
+function newStream(path, offset, identity = null) {
+  return { path, offset, identity, buffer: '', decoder: new StringDecoder('utf8'), skipLine: false }
 }
 
 function makeHome(prefix, dbPath, brainRoot) {
@@ -130,6 +155,7 @@ export function createAgySessionsReader(options = {}) {
   const emit = typeof options.emit === 'function' ? options.emit : () => {}
   const listFolder = typeof options.listFolder === 'function' ? options.listFolder : (dir) => readdirSync(dir, { withFileTypes: true })
   const statFile = typeof options.statFile === 'function' ? options.statFile : (path) => statSync(path)
+  const statStream = typeof options.statFile === 'function' ? options.statFile : (path) => statSync(path, { bigint: true })
   const conversations = new Map()
   const pending = new Map()
   const metaFiles = new Map()
@@ -300,7 +326,9 @@ export function createAgySessionsReader(options = {}) {
       if (!entry) {
         const path = transcriptPath(source.brainRoot, rawId)
         const existing = primed || skipped.has(rawId) ? '' : confinedTranscript(path, source.brainRoot)
-        const offset = existing ? sizeOf(statFile, existing) : 0
+        const initial = existing ? statOf(statStream, existing) : null
+        const offset = initial ? Number(initial.size) : 0
+        const identity = initial ? fileIdentity(initial) : null
         entry = {
           id,
           rawId,
@@ -310,7 +338,7 @@ export function createAgySessionsReader(options = {}) {
           depth,
           status,
           path,
-          stream: newStream(path, offset),
+          stream: newStream(path, offset, identity),
           held: [],
           linked: false,
           ended: false,
@@ -731,18 +759,21 @@ export function createAgySessionsReader(options = {}) {
   function readStream(stream, sourceBrainRoot, onLine) {
     const path = confinedTranscript(stream.path, sourceBrainRoot)
     if (!path) return false
-    let size
+    let stat
     try {
-      size = statFile(path).size
+      stat = statStream(path)
     } catch {
       return false
     }
-    if (size < stream.offset) {
+    const size = Number(stat.size)
+    const currentId = fileIdentity(stat)
+    if (fileReplaced(stream.identity, currentId) || size < stream.offset) {
       stream.offset = 0
       stream.buffer = ''
       stream.skipLine = false
       stream.decoder = new StringDecoder('utf8')
     }
+    if (currentId !== null) stream.identity = currentId
     if (size === stream.offset) return false
     let fd
     try {

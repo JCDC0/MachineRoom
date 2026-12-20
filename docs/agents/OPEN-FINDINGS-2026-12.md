@@ -25,7 +25,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-114.md` (P950) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-115.md` (P953) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-116.md` (P959) | 6 | 2 | 4 | 0 |
-| `AUDIT-2026-12-REVIEW-117.md` (P960) | 4 | 0 | 4 | 0 |
+| `AUDIT-2026-12-REVIEW-117.md` (P960) | 4 | 2 | 2 | 0 |
 | `AUDIT-2026-12-REVIEW-118.md` (P962) | 4 | 3 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-119.md` (P965) | 3 | 2 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-120.md` (P968) | 7 | 4 | 3 | 0 |
@@ -36,7 +36,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 1 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-126.md` (P989) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-127.md` (P999) | 6 | 6 | 0 | 0 |
-| Total | 148 | 125 | 23 | 0 |
+| Total | 148 | 127 | 21 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -262,8 +262,8 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | ---: | --- | --- | --- | --- |
 | L1 | Low | OpenCode keeps every message and tool ID during a long active session | open | `server/opencode-sessions.js:378-383, 428-431, 499-501` retain every tool ID in `sent` and every message ID in `info.handled` until the session closes and passes `retentionMs` in `forgetFinished` (listed in `LIMITS.md:33`). |
 | L2 | Low | Hermes keeps ended sessions until the database row disappears | open | `server/hermes-sessions.js:439-448, 459-465` call `dropSession` only when the DB row disappears or enters `skipped`, so ended entries remain in `sessions` (listed in `LIMITS.md:33`). |
-| L3 | Low | Replacement or fast truncation can skip transcript data | open | `server/claude-sessions.js:304` and `server/agy-sessions.js:739` reset only when `size < stream.offset`, with no inode or continuity check for same-size/larger replacement or truncate-and-regrow (listed in `LIMITS.md:33`). |
-| L4 | Low | Malformed Claude child ID can point outside the session folder | open | Partially fixed: orchestrator commit `1f50b11b` checks `/^[\w-]{1,128}$/` on `agentId` at `server/claude-sessions.js:377` (`tests/claude-sessions.test.js:316, 332`). The symlink half stays open because lines `381` and `304` do not confine the resolved path with realpath (listed in `LIMITS.md:33`). |
+| L3 | Low | Replacement or fast truncation can skip transcript data | fixed by P1021 | `server/claude-sessions.js` and `server/agy-sessions.js` reset to offset 0 when `dev`, `ino` or birthtime (where usable) changes on the `stat` already taken, including Claude's primed, evicted and forgotten scans. A same-file truncate and regrow between polls is left as-is. |
+| L4 | Low | Malformed Claude child ID can point outside the session folder | fixed by P1021 | Orchestrator commit `1f50b11b` checks `/^[\w-]{1,128}$/` on `agentId`, and P1021 confines the resolved session folder, `subagents` folder and child transcript path with `realpathSync.native` in `registerChild` (`server/claude-sessions.js`), skipping any child that escapes. |
 
 ## `AUDIT-2026-12-REVIEW-118.md` (P962)
 

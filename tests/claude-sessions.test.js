@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { claudeProjectSlug, createClaudeSessionsReader } from '../server/claude-sessions.js'
@@ -335,6 +335,169 @@ describe('claude sessions reader', () => {
     reader.tick()
 
     expect(chunks(frames).filter((chunk) => chunk.parent_tool_use_id === 'task-1')).toEqual([])
+  })
+
+  it('skips a child file symlink pointing outside the session subagents folder', (context) => {
+    const { base, projectRoot, home, runs, sessionsFolder } = setup()
+    const outsideFile = join(base, 'outside-child.jsonl')
+    const read = join(projectRoot, 'src', 'math.js')
+    writeFileSync(outsideFile, jsonLines([
+      sessionLine('assistant', { role: 'assistant', content: [readUse('esc-file', read)] }, { sessionId: 'sess-link-file' }, projectRoot),
+    ]))
+    const childFolder = join(sessionsFolder, 'sess-link-file', 'subagents')
+    mkdirSync(childFolder, { recursive: true })
+    try {
+      symlinkSync(outsideFile, join(childFolder, 'agent-kid.jsonl'))
+    } catch {
+      context.skip()
+    }
+
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    const agentUse = { type: 'tool_use', id: 'task-1', name: 'Agent', input: { description: 'Read the notes', subagent_type: 'Explore' } }
+    writeFileSync(join(sessionsFolder, 'sess-link-file.jsonl'), jsonLines([
+      sessionLine('user', { role: 'user', content: 'Go.' }, { sessionId: 'sess-link-file' }, projectRoot),
+      sessionLine('assistant', { role: 'assistant', content: [agentUse] }, { sessionId: 'sess-link-file' }, projectRoot),
+      sessionLine('user', { role: 'user', content: [result('task-1', 'child done')] }, { sessionId: 'sess-link-file', toolUseResult: { agentId: 'kid' } }, projectRoot),
+    ]))
+    reader.tick()
+
+    expect(chunks(frames).filter((chunk) => chunk.parent_tool_use_id === 'task-1')).toEqual([])
+    expect(reader.sessions().get('sess-link-file').children.has('kid')).toBe(false)
+  })
+
+  it('skips a child when the subagents folder links outside the session folder', (context) => {
+    const { base, projectRoot, home, runs, sessionsFolder } = setup()
+    const outsideFolder = join(base, 'outside-subagents')
+    mkdirSync(outsideFolder, { recursive: true })
+    const read = join(projectRoot, 'src', 'math.js')
+    writeFileSync(join(outsideFolder, 'agent-kid.jsonl'), jsonLines([
+      sessionLine('assistant', { role: 'assistant', content: [readUse('esc-dir', read)] }, { sessionId: 'sess-link-dir' }, projectRoot),
+    ]))
+    const sessionDir = join(sessionsFolder, 'sess-link-dir')
+    mkdirSync(sessionDir, { recursive: true })
+    try {
+      symlinkSync(outsideFolder, join(sessionDir, 'subagents'), process.platform === 'win32' ? 'junction' : 'dir')
+    } catch {
+      context.skip()
+    }
+
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    const agentUse = { type: 'tool_use', id: 'task-1', name: 'Agent', input: { description: 'Read the notes', subagent_type: 'Explore' } }
+    writeFileSync(join(sessionsFolder, 'sess-link-dir.jsonl'), jsonLines([
+      sessionLine('user', { role: 'user', content: 'Go.' }, { sessionId: 'sess-link-dir' }, projectRoot),
+      sessionLine('assistant', { role: 'assistant', content: [agentUse] }, { sessionId: 'sess-link-dir' }, projectRoot),
+      sessionLine('user', { role: 'user', content: [result('task-1', 'child done')] }, { sessionId: 'sess-link-dir', toolUseResult: { agentId: 'kid' } }, projectRoot),
+    ]))
+    reader.tick()
+
+    expect(chunks(frames).filter((chunk) => chunk.parent_tool_use_id === 'task-1')).toEqual([])
+    expect(reader.sessions().get('sess-link-dir').children.has('kid')).toBe(false)
+  })
+
+  it('reads a replaced transcript of the same byte size from its start', () => {
+    const { base, projectRoot, home, runs, sessionsFolder } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    const file = join(sessionsFolder, 'sess-same.jsonl')
+    const target = join(projectRoot, 'src', 'math.js')
+    const build = (callId, padLen) => jsonLines([
+      sessionLine('user', { role: 'user', content: 'x'.repeat(padLen) }, { sessionId: 'sess-same' }, projectRoot),
+      sessionLine('assistant', { role: 'assistant', content: [readUse(callId, target)] }, { sessionId: 'sess-same' }, projectRoot),
+    ])
+    let first = build('old-same', 20)
+    let second = build('new-same', 20)
+    const diff = Buffer.byteLength(first) - Buffer.byteLength(second)
+    if (diff > 0) second = build('new-same', 20 + diff)
+    else if (diff < 0) first = build('old-same', 20 - diff)
+    expect(Buffer.byteLength(first)).toBe(Buffer.byteLength(second))
+
+    writeFileSync(file, first)
+    reader.tick()
+    expect(chunks(frames).map((chunk) => chunk.message.content[0].id)).toEqual(['old-same'])
+
+    const replacement = join(base, 'replacement-same.jsonl')
+    writeFileSync(replacement, second)
+    renameSync(replacement, file)
+    reader.tick()
+
+    expect(chunks(frames).map((chunk) => chunk.message.content[0].id)).toEqual(['old-same', 'new-same'])
+  })
+
+  it('reads a larger replaced transcript from its start', () => {
+    const { base, projectRoot, home, runs, sessionsFolder } = setup()
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    const file = join(sessionsFolder, 'sess-larger.jsonl')
+    const target = join(projectRoot, 'src', 'math.js')
+    const first = jsonLines([
+      sessionLine('user', { role: 'user', content: 'First.' }, { sessionId: 'sess-larger' }, projectRoot),
+      sessionLine('assistant', { role: 'assistant', content: [readUse('old-larger', target)] }, { sessionId: 'sess-larger' }, projectRoot),
+    ])
+    const second = jsonLines([
+      sessionLine('user', { role: 'user', content: 'New.' }, { sessionId: 'sess-larger' }, projectRoot),
+      sessionLine('assistant', { role: 'assistant', content: [readUse('new-larger', target)] }, { sessionId: 'sess-larger' }, projectRoot),
+      sessionLine('user', { role: 'user', content: 'p'.repeat(400) }, { sessionId: 'sess-larger' }, projectRoot),
+    ])
+    expect(Buffer.byteLength(second)).toBeGreaterThan(Buffer.byteLength(first))
+
+    writeFileSync(file, first)
+    reader.tick()
+    expect(chunks(frames).map((chunk) => chunk.message.content[0].id)).toEqual(['old-larger'])
+
+    const replacement = join(base, 'replacement-larger.jsonl')
+    writeFileSync(replacement, second)
+    renameSync(replacement, file)
+    reader.tick()
+
+    expect(chunks(frames).map((chunk) => chunk.message.content[0].id)).toEqual(['old-larger', 'new-larger'])
+  })
+
+  it('reads an evicted transcript replaced with the same size from its start', () => {
+    const { base, projectRoot, home, runs, sessionsFolder } = setup()
+    let time = 1000000
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames, now: () => time, idleMs: 1000, idlePollMs: 1000 })
+    reader.tick()
+
+    const file = join(sessionsFolder, 'sess-evict-same.jsonl')
+    const target = join(projectRoot, 'src', 'math.js')
+    const build = (callId, padLen) => jsonLines([
+      sessionLine('user', { role: 'user', content: 'x'.repeat(padLen) }, { sessionId: 'sess-evict-same' }, projectRoot),
+      sessionLine('assistant', { role: 'assistant', content: [readUse(callId, target)], stop_reason: 'end_turn' }, { sessionId: 'sess-evict-same' }, projectRoot),
+    ])
+    let first = build('old-evicted', 20)
+    let second = build('new-evicted', 20)
+    const diff = Buffer.byteLength(first) - Buffer.byteLength(second)
+    if (diff > 0) second = build('new-evicted', 20 + diff)
+    else if (diff < 0) first = build('old-evicted', 20 - diff)
+    expect(Buffer.byteLength(first)).toBe(Buffer.byteLength(second))
+
+    writeFileSync(file, first)
+    reader.tick()
+    expect(chunks(frames).map((chunk) => chunk.message.content[0].id)).toEqual(['old-evicted'])
+
+    time += 1000
+    reader.tick()
+    expect(reader.evicted().has('sess-evict-same')).toBe(true)
+
+    const replacement = join(base, 'replacement-evicted.jsonl')
+    writeFileSync(replacement, second)
+    renameSync(replacement, file)
+    time += 1000
+    reader.tick()
+
+    expect(reader.sessions().has('sess-evict-same')).toBe(true)
+    expect(chunks(frames).map((chunk) => chunk.message.content[0].id)).toEqual(['old-evicted', 'new-evicted'])
   })
 
   it('skips a session that run-lane wrote, named in the runs folder meta', () => {

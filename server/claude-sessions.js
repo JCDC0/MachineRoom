@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import { closeSync, openSync, readFileSync, readdirSync, readSync, statSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { pathInside } from '../src/briefs/run.js'
 import { isRacyStamp } from './folder-stamp.js'
@@ -76,10 +76,47 @@ function isPrompt(content) {
   return text
 }
 
-function newStream(path, offset) {
+function usableId(value, positive = false) {
+  if (typeof value === 'bigint') return positive ? value > 0n : value >= 0n
+  return typeof value === 'number' && Number.isFinite(value) && (positive ? value > 0 : value >= 0)
+}
+
+function fileIdentity(stat) {
+  if (!stat || typeof stat !== 'object') return null
+  const hasFileId = usableId(stat.dev) && usableId(stat.ino, true)
+  const birth = usableId(stat.birthtimeNs, true) ? stat.birthtimeNs : usableId(stat.birthtimeMs, true) ? stat.birthtimeMs : null
+  if (!hasFileId && birth === null) return null
+  return {
+    dev: hasFileId ? stat.dev : null,
+    ino: hasFileId ? stat.ino : null,
+    birth,
+  }
+}
+
+function fileReplaced(previous, current) {
+  if (!previous || !current) return false
+  if (previous.dev !== null && current.dev !== null && typeof previous.dev === typeof current.dev && previous.dev !== current.dev) return true
+  if (previous.ino !== null && current.ino !== null && typeof previous.ino === typeof current.ino && previous.ino !== current.ino) return true
+  if (previous.birth !== null && current.birth !== null && typeof previous.birth === typeof current.birth && previous.birth !== current.birth) return true
+  return false
+}
+
+function confinedPath(targetPath, rootDir) {
+  if (!targetPath || !rootDir) return ''
+  try {
+    const root = realpathSync.native(rootDir)
+    const target = realpathSync.native(targetPath)
+    const within = relative(root, target)
+    if (within && within !== '..' && !within.startsWith(`..${sep}`) && !isAbsolute(within)) return target
+  } catch {}
+  return ''
+}
+
+function newStream(path, offset, identity = null) {
   return {
     path,
     offset,
+    identity,
     buffer: '',
     decoder: new StringDecoder('utf8'),
     skipLine: false,
@@ -295,18 +332,21 @@ export function createClaudeSessionsReader(options = {}) {
   }
 
   function readStream(stream, onLine) {
-    let size
+    let stat
     try {
-      size = statSync(stream.path).size
+      stat = statSync(stream.path, { bigint: true })
     } catch {
       return false
     }
-    if (size < stream.offset) {
+    const size = Number(stat.size)
+    const currentId = fileIdentity(stat)
+    if (fileReplaced(stream.identity, currentId) || size < stream.offset) {
       stream.offset = 0
       stream.buffer = ''
       stream.skipLine = false
       stream.decoder = new StringDecoder('utf8')
     }
+    if (currentId !== null) stream.identity = currentId
     if (size === stream.offset) return false
     let fd
     try {
@@ -378,7 +418,12 @@ export function createClaudeSessionsReader(options = {}) {
     const callId = childCallId(json)
     if (!callId) return
     if (session.children.has(agentId)) return
-    const stream = newStream(join(session.folder, session.id, 'subagents', `agent-${agentId}.jsonl`), 0)
+    const sessionDir = join(session.folder, session.id)
+    const realSessionDir = confinedPath(sessionDir, session.folder)
+    const subagentsDir = realSessionDir ? confinedPath(join(realSessionDir, 'subagents'), realSessionDir) : ''
+    const childPath = subagentsDir ? confinedPath(join(subagentsDir, `agent-${agentId}.jsonl`), subagentsDir) : ''
+    if (!childPath) return
+    const stream = newStream(childPath, 0)
     const child = { agentId, callId, stream, finished: false }
     session.children.set(agentId, child)
     readChild(session, child)
@@ -438,32 +483,39 @@ export function createClaudeSessionsReader(options = {}) {
         const path = join(folder, entry.name)
         const mark = forgotten.get(id)
         let size = 0
+        let identity = null
         if (!mark && !primed) {
           try {
-            size = statSync(path).size
+            const stat = statSync(path, { bigint: true })
+            size = Number(stat.size)
+            identity = fileIdentity(stat)
           } catch {
             size = 0
           }
         }
         forgotten.delete(id)
         if (skipped.has(id)) {
-          sessions.set(id, { id, path, folder, skipped: true, stream: null, offset: mark?.offset ?? size, children: new Map(), number: 0, run: null, lastGrowth: now() })
+          sessions.set(id, { id, path, folder, skipped: true, stream: null, offset: mark?.offset ?? size, identity: mark?.identity ?? identity, children: new Map(), number: 0, run: null, lastGrowth: now() })
           continue
         }
         if (mark) {
-          let current = 0
+          let stat = null
           try {
-            current = statSync(path).size
+            stat = statSync(path, { bigint: true })
           } catch {
-            current = 0
+            stat = null
           }
-          if (current === mark.offset) {
-            forgotten.set(id, { path, offset: mark.offset, number: mark.number ?? 0 })
+          const current = stat ? Number(stat.size) : 0
+          const currentId = stat ? fileIdentity(stat) : null
+          const replaced = fileReplaced(mark.identity, currentId)
+          if (!replaced && current === mark.offset) {
+            forgotten.set(id, { path, offset: mark.offset, identity: currentId ?? mark.identity ?? null, number: mark.number ?? 0 })
             continue
           }
-          size = current < mark.offset ? 0 : mark.offset
+          size = replaced || current < mark.offset ? 0 : mark.offset
+          identity = currentId
         }
-        sessions.set(id, { id, path, folder, skipped: false, stream: newStream(path, size), offset: size, children: new Map(), number: mark?.number ?? 0, run: null, lastGrowth: now() })
+        sessions.set(id, { id, path, folder, skipped: false, stream: newStream(path, size, identity), offset: size, children: new Map(), number: mark?.number ?? 0, run: null, lastGrowth: now() })
       }
     }
     for (const id of forgotten.keys()) {
@@ -480,6 +532,7 @@ export function createClaudeSessionsReader(options = {}) {
       path: session.path,
       folder: session.folder,
       offset: session.stream ? session.stream.offset : session.offset ?? 0,
+      identity: session.stream ? session.stream.identity : session.identity ?? null,
       number: session.number ?? 0,
       skipped: Boolean(session.skipped),
     })
@@ -487,7 +540,7 @@ export function createClaudeSessionsReader(options = {}) {
       const oldest = evicted.keys().next().value
       const dropped = evicted.get(oldest)
       evicted.delete(oldest)
-      forgotten.set(oldest, { path: dropped.path, offset: dropped.offset, number: dropped.number ?? 0 })
+      forgotten.set(oldest, { path: dropped.path, offset: dropped.offset, identity: dropped.identity ?? null, number: dropped.number ?? 0 })
     }
   }
 
@@ -498,22 +551,26 @@ export function createClaudeSessionsReader(options = {}) {
     lastEvictedCheck = current
     for (const [id, entry] of evicted.entries()) {
       if (entry.skipped) continue
-      let size
+      let stat
       try {
-        size = statSync(entry.path).size
+        stat = statSync(entry.path, { bigint: true })
       } catch {
         continue
       }
-      if (size !== entry.offset) {
+      const size = Number(stat.size)
+      const currentId = fileIdentity(stat)
+      const replaced = fileReplaced(entry.identity, currentId)
+      if (replaced || size !== entry.offset) {
         evicted.delete(id)
         forgotten.delete(id)
+        const offset = replaced || size < entry.offset ? 0 : entry.offset
         sessions.set(id, {
           id,
           path: entry.path,
           folder: entry.folder,
           skipped: false,
-          stream: newStream(entry.path, entry.offset),
-          offset: entry.offset,
+          stream: newStream(entry.path, offset, currentId),
+          offset,
           children: new Map(),
           number: entry.number ?? 0,
           run: null,
