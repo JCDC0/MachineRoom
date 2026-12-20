@@ -6,6 +6,7 @@ import { laneLockLog, laneLockPids, pathInside } from '../src/briefs/run.js'
 import { processAlive } from '../scripts/lane-lock.mjs'
 import { looksFailed } from '../src/model/parsers/common.js'
 import { laneCommandsFromShell, runsFolder as defaultRunsFolder } from './lanes-source.js'
+import { isRacyStamp } from './folder-stamp.js'
 
 const DEFAULT_QUIET_MS = 30000
 const OPEN_CALL_QUIET_MS = 30 * 60 * 1000
@@ -181,6 +182,8 @@ export function createHermesSessionsReader(options = {}) {
   const tentativeLocks = new Map()
   const lockVerdicts = new Map()
   let metaFolderStamp = null
+  let metaFolderRacy = true
+  let hasRacyMeta = false
   let db = null
   let sessionStmt = null
   let startupId = null
@@ -247,9 +250,11 @@ export function createHermesSessionsReader(options = {}) {
 
   function skippedSessions() {
     const stamp = runsFolderStamp()
-    if (stamp !== metaFolderStamp) {
-      const metaNames = listMetaNames()
+    const relist = stamp === null || stamp !== metaFolderStamp || metaFolderRacy
+    if (relist || hasRacyMeta) {
+      const metaNames = relist ? listMetaNames() : [...metaFiles.keys()]
       const seen = new Set(metaNames)
+      let racyMeta = false
       for (const name of metaNames) {
         const path = join(runsFolder, name)
         let mtimeMs
@@ -260,19 +265,25 @@ export function createHermesSessionsReader(options = {}) {
           continue
         }
         let cached = metaFiles.get(name)
-        if (!cached || cached.mtimeMs !== mtimeMs) {
+        if (!cached || cached.mtimeMs !== mtimeMs || cached.racy) {
           try {
             const meta = JSON.parse(readFileSync(path, 'utf8'))
             const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
             const tentativeSessionId = typeof meta?.tentativeSessionId === 'string' && meta.tentativeSessionId !== '' ? meta.tentativeSessionId : null
             const lane = typeof meta?.lane === 'string' && /^[A-Za-z0-9_-]+$/.test(meta.lane) ? meta.lane : ''
-            cached = { mtimeMs, sessionId, tentativeSessionId, lane }
-            metaFiles.set(name, cached)
+            const racy = isRacyStamp(mtimeMs)
+            if (cached && cached.mtimeMs === mtimeMs && cached.sessionId === sessionId && cached.tentativeSessionId === tentativeSessionId && cached.lane === lane) {
+              cached.racy = racy
+            } else {
+              cached = { mtimeMs, sessionId, tentativeSessionId, lane, racy }
+              metaFiles.set(name, cached)
+            }
           } catch {
             metaFiles.delete(name)
             continue
           }
         }
+        if (cached.racy) racyMeta = true
       }
       for (const name of metaFiles.keys()) {
         if (!seen.has(name)) metaFiles.delete(name)
@@ -289,7 +300,11 @@ export function createHermesSessionsReader(options = {}) {
       for (const path of lockVerdicts.keys()) {
         if (!tentativeLocks.has(path)) lockVerdicts.delete(path)
       }
-      metaFolderStamp = stamp
+      if (relist) {
+        metaFolderStamp = stamp
+        metaFolderRacy = isRacyStamp(stamp)
+      }
+      hasRacyMeta = racyMeta
     }
     let skipped = confirmedIds
     for (const [path, candidates] of tentativeLocks) {
@@ -575,6 +590,8 @@ export function createHermesSessionsReader(options = {}) {
     tentativeLocks.clear()
     lockVerdicts.clear()
     metaFolderStamp = null
+    metaFolderRacy = true
+    hasRacyMeta = false
     if (db) {
       try {
         db.close()
