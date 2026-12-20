@@ -23,4 +23,4 @@ Finding 3 is a known limit to record in `LIMITS.md`, not a fix brief.
 
 ## Orchestrator's grading
 
-No High or Medium, so tonight's fixes hold. Findings 1 and 2 stay Low and get briefs, P966 and P967, for the next session. Finding 3 is recorded in `docs/agents/architecture/LIMITS.md`.
+No High or Medium, so tonight's fixes hold. Findings 1 and 2 stay Low and get briefs, P966 and P967, for the next session. Finding 3 was fixed by P1024: `boundNewInbox` in `scripts/mr-agent.mjs` keeps shorter replies whole when they fit in their share and splits the remaining room evenly across cut replies while keeping every reply marked and the batch within the cap.

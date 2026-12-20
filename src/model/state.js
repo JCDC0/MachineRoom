@@ -93,6 +93,8 @@ export function createState(tree, agents) {
   return {
     files,
     dirs,
+    untrackedFiles: new Set(),
+    untrackedDirs: new Set(),
     agents: roster,
     now: 0,
     recent: [],
@@ -136,6 +138,7 @@ function say(agent, text, tone = 'normal') {
 }
 
 export const SESSION_LIMIT = 200
+export const UNTRACKED_FILE_LIMIT = 2000
 
 function rememberSession(agent, session) {
   if (typeof session !== 'string' || session === '') return
@@ -167,15 +170,96 @@ export function freshRecent(state, keepMs = RECENT_KEEP_MS) {
   return state.recent.filter((path) => state.latest - (recentAt.get(path) ?? state.latest) <= keepMs)
 }
 
+function openCallPaths(state) {
+  const held = new Set()
+  for (const agent of state.agents.values()) {
+    for (const call of agent.openCalls?.values() ?? []) {
+      for (const touch of call?.touches ?? []) {
+        if (touch?.kind === 'file' && typeof touch.path === 'string') held.add(touch.path)
+      }
+    }
+    for (const work of agent.workByRun?.values() ?? []) {
+      for (const call of work.openCalls?.values() ?? []) {
+        for (const touch of call?.touches ?? []) {
+          if (touch?.kind === 'file' && typeof touch.path === 'string') held.add(touch.path)
+        }
+      }
+    }
+  }
+  return held
+}
+
+function pruneUntrackedDirs(state, folders) {
+  if (folders.size === 0) return
+  const untrackedDirs = state.untrackedDirs
+  for (const path of state.untrackedFiles) {
+    let at = path.lastIndexOf('/')
+    while (at > 0) {
+      const folder = path.slice(0, at)
+      if (folders.delete(folder) && folders.size === 0) return
+      at = folder.lastIndexOf('/')
+    }
+  }
+  for (const path of state.files.keys()) {
+    let at = path.lastIndexOf('/')
+    while (at > 0) {
+      const folder = path.slice(0, at)
+      if (folders.delete(folder)) {
+        untrackedDirs.delete(folder)
+        if (folders.size === 0) return
+      }
+      at = folder.lastIndexOf('/')
+    }
+  }
+  for (const folder of folders) {
+    state.dirs.delete(folder)
+    untrackedDirs.delete(folder)
+  }
+}
+
+function pruneUntracked(state) {
+  const untracked = state.untrackedFiles
+  if (!(untracked instanceof Set) || untracked.size <= UNTRACKED_FILE_LIMIT) return
+  const held = openCallPaths(state)
+  const folders = new Set()
+  for (const path of [...untracked]) {
+    if (untracked.size <= UNTRACKED_FILE_LIMIT) break
+    const file = state.files.get(path)
+    if (!file) {
+      untracked.delete(path)
+      continue
+    }
+    if (held.has(path)) continue
+    untracked.delete(path)
+    state.files.delete(path)
+    if (!file.exists) state.missingFiles -= 1
+    state.fileVersion = (state.fileVersion ?? 0) + 1
+    for (const dir of ancestors(path)) {
+      if (dir !== '' && state.untrackedDirs?.has(dir)) folders.add(dir)
+    }
+  }
+  pruneUntrackedDirs(state, folders)
+}
+
 function ensureFile(state, path) {
   let file = state.files.get(path)
   if (!file) {
     file = { path, exists: false, reads: 0, writes: 0, failed: false, yellow: false }
     state.files.set(path, file)
     state.missingFiles += 1
+    if (state.untrackedFiles instanceof Set) {
+      state.untrackedFiles.add(path)
+    }
     ancestors(path).forEach((dir) => {
-      if (!state.dirs.has(dir)) state.dirs.set(dir, { path: dir, opened: false })
+      if (!state.dirs.has(dir)) {
+        state.dirs.set(dir, { path: dir, opened: false })
+        if (dir !== '' && state.untrackedDirs instanceof Set) state.untrackedDirs.add(dir)
+      }
     })
+    pruneUntracked(state)
+  } else if (state.untrackedFiles instanceof Set && state.untrackedFiles.has(path)) {
+    state.untrackedFiles.delete(path)
+    state.untrackedFiles.add(path)
   }
   return file
 }
@@ -305,6 +389,7 @@ export function apply(state, activity) {
     }
     case 'agent.end':
       finishChild(state, agent, activity)
+      pruneUntracked(state)
       break
     case 'agent.model':
       if (typeof activity.model === 'string' && activity.model) agent.reportedModel = activity.model
@@ -388,10 +473,12 @@ export function apply(state, activity) {
         if (newest) agent.label = newest.label
         agent.focus = focusFromOpenCalls(agent)
       }
+      pruneUntracked(state)
       break
     }
     case 'error':
       agent.workByRun.get(runId)?.openCalls.clear()
+      pruneUntracked(state)
       if (activity.replayed !== true) say(agent, activity.text, 'error')
       if (agent.runId !== null && runId !== agent.runId) break
       agent.status = 'error'
@@ -416,7 +503,10 @@ export function apply(state, activity) {
       } else {
         agent.workByRun.delete(runId)
       }
-      if (agent.runId !== null && runId !== agent.runId) break
+      if (agent.runId !== null && runId !== agent.runId) {
+        pruneUntracked(state)
+        break
+      }
       agent.endedAt = activity.time
       agent.calls.clear()
       agent.openCalls.clear()
@@ -431,6 +521,7 @@ export function apply(state, activity) {
         if (activity.replayed !== true) say(agent, `FAILED ${activity.error ?? ''}`.trim(), 'error')
       }
       if (!expired) agent.runWrites.clear()
+      pruneUntracked(state)
       break
     }
     default:

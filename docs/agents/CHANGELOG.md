@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Cap untracked touched files outside the current tree at 2,000 oldest first in `src/model/state.js` (keeping tree files, files held by open calls, and non-empty folders) and split spare room evenly across cut replies in `boundNewInbox` in `scripts/mr-agent.mjs` (P1024, review 120 finding 6 and review 119 finding 3).
+
 - Key ACP parser calls by session and tool id (keeping single-session parent ids unchanged and prefixing non-parent ids with `<session>:`) and cap retained ended AGY child conversations at 200 oldest first while keeping active and recent ended children resumable (P1023, review 118 finding 4 and review 120 finding 7).
 
 - Detect replaced transcript files by `dev`, `ino` and birthtime (where usable) in `server/claude-sessions.js` and `server/agy-sessions.js`, and confine Claude child transcript paths with `realpathSync.native` to the session's `subagents` folder (P1021, review 117 findings 3 and 4).

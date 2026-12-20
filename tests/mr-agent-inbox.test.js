@@ -191,8 +191,50 @@ describe('mr-agent lane inbox', () => {
       for (let id = 0; id < lines.length; id += 1) {
         expect(content.includes(lines[id]) || content.includes(`sender${id}: [start cut]`)).toBe(true)
       }
+      if (lines.length === 2) {
+        const replyLines = content.split('\n').slice(1)
+        expect(replyLines).toHaveLength(2)
+        const firstTail = replyLines[0].match(/^sender0: \[start cut\] (a+)$/)?.[1] ?? ''
+        const secondTail = replyLines[1].match(/^sender1: \[start cut\] (b+)$/)?.[1] ?? ''
+        expect(firstTail.length).toBeGreaterThan(0)
+        expect(secondTail.length).toBeGreaterThan(0)
+        expect(Math.abs(firstTail.length - secondTail.length)).toBeLessThanOrEqual(1)
+      }
     })
   }
+
+  it('keeps a short reply whole and splits remaining room across two oversized replies', async () => {
+    const folder = tempDir()
+    let inbox = []
+    const texts = ['Short note.', 'First ' + 'a'.repeat(500), 'Second ' + 'b'.repeat(500)]
+    const bridge = await startFakeBridge((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ messages: inbox }))
+    })
+    const api = await startFakeApi((_body, index) => {
+      if (index === 0) {
+        inbox = texts.map((text, id) => ({ id: String(id), from: `sender${id}`, text }))
+        return chatAnswer({ calls: [{ name: 'list_dir', arguments: { path: '.' } }] })
+      }
+      return chatAnswer({ text: 'Done.' })
+    })
+    const result = await runAgent({ folder, api, env: {
+      MACHINEROOM_BRIDGE: bridge.url,
+      MACHINEROOM_LANE_TICKET: 'test-inbox',
+      MACHINEROOM_LANE_REPLIES: 'next-turn',
+      MR_AGENT_CONTEXT_CHARS: '1200',
+    } })
+    expect(result.code).toBe(0)
+    const messages = api.calls[1].body.messages
+    expect(JSON.stringify(messages).length).toBeLessThanOrEqual(1200)
+    const replyLines = messages.at(-1).content.split('\n').slice(1)
+    expect(replyLines[0]).toBe('sender0: Short note.')
+    const firstTail = replyLines[1].match(/^sender1: \[start cut\] (a+)$/)?.[1] ?? ''
+    const secondTail = replyLines[2].match(/^sender2: \[start cut\] (b+)$/)?.[1] ?? ''
+    expect(firstTail.length).toBeGreaterThan(0)
+    expect(secondTail.length).toBeGreaterThan(0)
+    expect(Math.abs(firstTail.length - secondTail.length)).toBeLessThanOrEqual(1)
+  })
 
   it('leaves every reply pending when their marked forms cannot fit', async () => {
     const folder = tempDir()

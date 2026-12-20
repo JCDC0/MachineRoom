@@ -1483,28 +1483,51 @@ function boundNewInbox(messages, limit, lines) {
   boundMessages(original, limit - JSON.stringify(newMessage).length - 1)
   original.push(newMessage)
   if (messageChars(original) > limit) return false
-  for (let index = 0; index < parts.length; index += 1) {
-    const part = parts[index]
-    rendered[index] = part.line
-    original[original.length - 1].content = inboxText(rendered)
-    if (messageChars(original) <= limit) continue
-    let low = 0
-    let high = part.body.length - 1
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2)
-      const cut = part.body.slice(-mid)
-      const boundary = part.body.length === mid || /\s/.test(part.body[part.body.length - mid - 1])
-      const tail = boundary ? cut.trimStart() : /\s/.test(cut) ? cut.replace(/^\S+\s*/, '') : cut
-      rendered[index] = tail ? `${part.prefix} ${tail}` : part.prefix
-      original[original.length - 1].content = inboxText(rendered)
-      if (messageChars(original) <= limit) low = mid
-      else high = mid - 1
-    }
-    const cut = low > 0 ? part.body.slice(-low) : ''
-    const boundary = part.body.length === low || /\s/.test(part.body[part.body.length - low - 1])
+  const cutTail = (part, maxChars) => {
+    if (maxChars <= 0) return part.prefix
+    const cut = part.body.slice(-maxChars)
+    const boundary = part.body.length === maxChars || /\s/.test(part.body[part.body.length - maxChars - 1])
     const tail = boundary ? cut.trimStart() : /\s/.test(cut) ? cut.replace(/^\S+\s*/, '') : cut
-    rendered[index] = tail ? `${part.prefix} ${tail}` : part.prefix
+    return tail ? `${part.prefix} ${tail}` : part.prefix
+  }
+  let pending = parts.map((_, index) => index).filter((index) => rendered[index] !== parts[index].line)
+  while (pending.length > 0) {
+    const spare = limit - messageChars(original)
+    if (spare <= 0) break
+    const share = Math.floor(spare / pending.length)
+    const nextPending = []
+    let fitted = false
+    for (const index of pending) {
+      const part = parts[index]
+      const extra = JSON.stringify(part.line).length - JSON.stringify(rendered[index]).length
+      if (extra <= share) {
+        rendered[index] = part.line
+        original[original.length - 1].content = inboxText(rendered)
+        fitted = true
+      } else {
+        nextPending.push(index)
+      }
+    }
+    if (fitted) {
+      pending = nextPending
+      continue
+    }
+    const equalShare = Math.floor((limit - messageChars(original)) / pending.length)
+    for (const index of pending) {
+      const part = parts[index]
+      const baseCost = JSON.stringify(rendered[index]).length
+      const budget = baseCost + equalShare
+      let low = 0
+      let high = part.body.length - 1
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2)
+        if (JSON.stringify(cutTail(part, mid)).length <= budget) low = mid
+        else high = mid - 1
+      }
+      rendered[index] = cutTail(part, low)
+    }
     original[original.length - 1].content = inboxText(rendered)
+    break
   }
   messages.splice(0, messages.length, ...original)
   return true

@@ -27,8 +27,8 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-116.md` (P959) | 6 | 2 | 4 | 0 |
 | `AUDIT-2026-12-REVIEW-117.md` (P960) | 4 | 2 | 2 | 0 |
 | `AUDIT-2026-12-REVIEW-118.md` (P962) | 4 | 4 | 0 | 0 |
-| `AUDIT-2026-12-REVIEW-119.md` (P965) | 3 | 2 | 1 | 0 |
-| `AUDIT-2026-12-REVIEW-120.md` (P968) | 7 | 5 | 2 | 0 |
+| `AUDIT-2026-12-REVIEW-119.md` (P965) | 3 | 3 | 0 | 0 |
+| `AUDIT-2026-12-REVIEW-120.md` (P968) | 7 | 6 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-121.md` (P975) | 0 | 0 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-122.md` (P976) | 3 | 2 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-123.md` (P978) | 4 | 4 | 0 | 0 |
@@ -36,7 +36,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 1 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-126.md` (P989) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-127.md` (P999) | 6 | 6 | 0 | 0 |
-| Total | 148 | 129 | 19 | 0 |
+| Total | 148 | 131 | 17 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -280,7 +280,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | ---: | --- | --- | --- | --- |
 | L1 | Low | Kindless ACP call starts only when it ends | fixed by P966 | `src/harnesses/acp.js:236-237` includes `call.status === 'in_progress' && !call.kindKnown` in `ready`. Caveat: a kindless call that stays `pending` without `in_progress` still waits until end. |
 | L2 | Low | Cancelled permission answer may end the whole prompt turn | fixed by P967 | `scripts/acp-run.mjs:229-236` picks `reject_once` when `allow_once` is absent outside `bypass`, using `cancelled` only when no `reject_once` option is offered. |
-| L3 | Low | Later replies in a cut batch drop to a bare mark | open | `scripts/mr-agent.mjs:1486-1510` (`boundNewInbox`) restores replies in order and gives the first overflowing reply the longest tail that fits, leaving later replies as `sender: [start cut]` (listed in `LIMITS.md:35`). |
+| L3 | Low | Later replies in a cut batch drop to a bare mark | fixed by P1024 | `scripts/mr-agent.mjs` (`boundNewInbox`) fits shorter replies whole within their share and divides the remaining spare room evenly among cut replies, keeping every reply marked and the batch within the cap. |
 
 ## `AUDIT-2026-12-REVIEW-120.md` (P968)
 
@@ -291,7 +291,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | M3 | Medium | Malformed Codex file changes stop frame processing | fixed by P971 | `src/model/parsers/codex.js:88` skips entries where `!change || typeof change !== 'object'`. |
 | M4 | Medium | Reset retains the previous first run | fixed by P972 | `src/model/pipeline.js:261` calls `firstRunByAgent.clear()` inside `reset()`. |
 | M5 | Medium | Expired run forgets earlier writes when it resumes | fixed by P972 | `src/model/pipeline.js:84, 92, 205` emits `expired: true` and tracks `expiredOpenRuns`; `src/model/state.js:407, 414-418, 433` preserves `workByRun` and `agent.runWrites` on expiry while clearing `openCalls`. |
-| L6 | Low | Touched files outside the tree can accumulate without a bound | open | `src/model/state.js:171-181` (`ensureFile`) still inserts every unknown touched file and its ancestor directories into `state.files` and `state.dirs` with no cap or pruning (listed in `LIMITS.md:36`). |
+| L6 | Low | Touched files outside the tree can accumulate without a bound | fixed by P1024 | `src/model/state.js` (`UNTRACKED_FILE_LIMIT`, 2,000) caps untracked files added by `ensureFile` oldest first, keeps tree files and files held by open calls, and drops an untracked folder only when nothing under it is left. |
 | L7 | Low | AGY retains every child conversation for an open run | fixed by P1023 | `src/model/parsers/agy.js` tracks ended child conversation ids in `endedConversations` and evicts the oldest once more than `ENDED_CONVERSATION_LIMIT` (200) have ended, keeping active and recent ended children resumable under their original keys. |
 
 ## `AUDIT-2026-12-REVIEW-121.md` (P975)
@@ -348,7 +348,7 @@ Note: Review 126's unnumbered "Known gaps left for P988" section was merged in P
 
 ## Open findings
 
-No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 19 findings remain open (2 Medium including 1 by design, 17 Low).
+No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 17 findings remain open (2 Medium including 1 by design, 15 Low).
 
 ### Medium
 
@@ -370,10 +370,8 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 13. **Review 116 #6 (Low):** `laneStartProblem` defaults `laneActive` to `true` and skips `recordsDir()` (`server/runs.js:1004-1020`). Direct callers omitting `isLaneActive` read raw `runsFolder` and default the lane active.
 14. **Review 117 #1 (Low):** OpenCode keeps every message and tool ID during a long active session (`server/opencode-sessions.js:378-383, 428-431, 499-501`). `sent` and `info.handled` are cleared only after the session closes and passes `retentionMs`.
 15. **Review 117 #2 (Low):** Hermes keeps ended sessions until the database row disappears (`server/hermes-sessions.js:439-448, 459-465`). `dropSession` runs only when the row vanishes or enters `skipped`.
-16. **Review 119 #3 (Low):** Later replies in a cut batch drop to a bare mark (`scripts/mr-agent.mjs:1486-1510`). `boundNewInbox` gives the first overflowing reply the longest tail that fits, leaving later replies at `sender: [start cut]`.
-17. **Review 120 #6 (Low):** Touched files outside the tree can accumulate without a bound (`src/model/state.js:171-181`). `ensureFile` inserts every unknown touched file and its ancestor directories with no cap or pruning.
-18. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
-19. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
+16. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
+17. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
 
 ## Not verified
 
