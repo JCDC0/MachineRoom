@@ -68,7 +68,7 @@ describe('the open chat event', () => {
 
       expect(container.querySelector('#hud-orchestrator-chat')).toBeNull()
 
-      const sessions = buttonWithText(container, 'Sessions')
+      const sessions = buttonWithText(container, 'Projects & Chat')
       expect(sessions).not.toBeNull()
       await act(async () => {
         sessions.click()

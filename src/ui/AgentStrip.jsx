@@ -23,7 +23,7 @@ export default function CompactCard({
   async function runCompact() {
     if (saving) return
     if (typeof client?.compactOrchestrator !== 'function') {
-      setError('The bridge cannot compact.')
+      setError('Compacting needs a live bridge. Connect to a live project and try again.')
       return
     }
     setSaving(true)
@@ -39,14 +39,14 @@ export default function CompactCard({
       onChange()
       onClose()
     } catch (failure) {
-      setError(messageOf(failure, 'The bridge refused the compact.'))
+      setError(messageOf(failure, 'The bridge refused the compact. Check that the bridge is running and try again.'))
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <section className="strip-card hud-strip-compact-card" aria-label="Compact the orchestrator">
+    <section className="strip-card hud-strip-compact-card" aria-label="Compact the conversation">
       <div className="hud-strip-compact-head">
         <p className="strip-label">Compact the conversation</p>
         <button type="button" className="strip-btn mono" onClick={onClose}>
@@ -73,7 +73,7 @@ export default function CompactCard({
         Compact now
       </button>
       {!canCompact && (
-        <p className="strip-note">Compacting is not available from this bridge.</p>
+        <p className="strip-note">Compacting needs a live bridge. Connect to a live project and try again.</p>
       )}
       <AutocompactInput
         orchestrator={orchestrator ?? { id }}
@@ -81,7 +81,7 @@ export default function CompactCard({
         onSaved={onChange}
       />
       {confirm && (
-        <section className="mr-orch-confirm" aria-label="Compact the orchestrator">
+        <section className="mr-orch-confirm" aria-label="Compact the conversation">
           <p className="mr-orch-confirm-text">{`Compact ${name} now?`}</p>
           {keep.trim() && (
             <p className="mr-orch-confirm-detail mono">{`Keep: ${keep.trim()}`}</p>

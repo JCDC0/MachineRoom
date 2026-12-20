@@ -108,7 +108,7 @@ describe('the transport agent list', () => {
       await act(async () => container.querySelector('.transport-agents-toggle').click())
       const rows = [...container.querySelectorAll('.transport-agent')]
       expect(rows.map((row) => row.querySelector('.transport-agent-state').className)).toEqual(['transport-agent-state is-waiting', 'transport-agent-state is-working', 'transport-agent-state is-failed'])
-      expect(rows[2].querySelectorAll('span')[3].textContent).toBe('5 min')
+      expect(rows[2].querySelectorAll('span')[3].textContent).toBe('5 min ago')
     })
   })
 
@@ -356,7 +356,7 @@ describe('the transport agent list', () => {
       expect(rows[0].textContent).toContain('Ok lane')
       expect(rows[0].querySelector('.transport-agent-state').className).toBe('transport-agent-state is-finished')
       expect(rows[0].querySelector('.transport-agent-state').textContent).toBe('finished')
-      expect(rows[0].querySelectorAll('span')[3].textContent).toBe('1 min')
+      expect(rows[0].querySelectorAll('span')[3].textContent).toBe('1 min ago')
     })
   })
 
@@ -394,7 +394,7 @@ describe('the transport agent list', () => {
       const rows = [...container.querySelectorAll('.transport-agent')]
       expect(rows.map((row) => row.querySelectorAll('span')[0].textContent)).toEqual([
         'Claude Code',
-        'Orchestrator',
+        'Main',
         'Sub One',
         'Lane',
       ])
@@ -422,7 +422,7 @@ describe('the transport agent list', () => {
       await act(async () => container.querySelector('.transport-agents-toggle').click())
       const waitingRows = [...container.querySelectorAll('.transport-agent')]
       expect(waitingRows).toHaveLength(1)
-      expect(waitingRows[0].querySelectorAll('span')[0].textContent).toBe('Orchestrator')
+      expect(waitingRows[0].querySelectorAll('span')[0].textContent).toBe('Main')
       expect(waitingRows[0].querySelector('.transport-agent-state').className).toBe('transport-agent-state is-waiting')
       expect(waitingRows[0].querySelector('.transport-agent-state').textContent).toBe('waiting for you')
     })

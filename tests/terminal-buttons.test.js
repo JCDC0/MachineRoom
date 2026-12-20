@@ -99,7 +99,7 @@ describe('Hud terminal buttons integration', () => {
     )
 
     expect(html).toContain('Hide all')
-    expect(html).toContain('aria-pressed="true">Hide all</button>')
+    expect(html).toContain('aria-pressed="true" aria-label="Hide all agent logs">Hide all</button>')
   })
 
   it('places the T shortcut after F in the shortcut list', () => {

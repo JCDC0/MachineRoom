@@ -55,10 +55,10 @@ export const SHORTCUTS = [
   ['T', 'Show or hide the log of the selected agent, or of every agent'],
   ['Left and Right arrows', 'Seek backward or forward 5 seconds'],
   ['[ and ]', 'Decrease or increase replay speed'],
-  ['/', 'Open the chat'],
-  ['L', 'Toggle the event log'],
-  ['C', 'Toggle Work: start, tasks, cost, team and merge'],
-  ['?', 'Toggle this help'],
+  ['/', 'Open chat or Assistant'],
+  ['L', 'Show or hide the event log'],
+  ['C', 'Show or hide the Work drawer'],
+  ['?', 'Show or hide this help'],
 ]
 
 function namedLabel(value, key) {
@@ -599,7 +599,7 @@ export default function Hud({
     } catch (error) {
       return {
         ok: false,
-        message: error instanceof Error && error.message ? error.message : 'The bridge refused the change.',
+        message: error instanceof Error && error.message ? error.message : 'The bridge refused the change. Check that the bridge is running, then try again.',
       }
     }
   }
@@ -707,7 +707,7 @@ export default function Hud({
           type="button"
           className="agent-log"
           aria-pressed={isOpen}
-          aria-label={logButtonAriaLabel(agent.name, isOpen)}
+          aria-label={logButtonAriaLabel(labels ? displayName(agent.key, labels) : agent.name, isOpen)}
           onClick={() => onToggleTerminal(agent.key)}
         >
           Log
@@ -748,13 +748,13 @@ export default function Hud({
 
   async function sendToLane(text, id) {
     if (!client || typeof client.sendOrchestrator !== 'function') {
-      return { ok: false, error: 'The orchestrator is not connected.' }
+      return { ok: false, error: 'The orchestrator is not connected. Switch to Live or check that the bridge is running.' }
     }
     try {
       await client.sendOrchestrator(text, { id, worktree: separateWorktree })
       return { ok: true }
     } catch (failure) {
-      return { ok: false, error: errorText(failure, 'Could not send the message.') }
+      return { ok: false, error: errorText(failure, 'Could not send the message. Check that the bridge is running, then try again.') }
     }
   }
 
@@ -793,7 +793,7 @@ export default function Hud({
         worktreeChoice={
           canStartLane ? (
             <Switch
-              label="Worktree"
+              label="Separate worktree"
               checked={separateWorktree}
               onChange={(checked) => setSeparateWorktree(checked)}
             />
@@ -872,7 +872,7 @@ export default function Hud({
                 setSessionsOpen(true)
               }}
             >
-              <span>Sessions</span>
+              <span>Projects &amp; Chat</span>
             </button>
           )}
           {client && (
@@ -880,7 +880,7 @@ export default function Hud({
               <button
                 type="button"
                 className={badges.control > 0 ? 'hud-action is-control has-badge' : 'hud-action is-control'}
-                title="Work: start runs, follow tasks, see cost, the team and merge finished branches"
+                title="Work: start, tasks, cost, team and merge"
                 aria-pressed={controlOpen}
                 aria-expanded={controlOpen}
                 aria-controls="hud-control-drawer"
@@ -925,8 +925,8 @@ export default function Hud({
               aria-controls={floatingChat ? 'hud-orchestrator-chat' : undefined}
               aria-label={
                 badges.orchestrator > 0
-                  ? `Chat, ${badges.orchestrator} ${badges.orchestrator === 1 ? 'item needs' : 'items need'} the owner`
-                  : undefined
+                  ? `Chat, ${badges.orchestrator} ${badges.orchestrator === 1 ? 'item needs' : 'items need'} you`
+                  : 'Chat'
               }
               onClick={() => {
                 if (floatingChat) {
@@ -940,7 +940,7 @@ export default function Hud({
               {badges.orchestrator > 0 && (
                 <span
                   className="hud-action-badge mono"
-                  title={`${badges.orchestrator} of proposals and orchestrators need the owner`}
+                  title={`${badges.orchestrator} ${badges.orchestrator === 1 ? 'item needs' : 'items need'} your reply`}
                 >
                   {badges.orchestrator}
                 </span>
@@ -953,9 +953,10 @@ export default function Hud({
             aria-pressed={logOpen}
             aria-expanded={logOpen}
             aria-controls="hud-log-drawer"
+            aria-label="Event log"
             onClick={toggleLog}
           >
-            <span>Log</span>
+            <span>Event Log</span>
             <span className="agent-key mono">L</span>
           </button>
           <button
@@ -975,7 +976,7 @@ export default function Hud({
             aria-pressed={helpOpen}
             aria-expanded={helpOpen}
             aria-controls="hud-help-dialog"
-            aria-label="Keyboard help"
+            aria-label="Help"
             onClick={() => setHelpOpen((open) => !open)}
           >
             <span>Help</span>
@@ -1020,7 +1021,7 @@ export default function Hud({
         <div className="hud-dock-agents">
           {fpsStats ? (
             <p className="hud-fps-line mono">
-              {`frame ${Math.round(fpsStats.median)} ms, p95 ${Math.round(fpsStats.p95)} ms`}
+              {`frame ${Math.round(fpsStats.median)} ms, 95th ${Math.round(fpsStats.p95)} ms`}
             </p>
           ) : null}
           <div className="hud-agents-box">
@@ -1055,6 +1056,7 @@ export default function Hud({
                   type="button"
                   className="agent-log"
                   aria-pressed={areAllTerminalsOpen(snapshot?.agents, openTerminals)}
+                  aria-label={areAllTerminalsOpen(snapshot?.agents, openTerminals) ? 'Hide all agent logs' : 'Show all agent logs'}
                   onClick={() => onShowTerminals(!areAllTerminalsOpen(snapshot?.agents, openTerminals))}
                 >
                   {toggleAllTerminalsLabel(snapshot?.agents, openTerminals)}
@@ -1109,7 +1111,7 @@ export default function Hud({
           )}
           <div id="hud-dock-costs" className="hud-dock-costs" />
         </div>
-        <ul className="hud-legend mono" aria-label="Legend">
+        <ul className="hud-legend mono" aria-label="Colour legend">
           <li className="is-white">activity</li>
           <li className="is-red">failure</li>
           <li className="is-yellow">active</li>
@@ -1246,7 +1248,7 @@ export default function Hud({
                   <EventLogBody entries={visibleLog} bodyRef={lowerFollow.ref} onScroll={lowerFollow.onScroll} />
                 </div>
                 <div className="hud-lower-replay-foot">
-                  <p className="hud-lower-note">The orchestrator is not connected.</p>
+                  <p className="hud-lower-note">The orchestrator is not connected. Switch to Live or check that the bridge is running.</p>
                 </div>
               </div>
             )}
@@ -1299,10 +1301,10 @@ export default function Hud({
           className="mr-side-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label="Projects and conversations"
+          aria-label="Projects & Chat"
         >
           <header className="mr-side-overlay-head">
-            <span className="mr-side-overlay-title mono">Sessions</span>
+            <span className="mr-side-overlay-title mono">Projects &amp; Chat</span>
             <button
               type="button"
               className="mr-side-overlay-close"
@@ -1341,7 +1343,7 @@ export default function Hud({
             onClick={(event) => event.stopPropagation()}
           >
             <header className="hud-help-header hud-header-strip">
-              <h2 id="hud-help-title">Keyboard Shortcuts</h2>
+              <h2 id="hud-help-title">Help and shortcuts</h2>
               <button type="button" className="hud-help-close" onClick={openGuide}>
                 Guide
               </button>

@@ -166,7 +166,7 @@ describe('Hud forced idle (R74-2, R74-6)', () => {
       await renderNarrow(false)
       await click(root, container.querySelector('.idle-toggle'))
       await click(root, container.querySelector('.hud-menu-toggle'))
-      await click(root, buttonWithText(container, 'Sessions'))
+      await click(root, buttonWithText(container, 'Projects & Chat'))
       await click(root, container.querySelector('.hud-menu-toggle'))
       expect(container.querySelector('.idle-toggle').getAttribute('aria-expanded')).toBe('true')
       expect(container.querySelector('.hud-menu.is-open')).not.toBeNull()

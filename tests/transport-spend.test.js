@@ -41,7 +41,7 @@ describe('the spend text', () => {
     )
     expect(totals).toEqual({ todayCents: 125, monthCents: 375, reported: true })
     expect(spendText(board([row('opencode', 350, 125), row('agy', 25, null)]))).toBe(
-      '$1.25 today · $3.75 mo'
+      '$1.25 today · $3.75 this month'
     )
   })
 
@@ -117,9 +117,9 @@ describe('the transport with lanes and spend', () => {
     const html = renderTransport()
     expect(html).toContain('Agents · 1 working')
     expect(html).toContain('transport-spend')
-    expect(html).toContain('$1.25 today · $3.50 mo')
+    expect(html).toContain('$1.25 today · $3.50 this month')
     expect(html).toContain('title="Show the cost board"')
-    expect(html).toContain('aria-label="$1.25 today · $3.50 mo. Show the cost board"')
+    expect(html).toContain('aria-label="$1.25 today · $3.50 this month. Show the cost board"')
   })
 
   it('shows no spend without a cost and none working without a live or failed lane', () => {

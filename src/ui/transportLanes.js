@@ -145,9 +145,9 @@ export function agentListPosition(button, windowHeight, menuBottom = 0) {
 
 export function ageText(minutes) {
   if (minutes === null || minutes === undefined) return ''
-  if (minutes < 60) return `${minutes} min`
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} h`
-  return `${Math.floor(minutes / 1440)} d`
+  if (minutes < 60) return `${minutes} min ago`
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`
+  return `${Math.floor(minutes / 1440)} d ago`
 }
 
 export function lanePills({
@@ -262,10 +262,12 @@ export function lanePills({
 export function lanePillTitle(pill) {
   if (!pill || typeof pill !== 'object') return ''
   const parts = [text(pill.label) || text(pill.key)]
-  if (text(pill.task)) parts.push(text(pill.task))
   parts.push(text(pill.state) || 'idle')
-  if (pill.minutes !== null && pill.minutes !== undefined) parts.push(pill.state === 'failed' || pill.state === 'finished' ? ageText(pill.minutes) : `${pill.minutes} min`)
-  if (text(pill.step)) parts.push(`task ${text(pill.step)}`)
+  if (text(pill.task)) parts.push(text(pill.task))
+  if (text(pill.step)) parts.push(text(pill.step))
+  if (pill.minutes !== null && pill.minutes !== undefined) {
+    parts.push(pill.state === 'failed' || pill.state === 'finished' || pill.state === 'succeeded' ? ageText(pill.minutes) : `${pill.minutes} min`)
+  }
   return parts.filter(Boolean).join(' · ')
 }
 

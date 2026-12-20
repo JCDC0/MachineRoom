@@ -19,7 +19,7 @@ export function spendTotals(board) {
 export function spendText(board) {
   const totals = spendTotals(board)
   if (!totals.reported) return null
-  return `${money(totals.todayCents)} today · ${money(totals.monthCents)} mo`
+  return `${money(totals.todayCents)} today · ${money(totals.monthCents)} this month`
 }
 
 function reducedMotion() {

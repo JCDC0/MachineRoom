@@ -940,7 +940,7 @@ describe('the lane conversation view', () => {
           `Finished · Run ${runClock(STARTED)}`
         )
         expect(container.querySelector('select[aria-label="To"]')).not.toBeNull()
-        const worktree = container.querySelector('button[role="switch"][aria-label="Worktree"]')
+        const worktree = container.querySelector('button[role="switch"][aria-label="Separate worktree"]')
         expect(worktree).not.toBeNull()
         expect(worktree.getAttribute('aria-checked')).toBe('true')
         expect(container.querySelector('textarea').getAttribute('placeholder')).toBe('Start OpenCode with a message')
@@ -971,7 +971,7 @@ describe('the lane conversation view', () => {
         expect(container.querySelector('.mr-composer-history')).not.toBeNull()
         expect(container.querySelector('.mr-composer').querySelector('[role="status"]').textContent).toBe('Idle')
         expect(container.querySelector('textarea')).toBeNull()
-        expect(container.querySelector('button[role="switch"][aria-label="Worktree"]')).toBeNull()
+        expect(container.querySelector('button[role="switch"][aria-label="Separate worktree"]')).toBeNull()
         expect(container.querySelector('select[aria-label="To"]')).toBeNull()
         expect(container.querySelector('select[aria-label="Run"]')).not.toBeNull()
       })
