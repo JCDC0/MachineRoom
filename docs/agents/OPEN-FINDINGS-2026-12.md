@@ -304,7 +304,7 @@ No findings.
 | ---: | --- | --- | --- | --- |
 | M1 | Medium | Full live log stops lane conversation from refreshing | fixed by P977 | P977 switched `tick={log.length}` to `tick={log}`, and P983 refined it to `logRevision.current.value` at `src/ui/Hud.jsx:191-199, 788, 1236, 1409` so refreshes continue past `LIVE_LOG_LIMIT` (200). |
 | L2 | Low | Sent lane messages accumulate and finished statuses are polled again | fixed by P983 | `src/ui/LaneConversation.jsx:22-23, 37-45, 352, 559, 633` caps retained messages at `SENT_MESSAGE_LIMIT` (200) and skips polling statuses in `FINAL_MESSAGE_STATUSES` (`'fetched'`, `'prompted'`). Caveat: `'interrupted'` (line `30`) is not in `FINAL_MESSAGE_STATUSES`. |
-| L3 | Low | Hidden room keeps making periodic and notice-driven requests | open | `src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524` and `src/ui/useBridgeHealth.js:39` do not check `visibilityState` or `document.hidden` (listed in `LIMITS.md:38`). |
+| L3 | Low | Hidden room keeps making periodic and notice-driven requests | open | `src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524` and `src/ui/useBridgeHealth.js:39` do not check `visibilityState` or `document.hidden` (listed in `LIMITS.md:38`). Part one (`src/ui/pageVisibility.js`, `src/ui/useBridgeHealth.js` and the timer and notice reads of `src/ui/OrchestratorChat.jsx`) is fixed by P1028; the finding stays open until the `src/Stage.jsx` part lands. |
 
 ## `AUDIT-2026-12-REVIEW-123.md` (P978)
 

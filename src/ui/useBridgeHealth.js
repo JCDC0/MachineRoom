@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { onPageVisible, pageHidden } from './pageVisibility.js'
 
 export async function fetchBridgeHealth(bridge, fetchImpl = fetch) {
   if (!bridge || typeof bridge !== 'string' || bridge.trim() === '') {
@@ -35,12 +36,19 @@ export function useBridgeHealth(bridge, { everyMs = 60000, fetchImpl = fetch } =
       }
     }
 
-    check()
-    const timer = setInterval(check, everyMs)
+    function poll() {
+      if (pageHidden()) return
+      check()
+    }
+
+    poll()
+    const timer = setInterval(poll, everyMs)
+    const stopVisible = onPageVisible(check)
 
     return () => {
       cancelled = true
       clearInterval(timer)
+      stopVisible()
     }
   }, [bridge, everyMs, fetchImpl])
 
