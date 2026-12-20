@@ -1694,16 +1694,19 @@ export function createMockClient({ latencyMs = 120, runMs = latencyMs * 50, now 
         let id
         let harness
         let model
+        let mode
         let confirmed = true
         if (typeof idOrOptions === 'object' && idOrOptions !== null) {
           id = idOrOptions.id
           harness = idOrOptions.harness
           model = idOrOptions.model
+          if (idOrOptions.mode !== undefined) mode = idOrOptions.mode
           if (idOrOptions.confirmed !== undefined) confirmed = idOrOptions.confirmed
         } else {
           id = idOrOptions
           harness = harnessArg
           model = modelArg
+          if (options.mode !== undefined) mode = options.mode
           if (options.confirmed !== undefined) confirmed = options.confirmed
         }
         if (confirmed !== true) throw new Error('Confirm the harness change first.')
@@ -1715,14 +1718,21 @@ export function createMockClient({ latencyMs = 120, runMs = latencyMs * 50, now 
         if (!allowed) throw new Error(modelUnavailableProblem(model, harness))
         const chat = chatStore(id)
         const previousHarness = chatHarness(id)
+        const changedHarness = harness !== previousHarness
+        const keptMode = changedHarness ? chat.mode : (chat.mode ?? legacyMode(previousHarness))
+        const keepsMode = keptMode !== 'bypass' || !changedHarness
+        const nextMode = keepsMode && modesFor(harness).some((entry) => entry.id === keptMode) ? keptMode : defaultMode(harness)
+        const expectedMode = typeof mode === 'string' ? mode.trim() : mode
+        if (expectedMode !== undefined && expectedMode !== null && expectedMode !== '' && nextMode !== expectedMode) {
+          throw new Error('The mode changed while the card was open. Open it again.')
+        }
         chat.harness = harness
         chat.model = model
         chat.sessionId = null
         chat.opencodeSessionId = null
         const window = resolveContextWindow(model, harness, chat.contextWindow)
         chat.contextWindow = window
-        const keptMode = chat.mode ?? legacyMode(previousHarness)
-        chat.mode = modesFor(harness).some((entry) => entry.id === keptMode) ? keptMode : defaultMode(harness)
+        chat.mode = nextMode
         if (id && id !== 'orchestrator') {
           const sub = ladder.subs.find((s) => s.id === id)
           if (sub) {

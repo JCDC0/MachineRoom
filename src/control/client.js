@@ -363,20 +363,24 @@ export function createClient({
       let id
       let harness
       let model
+      let mode
       let confirmed = true
       if (typeof idOrOptions === 'object' && idOrOptions !== null) {
         id = idOrOptions.id
         harness = idOrOptions.harness
         model = idOrOptions.model
+        if (idOrOptions.mode !== undefined) mode = idOrOptions.mode
         if (idOrOptions.confirmed !== undefined) confirmed = idOrOptions.confirmed
       } else {
         id = idOrOptions
         harness = harnessArg
         model = modelArg
+        if (options.mode !== undefined) mode = options.mode
         if (options.confirmed !== undefined) confirmed = options.confirmed
       }
       const body = { harness, model, confirmed }
       if (id !== undefined && id !== null && id !== '') body.id = id
+      if (mode !== undefined) body.mode = mode
       return request('POST', '/api/orchestrator/harness', body)
     },
 

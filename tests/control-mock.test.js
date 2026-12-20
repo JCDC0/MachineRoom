@@ -294,6 +294,19 @@ describe('mock orchestrators and the ladder', () => {
     const updatedList = await client.orchestrators()
     expect(updatedList[0].harness).toBe('opencode')
     expect(updatedList[0].model).toBe('opencode-go/qwen3.8-flash')
+
+    await client.setOrchestratorMode({ mode: 'edits', confirmed: true })
+    await expect(client.setOrchestratorHarness({ harness: 'claude', model: 'claude-opus-5-5', mode: 'plan', confirmed: true })).rejects.toThrow(
+      'The mode changed while the card was open. Open it again.'
+    )
+    const matched = await client.setOrchestratorHarness({ harness: 'claude', model: 'claude-opus-5-5', mode: 'edits', confirmed: true })
+    expect(matched.mode).toBe('edits')
+    await client.setOrchestratorMode({ mode: 'bypass', confirmed: true })
+    await expect(client.setOrchestratorHarness({ harness: 'opencode', model: 'opencode-go/qwen3.8-flash', mode: 'bypass', confirmed: true })).rejects.toThrow(
+      'The mode changed while the card was open. Open it again.'
+    )
+    const dropped = await client.setOrchestratorHarness({ harness: 'opencode', model: 'opencode-go/qwen3.8-flash', mode: 'auto', confirmed: true })
+    expect(dropped.mode).toBe('auto')
   })
 
   it('sets an orchestrator mode and lists the modes its harness offers', async () => {

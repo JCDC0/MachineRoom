@@ -1407,6 +1407,7 @@ export function FamilyTree({ client = null, tasks = null, project = '' }) {
             id: node.id,
             harness: harness.key,
             model,
+            ...(sub && !modeChanged && mode ? { mode } : {}),
             confirmed: true,
           })
           savedMode = answer?.mode

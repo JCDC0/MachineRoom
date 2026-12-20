@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createBridge } from '../server/index.js'
 import { activeLanesFileFor, projectLanesFileFor, writeActiveLanes, writeHiddenLanes } from '../server/active-lanes.js'
 import { createLanesSource, createRecordsCache, subOrchestratorAgent } from '../server/lanes-source.js'
-import { chatFileFor, BRANCH_INDEX_PROBLEM, COMPACT_RUNNING_PROBLEM, COMPACTED_MESSAGE, CONFIRM_AUTOCOMPACT_PROBLEM, CONFIRM_HARNESS_PROBLEM, CONFIRM_MODE_PROBLEM, MODE_PROBLEM, NO_NEW_REPORT, NO_REPORT, RESTART_MESSAGE } from '../server/orchestrator.js'
+import { chatFileFor, BRANCH_INDEX_PROBLEM, COMPACT_RUNNING_PROBLEM, COMPACTED_MESSAGE, CONFIRM_AUTOCOMPACT_PROBLEM, CONFIRM_HARNESS_PROBLEM, CONFIRM_MODE_PROBLEM, HARNESS_MODE_CHANGED_PROBLEM, MODE_PROBLEM, NO_NEW_REPORT, NO_REPORT, RESTART_MESSAGE } from '../server/orchestrator.js'
 import {
   availableHarnesses,
   branchChanges,
@@ -1078,6 +1078,69 @@ describe('the orchestrator registry', () => {
     expect(toClaude.status).toBe(200)
     expect(toClaude.body.mode).toBe('plan')
     expect(files.chat('orchestrator').mode).toBe('plan')
+  })
+
+  it('refuses a stale mode on a harness change and accepts a matching one', async () => {
+    const files = makeBase({ ladder: { subs: [{ id: 'frontend', name: 'Frontend', harness: 'claude', model: 'claude-sonnet-5-5', lanes: ['opencode'] }] } })
+    const lanes = {
+      ...LANES,
+      orchestrator: { ...LANES.orchestrator, cli: { ...LANES.orchestrator.cli, bin: process.execPath } },
+      claude: { ...LANES.claude, cli: { ...LANES.claude.cli, bin: process.execPath } },
+      opencode: { ...LANES.opencode, cli: { ...LANES.opencode.cli, bin: process.execPath } },
+    }
+    const rig = await makeBridge(files, { lanesSource: { folder: files.runs, lanes, pollMs: 20, quietMs: 60000 } })
+
+    expect((await pagePost(`${rig.url}/api/orchestrator/mode`, { id: 'frontend', mode: 'edits', confirmed: true })).status).toBe(200)
+
+    const stale = await pagePost(`${rig.url}/api/orchestrator/harness`, {
+      id: 'frontend',
+      harness: 'opencode',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      mode: 'plan',
+      confirmed: true,
+    })
+    expect(stale.status).toBe(409)
+    expect(stale.body).toEqual({ error: HARNESS_MODE_CHANGED_PROBLEM })
+    expect(rig.chat('frontend')).toMatchObject({ harness: 'claude', model: 'claude-sonnet-5-5', mode: 'edits' })
+
+    const matching = await pagePost(`${rig.url}/api/orchestrator/harness`, {
+      id: 'frontend',
+      harness: 'opencode',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      mode: 'edits',
+      confirmed: true,
+    })
+    expect(matching.status).toBe(200)
+    expect(matching.body).toMatchObject({ id: 'frontend', harness: 'opencode', mode: 'edits' })
+
+    expect((await pagePost(`${rig.url}/api/orchestrator/harness`, {
+      id: 'frontend',
+      harness: 'claude',
+      model: 'claude-haiku-5-5',
+      confirmed: true,
+    })).status).toBe(200)
+    expect((await pagePost(`${rig.url}/api/orchestrator/mode`, { id: 'frontend', mode: 'bypass', confirmed: true })).status).toBe(200)
+
+    const wrongFallback = await pagePost(`${rig.url}/api/orchestrator/harness`, {
+      id: 'frontend',
+      harness: 'opencode',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      mode: 'bypass',
+      confirmed: true,
+    })
+    expect(wrongFallback.status).toBe(409)
+    expect(wrongFallback.body).toEqual({ error: HARNESS_MODE_CHANGED_PROBLEM })
+    expect(rig.chat('frontend')).toMatchObject({ harness: 'claude', mode: 'bypass' })
+
+    const rightFallback = await pagePost(`${rig.url}/api/orchestrator/harness`, {
+      id: 'frontend',
+      harness: 'opencode',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      mode: 'auto',
+      confirmed: true,
+    })
+    expect(rightFallback.status).toBe(200)
+    expect(rightFallback.body).toMatchObject({ id: 'frontend', harness: 'opencode', mode: 'auto' })
   })
 
   it('offers and sets the machineroom harness when an endpoint is saved', async () => {
