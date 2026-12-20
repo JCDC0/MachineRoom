@@ -991,7 +991,7 @@ describe('stopLane creation time rules', () => {
     }
   })
 
-  it('still reports the killed attempt when the same runner takes a newer lock after the harness kill', () => {
+  it('prints one changed report when the same runner takes a newer lock after the harness kill', () => {
     const { runs, env } = setup('mr-stop-same-runner-')
     const lockPath = join(runs, 'fake.lock')
     writeFileSync(lockPath, laneLockText({ pid: 100, child: 200, log: 'first.log' }))
@@ -1017,8 +1017,7 @@ describe('stopLane creation time rules', () => {
         })
         expect(code).toBe(0)
       })
-      const attempt = lines.find((line) => line.startsWith('lane stop result: {"log"'))
-      expect(attempt).toContain('first.log')
+      expect(lines.filter((line) => line.startsWith('lane stop result: '))).toEqual(['lane stop result: {"changed":true}'])
       expect(lines).toContain('kept the fake lock: a newer run took it while the stop ran')
     } finally {
       console.log = log
