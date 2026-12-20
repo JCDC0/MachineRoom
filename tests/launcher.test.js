@@ -117,11 +117,11 @@ describe('folder path', () => {
   it('refuses an empty or relative path', () => {
     expect(absolutePathProblem('')).toBe('Type the path of a folder.')
     expect(absolutePathProblem('   ')).toBe('Type the path of a folder.')
-    expect(absolutePathProblem('work/one')).toBe('Type an absolute folder path.')
-    expect(absolutePathProblem('.\\one')).toBe('Type an absolute folder path.')
-    expect(absolutePathProblem('C:one')).toBe('Type an absolute folder path.')
-    expect(absolutePathProblem('~/one')).toBe('Type an absolute folder path.')
-    expect(absolutePathProblem('C:\\one\u0000two')).toBe('Type an absolute folder path.')
+    expect(absolutePathProblem('work/one')).toBe('Type the full folder path.')
+    expect(absolutePathProblem('.\\one')).toBe('Type the full folder path.')
+    expect(absolutePathProblem('C:one')).toBe('Type the full folder path.')
+    expect(absolutePathProblem('~/one')).toBe('Type the full folder path.')
+    expect(absolutePathProblem('C:\\one\u0000two')).toBe('Type the full folder path.')
   })
 
   it('takes the last part of a path as its name', () => {

@@ -74,12 +74,12 @@ export function pathName(value) {
 export function absolutePathProblem(value) {
   const text = typeof value === 'string' ? value.trim() : ''
   if (text === '') return 'Type the path of a folder.'
-  if (text.includes('\0')) return 'Type an absolute folder path.'
+  if (text.includes('\0')) return 'Type the full folder path.'
   if (/^[a-zA-Z]:[\\/]/.test(text)) return null
   if (/^\\\\[^\\]+\\[^\\]+/.test(text)) return null
   if (text.startsWith('//')) return null
   if (text.startsWith('/')) return null
-  return 'Type an absolute folder path.'
+  return 'Type the full folder path.'
 }
 
 export function keepWorkingLabel(name) {

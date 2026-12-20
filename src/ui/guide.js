@@ -8,23 +8,23 @@ const GUIDE_SEEN = '1'
 export const GUIDE_STEPS = [
   {
     label: 'The lens',
-    text: 'The room sits in the lens at the top: your project name is at its top left, and the hub, the folder cards and the agents fill it.',
+    text: 'The room sits in the lens at the top. Your project name is at the top left, and the hub, folder cards and agents fill it.',
   },
   {
     label: 'The dock',
-    text: 'The dock has three columns: the agent list on the left, the selected agent, else the first working, else the orchestrator in the middle, and the settings and costs on the right.',
+    text: 'Below the room, the bar shows agents, details, costs and settings.',
   },
   {
     label: 'The tunnel',
-    text: 'A working agent sends a grey tunnel to the file it touches, and a star in its own colour travels it; white is a read or write, green is finished and red is a failure.',
+    text: 'A working agent sends a grey tunnel to the file it touches, with a star in its colour. White is a read or write, green is finished and red is a failure.',
   },
   {
     label: 'The chat',
-    text: 'The orchestrator chat sits at the bottom right when the room runs with --lanes: press / or click Chat, and its tabs switch between them.',
+    text: 'Press / or click Chat to talk to the orchestrator. Use tabs to switch between orchestrators.',
   },
   {
     label: 'The keys',
-    text: 'C opens Work, L the event log, T an agent log, F follow mode, 0 the overview, / opens the chat with --lanes or the assistant in a replay, and ? lists every key.',
+    text: 'Press C for Work, L for the event log and T for an agent log. Press F to follow and 0 for the overview. Press / for chat or Assistant, and ? for every key.',
   },
 ]
 
@@ -37,7 +37,7 @@ export const TOUR_STEPS = [
   {
     label: 'The hub and an agent',
     selector: '.mr-term',
-    text: 'This terminal chip sits beside an agent above the hub and opens its log when you click it.',
+    text: 'This card sits beside an agent above the hub and opens its log when you click it.',
   },
   {
     label: 'A working tunnel',
@@ -57,12 +57,12 @@ export const TOUR_STEPS = [
   {
     label: 'Overview',
     selector: '.hud-overview, .hud-dock-side',
-    text: 'This Overview card opens Settings, the selected agent, the costs and the log in a drawer.',
+    text: 'This area holds Settings and costs, and the menu row opens Settings and the Event Log.',
   },
   {
     label: 'The transport',
     selector: '.transport',
-    text: 'This transport plays or pauses the replay, seeks along the timeline and sets its speed.',
+    text: 'This bar plays or pauses the replay, seeks along the timeline and sets its speed.',
   },
   {
     label: 'Work and orchestrator',
@@ -80,7 +80,7 @@ export const LIVE_TOUR_STEPS = [
   {
     label: 'The hub and its agents',
     selector: '.mr-term[data-agent="orchestrator"]',
-    text: "This terminal chip shows the orchestrator's name and status above the hub and its agents.",
+    text: "This card shows the orchestrator's name and status above the hub and its agents.",
   },
   {
     label: 'Model and effort',

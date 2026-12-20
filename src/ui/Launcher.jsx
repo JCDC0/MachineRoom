@@ -28,7 +28,7 @@ function NoGitHint() {
         type="button"
         className="mr-no-git-copy"
         onClick={async () => {
-          setLabel((await copyGitInit()) ? 'Copied.' : 'Copy failed.')
+          setLabel((await copyGitInit()) ? 'Copied.' : 'Copy failed. Run git init in that folder.')
         }}
       >
         {label || 'Copy'}
@@ -156,7 +156,7 @@ export default function Launcher({ client = null, live = false }) {
     } catch (failure) {
       if (attemptRef.current !== token) return
       setOpening(null)
-      setError(failure?.message || 'The room could not open that folder.')
+      setError(failure?.message || 'Could not open that folder. Check the path and try again.')
       return
     }
     if (attemptRef.current !== token) return

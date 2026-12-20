@@ -129,7 +129,7 @@ export default function SetupCard({
       onCheckRef.current()
       onClose()
     } catch (err) {
-      setError(messageOf(err, 'The bridge refused the choice.'))
+      setError(messageOf(err, 'Could not save. Check the bridge or click Later to continue.'))
     } finally {
       setSaving(false)
     }
@@ -138,7 +138,7 @@ export default function SetupCard({
   async function applyTeam(name) {
     if (saving) return
     if (typeof client?.applyTeam !== 'function') {
-      setError('This bridge cannot apply a team.')
+      setError('This bridge cannot apply a team. Update the bridge or click Later to continue.')
       return
     }
     setSaving(true)
@@ -155,7 +155,7 @@ export default function SetupCard({
       onCheckRef.current()
       onClose()
     } catch (err) {
-      setError(messageOf(err, 'The bridge refused the team.'))
+      setError(messageOf(err, 'Could not save. Check the bridge or click Later to continue.'))
     } finally {
       setSaving(false)
     }
@@ -164,7 +164,7 @@ export default function SetupCard({
   async function copyTeam(path) {
     if (saving) return
     if (typeof client?.copyProjectTeam !== 'function') {
-      setError('This bridge cannot copy a team.')
+      setError('This bridge cannot copy a team. Update the bridge or click Later to continue.')
       return
     }
     setSaving(true)
@@ -182,7 +182,7 @@ export default function SetupCard({
       onCheckRef.current()
       onClose()
     } catch (err) {
-      setError(messageOf(err, 'The bridge refused the copy.'))
+      setError(messageOf(err, 'Could not save. Check the bridge or click Later to continue.'))
     } finally {
       setSaving(false)
     }

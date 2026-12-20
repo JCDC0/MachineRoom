@@ -175,7 +175,7 @@ describe('HUD concept style structure', () => {
       expect(html).not.toContain('class="hud-drawer"')
       expect(html).toContain('class="hud-lower-detail"')
       expect(html).toContain('class="agent-dock"')
-      expect(html).toContain('This is a recorded run. Connect to your project to talk to the orchestrator.')
+      expect(html).toContain('This is a replay. Connect to your project to talk to the orchestrator.')
       expect(html).toContain('>Connect</button>')
       expect(html).toContain('class="hud-lower-costs"')
       expect(html).toContain('id="hud-dock-costs"')

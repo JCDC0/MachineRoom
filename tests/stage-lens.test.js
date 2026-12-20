@@ -112,7 +112,7 @@ describe('Stage lens labels', () => {
       expect(waiting).toBeGreaterThan(line)
       expect(line).toBeLessThan(menu)
       expect(html).toContain(
-        'This folder is empty. Open another project in Projects, or start a lane in Work, then Start, with C.'
+        'This folder is empty. Open another folder in Projects, or press C to start a task in Work.'
       )
     } finally {
       liveStatus.status = 'connecting'

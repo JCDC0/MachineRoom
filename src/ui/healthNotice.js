@@ -26,7 +26,7 @@ export function healthNotice(health) {
     if (lines.length > 0) {
       return {
         tone: 'red',
-        title: 'A source looks stopped',
+        title: 'One feed stopped. Check that its agent process is running.',
         lines,
       }
     }
@@ -35,7 +35,7 @@ export function healthNotice(health) {
   if (health.ok !== false && health.runner?.alive === false) {
     return {
       tone: 'red',
-      title: 'The runner looks stopped. Restart MachineRoom to start it again.',
+      title: 'The task runner stopped. Restart MachineRoom to start it again.',
       lines: [],
     }
   }

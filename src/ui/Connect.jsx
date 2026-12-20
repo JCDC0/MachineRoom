@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS } from './settings.js'
 
 export const TOUR_QUERY = '?replay&fixture=scenario-i&tour'
 export const CONNECT_INTRO =
-  'MachineRoom shows coding agents working on your project as a 3D room in the browser. It follows the orchestrator, sub orchestrators and coding lanes live on your files, or replays a recorded run.'
+  'MachineRoom shows coding agents working on your project in 3D. Watch live runs and chats, or replay a recorded run.'
 const LOCAL_RECORDS_NOTE =
   'MachineRoom keeps its records, logs and costs on this computer; the agents still send your code to their model providers.'
 
@@ -146,7 +146,7 @@ export default function Connect({
               <h2>Connect through the bridge</h2>
             </div>
             <p className="connect-hint">
-              After <code className="mono">npm link</code>, run <code className="mono">machineroom YOUR-PROJECT</code> in a terminal. Or run <code className="mono">npm run serve -- up --root YOUR-PROJECT</code> in the MachineRoom folder. Then open the address it prints, or paste the bridge address below.
+              Run <code className="mono">machineroom YOUR-PROJECT</code> in a terminal, then open the printed address. Or paste a running Bridge URL below.
             </p>
             <div className="connect-field">
               <div className="connect-field-row">
@@ -201,7 +201,7 @@ export default function Connect({
               <span className="connect-tag mono">This visit</span>
             </div>
             <p className="connect-hint">
-              Plays back what this page has seen since the first conversation, with the timeline scrubber, run markers and speed controls. For a sample run, take the tour.
+              Plays back what this page saw since your first chat. Use the bottom bar to seek and set speed.
             </p>
             <button type="button" className="connect-action" onClick={handleReplay} disabled={busy}>
               Open the replay

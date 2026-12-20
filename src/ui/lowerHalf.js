@@ -1,5 +1,5 @@
 export const REPLAY_LINE =
-  'This is a recorded run. Connect to your project to talk to the orchestrator.'
+  'This is a replay. Connect to your project to talk to the orchestrator.'
 
 export const REPLAY_LIVE_LINE =
   'This is a replay. Switch to Live to talk to the orchestrator.'
