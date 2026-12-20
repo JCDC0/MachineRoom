@@ -9,7 +9,7 @@ import { createBridge } from '../server/index.js'
 import { extractReplyText } from '../server/assistant.js'
 import { activeLanesFileFor, writeActiveLanes } from '../server/active-lanes.js'
 import { findRunLog, runLogInside } from '../server/runs.js'
-import { SINCE_PROBLEM } from '../src/briefs/run.js'
+import { SINCE_PROBLEM, worktreeFor } from '../src/briefs/run.js'
 import { createClient } from '../src/control/client.js'
 import { choice } from '../src/decider/wire.js'
 import { startFakeDecisions } from './fakeDecisions.js'
@@ -1166,6 +1166,46 @@ describe('run routes', () => {
     const res = await getJson(conversationUrl(url, 'opencode', startedAt))
     expect(res.status).toBe(404)
     expect(res.body).toEqual({ error: 'No run of that lane started at that time.' })
+  })
+
+  it('reads finished project and queue conversations for this checkout and its lane worktrees', async () => {
+    const folder = join(useRunsTemp(), 'machineroom-runs')
+    const { url } = await startRunsBridge({ runsDir: folder })
+    const otherProject = tempDir()
+    const checkoutTime = '2026-10-24T12:00:00.000Z'
+    const worktreeTime = '2026-10-24T12:01:00.000Z'
+    const otherTime = '2026-10-24T12:02:00.000Z'
+    const checkoutLog = join(folder, 'opencode-project-20261024-120000.log')
+    const worktreeLog = join(folder, 'opencode-queue-20261024-120100.log')
+    const otherLog = join(folder, 'opencode-project-20261024-120200.log')
+    mkdirSync(folder, { recursive: true })
+    for (const log of [checkoutLog, worktreeLog, otherLog]) writeFileSync(log, opencodeConversationLog())
+    writeFileSync(
+      join(folder, 'runs.jsonl'),
+      [
+        { lane: 'opencode', project: join(RUN_ROOM, 'architecture', '..'), briefs: [], task: 'Checkout task.', startedAt: checkoutTime, log: checkoutLog },
+        { lane: 'opencode', project: worktreeFor(RUN_ROOM, 'opencode'), briefs: [], task: 'Worktree queue task.', queue: 'feat/queue', queueIndex: 1, startedAt: worktreeTime, log: worktreeLog },
+        { lane: 'opencode', project: otherProject, briefs: [], task: 'Other task.', startedAt: otherTime, log: otherLog },
+      ]
+        .map((record) => JSON.stringify(record))
+        .join('\n') + '\n'
+    )
+
+    const checkoutRes = await getJson(conversationUrl(url, 'opencode', checkoutTime))
+    expect(checkoutRes.status).toBe(200)
+    expect(checkoutRes.body.entries[0]).toEqual({ role: 'prompt', text: 'Checkout task.', tool: null, at: checkoutTime })
+
+    const worktreeRes = await getJson(conversationUrl(url, 'opencode', worktreeTime))
+    expect(worktreeRes.status).toBe(200)
+    expect(worktreeRes.body.entries[0]).toEqual({ role: 'prompt', text: 'Worktree queue task.', tool: null, at: worktreeTime })
+
+    const otherRes = await getJson(conversationUrl(url, 'opencode', otherTime))
+    expect(otherRes.status).toBe(404)
+    expect(otherRes.body).toEqual({ error: 'No run of that lane started at that time.' })
+
+    const runsRes = await getJson(`${url}/api/control/runs`)
+    expect(runsRes.status).toBe(200)
+    expect(runsRes.body.recent.map((record) => record.startedAt)).toEqual([worktreeTime, checkoutTime])
   })
 
   it('reads a run log named by its real path when the runs folder is a link', async (context) => {

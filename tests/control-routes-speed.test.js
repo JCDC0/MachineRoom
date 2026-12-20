@@ -506,14 +506,14 @@ describe('control routes caching and speed on large run logs', () => {
     cleanups.push(() => api.stopAll())
 
     await api.handle({ method: 'GET', headers: {} }, {}, new URL('http://localhost/api/control/issues'))
-    expect(answer.body.map((issue) => issue.title)).toEqual(['Repo brief run'])
+    expect(answer.body.map((issue) => issue.title)).toEqual(['Project folder run', 'Repo brief run'])
 
     unlinkSync(join(proj, '.git'))
     execFileSync(gitPath(), ['init'], { cwd: proj, env: gitEnv(), stdio: 'ignore' })
 
     currentNow += 1000
     await api.handle({ method: 'GET', headers: {} }, {}, new URL('http://localhost/api/control/issues'))
-    expect(answer.body.map((issue) => issue.title)).toEqual(['Repo brief run'])
+    expect(answer.body.map((issue) => issue.title)).toEqual(['Project folder run', 'Repo brief run'])
 
     currentNow += 4000
     await api.handle({ method: 'GET', headers: {} }, {}, new URL('http://localhost/api/control/issues'))

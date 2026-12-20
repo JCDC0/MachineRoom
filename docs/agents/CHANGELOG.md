@@ -6,6 +6,7 @@
 - Add `src/ui/pageVisibility.js` (`pageHidden`, `onPageVisible`) and pause hidden-tab timer and notice reads in `src/ui/useBridgeHealth.js` and `src/ui/OrchestratorChat.jsx`, reading once on return (P1028, review 122 finding 3 part one).
 
 - Refuse to start a failover backup when the bridge rejects `/api/orchestrator/failover` (releasing the backup lock and leaving the run failed while keeping no-bridge, no-ticket and network-failure failover unchanged), and carry a continuation's `interruptText` into the backup prompt without passing `continueFrom` or resuming the session (P1026, review 108 finding 5 and review 109 finding 5).
+- Accept finished project and queue records for the room's own checkout and its lane worktrees by real path in `matchesRoom` when `isThisRepo()` is true, and record `continues` and `interruptedBy` in `recordRefusal` only from a queue task's own `meta.continues` in `server/runs.js` (P1027, review 125 finding 1 and review 110 finding 3).
 
 - Cap untracked touched files outside the current tree at 2,000 oldest first in `src/model/state.js` (keeping tree files, files held by open calls, and non-empty folders) and split spare room evenly across cut replies in `boundNewInbox` in `scripts/mr-agent.mjs` (P1024, review 120 finding 6 and review 119 finding 3).
 
