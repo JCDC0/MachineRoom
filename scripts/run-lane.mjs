@@ -2232,7 +2232,7 @@ function recordRoom(record, toolLines, lanes) {
 async function claimBackupTicket(ticket, lane, startedAt) {
   const bridge = typeof process.env.MACHINEROOM_BRIDGE === 'string' ? process.env.MACHINEROOM_BRIDGE.trim().replace(/\/+$/, '') : ''
   const held = typeof ticket === 'string' ? ticket.trim() : ''
-  if (bridge === '' || held === '' || typeof fetch !== 'function') return false
+  if (bridge === '' || held === '' || typeof fetch !== 'function') return { ok: false, refused: false }
   try {
     const answer = await fetch(`${bridge}/api/orchestrator/failover`, {
       method: 'POST',
@@ -2240,13 +2240,14 @@ async function claimBackupTicket(ticket, lane, startedAt) {
       body: JSON.stringify({ lane, startedAt: new Date(startedAt).toISOString() }),
       signal: AbortSignal.timeout(2000),
     })
-    return answer.ok
+    if (answer.ok) return { ok: true, refused: false }
+    return { ok: false, refused: true, status: answer.status }
   } catch {
-    return false
+    return { ok: false, refused: false }
   }
 }
 
-async function startFailover({ laneKey, target, lanes, options, wanted, prompt, promptFor = null, folder, project, task, queue = null, base = '', deferRecord, openLog, failedRecord, failedStartBranch, onStart = null }) {
+async function startFailover({ laneKey, target, lanes, options, wanted, prompt, promptFor = null, interruptText = '', folder, project, task, queue = null, base = '', deferRecord, openLog, failedRecord, failedStartBranch, onStart = null }) {
   const allowedLanes = Array.isArray(options?.allowedLanes) && options.allowedLanes.length > 0 ? options.allowedLanes : null
   if (allowedLanes && !allowedLanes.includes(target)) {
     console.log(`The backup lane ${target} is outside the sector that started this run.`)
@@ -2316,13 +2317,22 @@ async function startFailover({ laneKey, target, lanes, options, wanted, prompt, 
         return null
       }
     }
-    await claimBackupTicket(process.env.MACHINEROOM_LANE_TICKET, target, startedAt)
+    const claim = await claimBackupTicket(process.env.MACHINEROOM_LANE_TICKET, target, startedAt)
+    if (claim.refused) {
+      console.log(`The bridge refused the backup lane ${target} (${claim.status}), so the run stays failed.`)
+      return null
+    }
+    const rebuiltPrompt = !project && typeof promptFor === 'function'
+    const basePrompt = rebuiltPrompt ? promptFor(target, `-on-${target}`) : prompt
+    const backupPrompt = interruptText !== '' && (rebuiltPrompt || options?.retried !== true)
+      ? `${basePrompt}\n\n${interruptText}`
+      : basePrompt
     return await startLane({
       options: { ...options, lane: target, failedOver: true, continueFrom: '' },
       lane: fallbackLane,
       lanes,
       wanted,
-      prompt: !project && typeof promptFor === 'function' ? promptFor(target, `-on-${target}`) : prompt,
+      prompt: backupPrompt,
       logPath: join(folder, `${fallbackName}.log`),
       usageFile: join(folder, `${fallbackName}.usage.json`),
       name: fallbackName,
@@ -3019,6 +3029,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
           wanted,
           prompt,
           promptFor,
+          interruptText,
           folder,
           project,
           task,

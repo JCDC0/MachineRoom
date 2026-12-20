@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refuse to start a failover backup when the bridge rejects `/api/orchestrator/failover` (releasing the backup lock and leaving the run failed while keeping no-bridge, no-ticket and network-failure failover unchanged), and carry a continuation's `interruptText` into the backup prompt without passing `continueFrom` or resuming the session (P1026, review 108 finding 5 and review 109 finding 5).
+
 - Cap untracked touched files outside the current tree at 2,000 oldest first in `src/model/state.js` (keeping tree files, files held by open calls, and non-empty folders) and split spare room evenly across cut replies in `boundNewInbox` in `scripts/mr-agent.mjs` (P1024, review 120 finding 6 and review 119 finding 3).
 
 - Key ACP parser calls by session and tool id (keeping single-session parent ids unchanged and prefixing non-parent ids with `<session>:`) and cap retained ended AGY child conversations at 200 oldest first while keeping active and recent ended children resumable (P1023, review 118 finding 4 and review 120 finding 7).

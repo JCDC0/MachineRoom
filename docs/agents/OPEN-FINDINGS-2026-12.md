@@ -16,8 +16,8 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-105.md` (P921) | 3 | 3 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-106.md` (P923) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-107.md` (P924) | 4 | 4 | 0 | 0 |
-| `AUDIT-2026-12-REVIEW-108.md` (P929) | 5 | 3 | 2 | 0 |
-| `AUDIT-2026-12-REVIEW-109.md` (P933) | 5 | 2 | 3 | 0 |
+| `AUDIT-2026-12-REVIEW-108.md` (P929) | 5 | 4 | 1 | 0 |
+| `AUDIT-2026-12-REVIEW-109.md` (P933) | 5 | 3 | 2 | 0 |
 | `AUDIT-2026-12-REVIEW-110.md` (P944) | 3 | 2 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-111.md` (P935) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-112.md` (P938) | 1 | 1 | 0 | 0 |
@@ -36,7 +36,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 1 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-126.md` (P989) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-127.md` (P999) | 6 | 6 | 0 | 0 |
-| Total | 148 | 133 | 15 | 0 |
+| Total | 148 | 135 | 13 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -194,7 +194,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | M2 | Medium | Interrupt addressed to finished primary can kill live backup | fixed by P931 | P931 (`08092f53`) and `4c5255a2` (no brief): `receiveLaneMessage` (`server/orchestrators.js:957-995`) routes primary replies to the live backup, `stillSelected` (`server/runs.js:2174-2176`) rejects primary interrupts while `hasLiveBackup` (`server/orchestrators.js:1927`) is true. |
 | M3 | Medium | Stopping the shared runner can leave the backup with no stop record | fixed by P931 | `sharedBackupForStop` (`server/runs.js:1843-1865`) snapshots a live backup sharing the primary runner PID before `runStopCommand`, and line `1922` calls `recordStoppedBackup`. |
 | M4 | Low | Harness kill reports success while runner still owns the lane | open | Orchestrator graded Low (Medium in review). `scripts/run-lane.mjs:486-498, 552` prints `reportStop(attempt)` on the first successful kill even when killing the runner fails, and `server/runs.js:1758-1760` accepts `attempt.log` without verifying the runner exited (listed in `LIMITS.md:28`). |
-| M5 | Low | Runner starts a backup after sector Stop refuses its claim | open | Orchestrator graded Low (Medium in review). `server/orchestrators.js:1082-1084` returns HTTP 409 from `takeOver`, but `scripts/run-lane.mjs:2319-2320` ignores the boolean return value of `claimBackupTicket` and enters `startLane` (listed in `LIMITS.md:28`). |
+| M5 | Low | Runner starts a backup after sector Stop refuses its claim | fixed by P1026 | `scripts/run-lane.mjs:2232-2248, 2320-2324` distinguishes an HTTP refusal from no bridge, no ticket or a network failure; on refusal `startFailover` prints one plain line, releases the backup lock, starts no backup and leaves the run failed. |
 
 ## `AUDIT-2026-12-REVIEW-109.md` (P933)
 
@@ -204,7 +204,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | M2 | Medium | Resumed queue delivers the same reply to later tasks | fixed by P934 | `scripts/run-lane.mjs:1923` passes `continueFrom: ''` to later tasks in `runQueue`'s callback so only the resumed task reads the interrupt file. Caveat: bridge-written rows in `recordRefusal` still read dispatch-wide `item.continueFrom` (Review 110 L3). |
 | M3 | Low | Continued backup's own failover leaves replies aimed at its ended attempt | open | Orchestrator graded Low (Medium in review). `server/orchestrators.js:1077-1081` validates `takeOver` against `allLanes[held.lane]?.fallback` rather than the active lane, and `server/runs.js:2165-2177` looks up only `running.get(lane)` or `running.get(held.lane)` (listed in `LIMITS.md:29`). |
 | M4 | Low | Primary stop can miss a backup that starts while the stop command runs | open | Orchestrator graded Low (Medium in review). `server/runs.js:1865-1866` snapshots `sharedBackupForStop` before `runStopCommand`, and `scripts/run-lane.mjs:486-492` only reports the target lane's lock log and start (listed in `LIMITS.md:29`). |
-| M5 | Low | Reply disappears if continuation fails over before its harness reads it | open | Orchestrator graded Low (Medium in review). `scripts/run-lane.mjs:2321, 2325` clears `continueFrom: ''` on failover and rebuilds the prompt without `interruptText` (listed in `LIMITS.md:29`). |
+| M5 | Low | Reply disappears if continuation fails over before its harness reads it | fixed by P1026 | `scripts/run-lane.mjs:2250, 2325-2329, 3032` passes `interruptText` into `startFailover` and appends it to the backup prompt without passing `continueFrom` or resuming the session (avoiding duplication on a non-rebuilt retry prompt). |
 
 ## `AUDIT-2026-12-REVIEW-110.md` (P944)
 
@@ -348,7 +348,7 @@ Note: Review 126's unnumbered "Known gaps left for P988" section was merged in P
 
 ## Open findings
 
-No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 15 findings remain open (2 Medium including 1 by design, 13 Low).
+No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 13 findings remain open (2 Medium including 1 by design, 11 Low).
 
 ### Medium
 
@@ -359,17 +359,15 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 
 3. **Review 104 L1 (Low):** Shutdown during `waitForItemClose` still writes a record, and retry overwrite before `holder.pid` kill reports first log (`server/runs.js:1903-1925`, `scripts/run-lane.mjs:476-489, 518-522`). `stopRunningItem` has no `if (stopped)` guard after `waitForItemClose`, and `stopLane` reports `checked` if a retry overwrites the lock right before `holder.pid` is killed.
 4. **Review 108 #4 (Low, Medium in review):** Harness kill reports success while runner still owns the lane (`scripts/run-lane.mjs:486-498, 552`, `server/runs.js:1758-1760`). `stopLane` prints `reportStop(attempt)` on the first successful kill even if killing the runner fails, and the bridge accepts `attempt.log` without confirming the runner exited.
-5. **Review 108 #5 (Low, Medium in review):** Runner starts a backup after sector Stop refuses its claim (`server/orchestrators.js:1082-1084`, `scripts/run-lane.mjs:2319-2320`). `run-lane.mjs` ignores the boolean return value of `claimBackupTicket` when `takeOver` returns HTTP 409.
-6. **Review 109 #3 (Low, Medium in review):** Continued backup's own failover leaves replies aimed at its ended attempt (`server/orchestrators.js:1077-1081`, `server/runs.js:2165-2177`). `takeOver` validates against `allLanes[held.lane]?.fallback` rather than the active lane, and `interruptLane` checks only `running.get(lane)` or `running.get(held.lane)`.
-7. **Review 109 #4 (Low, Medium in review):** Primary stop can miss a backup that starts while the stop command runs (`server/runs.js:1865-1866`, `scripts/run-lane.mjs:486-492`). `sharedBackupForStop` runs before `runStopCommand`, and `stopLane` reports only the target lane's lock.
-8. **Review 109 #5 (Low, Medium in review):** Reply disappears if continuation fails over before its harness reads it (`scripts/run-lane.mjs:2321, 2325`). Failover clears `continueFrom: ''` and rebuilds the prompt without `interruptText`.
-9. **Review 110 #3 (Low):** Later stopped queue task inherits an earlier task's continuation link (`server/runs.js:1430-1432, 1450-1451`). `recordRefusal` still reads dispatch-wide `item.continueFrom` and `item.interruptedBy`.
-10. **Review 116 #3 (Low):** `touchedForLog` re-reads from byte 0 after 50 written files (`server/runs.js:1164`). `grow` requires `!cached.cut`, so polls after the cap reset `offset` to 0 and re-summarize the log.
-11. **Review 116 #4 (Low):** `createControlApi` reads `defaultRunsFolder()` instead of the configured runs folder (`server/control.js:175, 188-194`, `server/index.js:789, 822-826, 872`). `createControlApi` takes no `runsFolder` option and `createRunsApi` omits `lanesSourceObject.folder`.
-12. **Review 116 #5 (Low):** `POST /api/control/runs` ignores `task` when sent alongside `briefs` (`server/runs.js:2765-2769`). Validation rejects `tasks` mixed with `task` or `briefs`, but not `task` mixed with `briefs`.
-13. **Review 116 #6 (Low):** `laneStartProblem` defaults `laneActive` to `true` and skips `recordsDir()` (`server/runs.js:1004-1020`). Direct callers omitting `isLaneActive` read raw `runsFolder` and default the lane active.
-14. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
-15. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
+5. **Review 109 #3 (Low, Medium in review):** Continued backup's own failover leaves replies aimed at its ended attempt (`server/orchestrators.js:1077-1081`, `server/runs.js:2165-2177`). `takeOver` validates against `allLanes[held.lane]?.fallback` rather than the active lane, and `interruptLane` checks only `running.get(lane)` or `running.get(held.lane)`.
+6. **Review 109 #4 (Low, Medium in review):** Primary stop can miss a backup that starts while the stop command runs (`server/runs.js:1865-1866`, `scripts/run-lane.mjs:486-492`). `sharedBackupForStop` runs before `runStopCommand`, and `stopLane` reports only the target lane's lock.
+7. **Review 110 #3 (Low):** Later stopped queue task inherits an earlier task's continuation link (`server/runs.js:1430-1432, 1450-1451`). `recordRefusal` still reads dispatch-wide `item.continueFrom` and `item.interruptedBy`.
+8. **Review 116 #3 (Low):** `touchedForLog` re-reads from byte 0 after 50 written files (`server/runs.js:1164`). `grow` requires `!cached.cut`, so polls after the cap reset `offset` to 0 and re-summarize the log.
+9. **Review 116 #4 (Low):** `createControlApi` reads `defaultRunsFolder()` instead of the configured runs folder (`server/control.js:175, 188-194`, `server/index.js:789, 822-826, 872`). `createControlApi` takes no `runsFolder` option and `createRunsApi` omits `lanesSourceObject.folder`.
+10. **Review 116 #5 (Low):** `POST /api/control/runs` ignores `task` when sent alongside `briefs` (`server/runs.js:2765-2769`). Validation rejects `tasks` mixed with `task` or `briefs`, but not `task` mixed with `briefs`.
+11. **Review 116 #6 (Low):** `laneStartProblem` defaults `laneActive` to `true` and skips `recordsDir()` (`server/runs.js:1004-1020`). Direct callers omitting `isLaneActive` read raw `runsFolder` and default the lane active.
+12. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
+13. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
 
 ## Not verified
 
