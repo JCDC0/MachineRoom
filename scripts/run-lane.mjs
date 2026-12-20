@@ -476,6 +476,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
     if (name === 'the run') {
       const current = lockText(path)
       if (current && current !== checked && laneLockPids(current).pid === pid) {
+        if (attempt && failed === 0) reportStop(attempt)
         for (const line of killLines) console.log(line)
         console.log(`kept the ${laneKey} lock: a newer run took it while the stop ran`)
         return reportStop({ changed: true })

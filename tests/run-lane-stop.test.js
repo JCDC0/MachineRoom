@@ -991,6 +991,40 @@ describe('stopLane creation time rules', () => {
     }
   })
 
+  it('still reports the killed attempt when the same runner takes a newer lock after the harness kill', () => {
+    const { runs, env } = setup('mr-stop-same-runner-')
+    const lockPath = join(runs, 'fake.lock')
+    writeFileSync(lockPath, laneLockText({ pid: 100, child: 200, log: 'first.log' }))
+    const lines = []
+    const processes = [
+      { pid: 100, ppid: 1, created: 9000 },
+      { pid: 200, ppid: 100, created: 9500 },
+    ]
+    const log = console.log
+    console.log = (msg) => lines.push(msg)
+    try {
+      withEnv({ ...env, MACHINEROOM_STOP_REPORT: '' }, () => {
+        const code = stopLane('fake', {
+          platform: 'win32',
+          report: true,
+          stat: () => ({ mtimeMs: 10000 }),
+          list: () => processes,
+          kill: ({ pid }) => {
+            if (pid === 200) writeFileSync(lockPath, laneLockText({ pid: 100, child: 400, log: 'second.log' }))
+            return true
+          },
+          alive: fakeAlive(processes),
+        })
+        expect(code).toBe(0)
+      })
+      const attempt = lines.find((line) => line.startsWith('lane stop result: {"log"'))
+      expect(attempt).toContain('first.log')
+      expect(lines).toContain('kept the fake lock: a newer run took it while the stop ran')
+    } finally {
+      console.log = log
+    }
+  })
+
   it('keeps a newer lock that a run took while the stop ran', () => {
     const { runs, env } = setup('mr-stop-newer-')
     const lockPath = join(runs, 'fake.lock')
