@@ -7,6 +7,7 @@ import { isHolderAlive, processAlive } from '../scripts/lane-lock.mjs'
 import { laneLockLog, laneLockPids, pathInside } from '../src/briefs/run.js'
 import { codexThreadId } from './codex-rollout.js'
 import { createRecordsCache, laneCommandsFromShell } from './lanes-source.js'
+import { isRacyStamp } from './folder-stamp.js'
 
 const READ_CHUNK = 64 * 1024
 const LOG_HEAD_BYTES = 32 * 1024
@@ -17,7 +18,6 @@ const MAX_EVICTED = 200
 const MAX_FORGOTTEN = 200
 const MAX_COMPLETED_CALLS = 200
 const DEFAULT_QUIET_MS = 30000
-const RACY_LISTING_MS = 2000
 const OPEN_CALL_QUIET_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_POLL_MS = 30 * 1000
@@ -239,6 +239,8 @@ export function createCodexSessionsReader(options = {}) {
   let verifiedSessionIds = new Set()
   let skippedIds = new Set()
   let metaFolderStamp = null
+  let metaFolderRacy = true
+  let hasRacyMeta = false
   let hasUnresolvedLane = false
   let forgottenFloorMtimeMs = -1
   let primed = false
@@ -338,14 +340,16 @@ export function createCodexSessionsReader(options = {}) {
       return skippedIds
     }
     const stamp = folderStamp(runsFolder)
+    const relist = stamp === null || stamp !== metaFolderStamp || metaFolderRacy
     const hasPendingCodexLog = [...metaFiles.values()].some((entry) => entry.isCodex && !entry.ended && !entry.logThreadId && (!entry.sessionId || entry.logMtimeMs !== null))
-    if (stamp === metaFolderStamp && !hasPendingCodexLog && !hasUnresolvedLane) return skippedIds
+    if (!relist && !hasPendingCodexLog && !hasUnresolvedLane && !hasRacyMeta) return skippedIds
     const records = recordsCache ? recordsCache.read() : new Map()
-    const metaNames = stamp === metaFolderStamp ? [...metaFiles.keys()] : listMetaNames()
+    const metaNames = relist ? listMetaNames() : [...metaFiles.keys()]
     const skipped = new Set()
     const seen = new Set(metaNames)
     const activeLocks = new Set()
     let unresolved = false
+    let racyMeta = false
     for (const name of metaNames) {
       const path = join(runsFolder, name)
       let stat
@@ -358,7 +362,7 @@ export function createCodexSessionsReader(options = {}) {
       const mtimeMs = stat.mtimeMs
       const size = stat.size
       let cached = metaFiles.get(name)
-      if (!cached || cached.mtimeMs !== mtimeMs || cached.size !== size) {
+      if (!cached || cached.mtimeMs !== mtimeMs || cached.size !== size || cached.racy) {
         try {
           const meta = JSON.parse(readFileSync(path, 'utf8'))
           const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
@@ -366,6 +370,7 @@ export function createCodexSessionsReader(options = {}) {
           const lane = typeof meta?.lane === 'string' ? meta.lane : ''
           const project = typeof meta?.project === 'string' ? meta.project : ''
           const isCodex = meta?.harness === 'codex' || (!meta?.harness && lane.startsWith('codex'))
+          const keepLog = Boolean(cached && cached.mtimeMs === mtimeMs && cached.size === size && cached.isCodex === isCodex)
           cached = {
             mtimeMs,
             size,
@@ -374,10 +379,11 @@ export function createCodexSessionsReader(options = {}) {
             lane,
             project,
             isCodex,
-            logThreadId: '',
-            logMtimeMs: null,
-            logSize: null,
-            ended: false,
+            logThreadId: keepLog ? cached.logThreadId : '',
+            logMtimeMs: keepLog ? cached.logMtimeMs : null,
+            logSize: keepLog ? cached.logSize : null,
+            ended: keepLog ? cached.ended : false,
+            racy: isRacyStamp(mtimeMs),
           }
           metaFiles.set(name, cached)
         } catch {
@@ -385,6 +391,7 @@ export function createCodexSessionsReader(options = {}) {
           continue
         }
       }
+      if (cached.racy) racyMeta = true
       const logName = name.replace(/\.meta\.json$/, '.log')
       const ended = records.has(pathKey(join(runsFolder, logName)))
       if (cached.isCodex && !cached.logThreadId && !cached.ended) {
@@ -407,7 +414,11 @@ export function createCodexSessionsReader(options = {}) {
     for (const lockPath of lockVerdicts.keys()) {
       if (!activeLocks.has(lockPath)) lockVerdicts.delete(lockPath)
     }
-    metaFolderStamp = stamp
+    if (relist) {
+      metaFolderStamp = stamp
+      metaFolderRacy = isRacyStamp(stamp)
+    }
+    hasRacyMeta = racyMeta
     hasUnresolvedLane = unresolved
     skippedIds = skipped
     return skippedIds
@@ -428,11 +439,7 @@ export function createCodexSessionsReader(options = {}) {
       dirCache.delete(dir)
       return []
     }
-    let racy = true
-    try {
-      racy = Date.now() - Number(BigInt(stamp) / 1000000n) < RACY_LISTING_MS
-    } catch {}
-    dirCache.set(dir, { stamp, entries, racy })
+    dirCache.set(dir, { stamp, entries, racy: isRacyStamp(stamp) })
     return entries
   }
 
@@ -1320,6 +1327,8 @@ export function createCodexSessionsReader(options = {}) {
     verifiedSessionIds.clear()
     skippedIds.clear()
     metaFolderStamp = null
+    metaFolderRacy = true
+    hasRacyMeta = false
     hasUnresolvedLane = false
     forgottenFloorMtimeMs = -1
   }

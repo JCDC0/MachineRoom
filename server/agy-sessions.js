@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { pathInside } from '../src/briefs/run.js'
 import { laneCommandsFromShell } from './lanes-source.js'
+import { isRacyStamp } from './folder-stamp.js'
 
 const READ_CHUNK = 64 * 1024
 const MAX_PARTIAL = 1024 * 1024
@@ -134,6 +135,8 @@ export function createAgySessionsReader(options = {}) {
   const metaFiles = new Map()
   let skippedIds = new Set()
   let metaFolderStamp = null
+  let metaFolderRacy = true
+  let hasRacyMeta = false
   let endNumber = 0
   let primed = false
   let stopped = false
@@ -192,10 +195,12 @@ export function createAgySessionsReader(options = {}) {
   function skippedSessions() {
     if (!runsFolder) return skippedIds
     const stamp = runsFolderStamp()
-    if (stamp === metaFolderStamp) return skippedIds
-    const metaNames = listMetaNames()
+    const relist = stamp === null || stamp !== metaFolderStamp || metaFolderRacy
+    if (!relist && !hasRacyMeta) return skippedIds
+    const metaNames = relist ? listMetaNames() : [...metaFiles.keys()]
     const skipped = new Set()
     const seen = new Set(metaNames)
+    let racyMeta = false
     for (const name of metaNames) {
       const path = join(runsFolder, name)
       let mtimeMs
@@ -206,14 +211,16 @@ export function createAgySessionsReader(options = {}) {
         continue
       }
       const cached = metaFiles.get(name)
-      if (cached && cached.mtimeMs === mtimeMs) {
+      if (cached && cached.mtimeMs === mtimeMs && !cached.racy) {
         if (cached.sessionId) skipped.add(cached.sessionId)
         continue
       }
       try {
         const meta = JSON.parse(readFileSync(path, 'utf8'))
         const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
-        metaFiles.set(name, { mtimeMs, sessionId })
+        const racy = isRacyStamp(mtimeMs)
+        if (racy) racyMeta = true
+        metaFiles.set(name, { mtimeMs, sessionId, racy })
         if (sessionId) skipped.add(sessionId)
       } catch {
         metaFiles.delete(name)
@@ -222,7 +229,11 @@ export function createAgySessionsReader(options = {}) {
     for (const name of metaFiles.keys()) {
       if (!seen.has(name)) metaFiles.delete(name)
     }
-    metaFolderStamp = stamp
+    if (relist) {
+      metaFolderStamp = stamp
+      metaFolderRacy = isRacyStamp(stamp)
+    }
+    hasRacyMeta = racyMeta
     skippedIds = skipped
     return skippedIds
   }
@@ -850,6 +861,8 @@ export function createAgySessionsReader(options = {}) {
     metaFiles.clear()
     skippedIds.clear()
     metaFolderStamp = null
+    metaFolderRacy = true
+    hasRacyMeta = false
     for (const source of homes) {
       source.highWater = null
       source.lastFullReadAt = null

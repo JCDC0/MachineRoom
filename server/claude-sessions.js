@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { pathInside } from '../src/briefs/run.js'
+import { isRacyStamp } from './folder-stamp.js'
 
 const AGENT = {
   id: 'agent-claude-session',
@@ -107,8 +108,10 @@ export function createClaudeSessionsReader(options = {}) {
   const metaFiles = new Map()
   let metaNames = null
   let metaFolderStamp = null
+  let metaFolderRacy = true
   let projectFolders = null
   let projectFoldersStamp = null
+  let projectFoldersRacy = true
   let lastEvictedCheck = 0
   let primed = false
   let stopped = false
@@ -149,7 +152,7 @@ export function createClaudeSessionsReader(options = {}) {
 
   function projectFolderNames() {
     const stamp = projectsFolderStamp()
-    if (projectFolders === null || stamp === null || stamp !== projectFoldersStamp) {
+    if (projectFolders === null || stamp === null || stamp !== projectFoldersStamp || projectFoldersRacy) {
       let entries
       try {
         entries = listProjects(projectsRoot)
@@ -165,6 +168,7 @@ export function createClaudeSessionsReader(options = {}) {
       }
       projectFolders = folders
       projectFoldersStamp = stamp
+      projectFoldersRacy = isRacyStamp(stamp)
     }
     return projectFolders
   }
@@ -173,9 +177,10 @@ export function createClaudeSessionsReader(options = {}) {
     const skipped = new Set()
     if (!runsFolder) return skipped
     const stamp = runsFolderStamp()
-    if (metaNames === null || stamp === null || stamp !== metaFolderStamp) {
+    if (metaNames === null || stamp === null || stamp !== metaFolderStamp || metaFolderRacy) {
       metaNames = listMetaNames()
       metaFolderStamp = stamp
+      metaFolderRacy = isRacyStamp(stamp)
     }
     const seen = new Set(metaNames)
     for (const name of metaNames) {
@@ -188,14 +193,14 @@ export function createClaudeSessionsReader(options = {}) {
         continue
       }
       const cached = metaFiles.get(name)
-      if (cached && cached.mtimeMs === mtimeMs) {
+      if (cached && cached.mtimeMs === mtimeMs && !cached.racy) {
         if (cached.sessionId) skipped.add(cached.sessionId)
         continue
       }
       try {
         const meta = JSON.parse(readFileSync(path, 'utf8'))
         const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
-        metaFiles.set(name, { mtimeMs, sessionId })
+        metaFiles.set(name, { mtimeMs, sessionId, racy: isRacyStamp(mtimeMs) })
         if (sessionId) skipped.add(sessionId)
       } catch {
         metaFiles.delete(name)
@@ -565,8 +570,10 @@ export function createClaudeSessionsReader(options = {}) {
     metaFiles.clear()
     metaNames = null
     metaFolderStamp = null
+    metaFolderRacy = true
     projectFolders = null
     projectFoldersStamp = null
+    projectFoldersRacy = true
   }
 
   return { agent: AGENT, agents: [AGENT], tick, stop, sessions: () => sessions, evicted: () => evicted, metaFiles: () => metaFiles }

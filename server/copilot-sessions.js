@@ -6,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { isHolderAlive, processAlive } from '../scripts/lane-lock.mjs'
 import { laneLockLog, laneLockPids, pathInside } from '../src/briefs/run.js'
 import { createRecordsCache, laneCommandsFromShell } from './lanes-source.js'
+import { isRacyStamp } from './folder-stamp.js'
 
 const READ_CHUNK = 64 * 1024
 const LOG_HEAD_BYTES = 32 * 1024
@@ -278,6 +279,8 @@ export function createCopilotSessionsReader(options = {}) {
   let verifiedSessionIds = new Set()
   let skippedIds = new Set()
   let metaFolderStamp = null
+  let metaFolderRacy = true
+  let hasRacyMeta = false
   let hasUnresolvedLane = false
   let forgottenFloorMtimeMs = -1
   let primed = false
@@ -380,14 +383,16 @@ export function createCopilotSessionsReader(options = {}) {
       return skippedIds
     }
     const stamp = folderStamp(runsFolder)
+    const relist = stamp === null || stamp !== metaFolderStamp || metaFolderRacy
     const hasPendingCopilotLog = [...metaFiles.values()].some((entry) => entry.isCopilot && !entry.ended && !entry.logSessionId && (!entry.sessionId || entry.logMtimeMs !== null))
-    if (stamp === metaFolderStamp && !hasPendingCopilotLog && !hasUnresolvedLane) return skippedIds
+    if (!relist && !hasPendingCopilotLog && !hasUnresolvedLane && !hasRacyMeta) return skippedIds
     const records = recordsCache ? recordsCache.read() : new Map()
-    const metaNames = stamp === metaFolderStamp ? [...metaFiles.keys()] : listMetaNames()
+    const metaNames = relist ? listMetaNames() : [...metaFiles.keys()]
     const skipped = new Set()
     const seen = new Set(metaNames)
     const activeLocks = new Set()
     let unresolved = false
+    let racyMeta = false
     for (const name of metaNames) {
       const path = join(runsFolder, name)
       let stat
@@ -400,7 +405,7 @@ export function createCopilotSessionsReader(options = {}) {
       const mtimeMs = stat.mtimeMs
       const size = stat.size
       let cached = metaFiles.get(name)
-      if (!cached || cached.mtimeMs !== mtimeMs || cached.size !== size) {
+      if (!cached || cached.mtimeMs !== mtimeMs || cached.size !== size || cached.racy) {
         try {
           const meta = JSON.parse(readFileSync(path, 'utf8'))
           const sessionId = typeof meta?.sessionId === 'string' && meta.sessionId !== '' ? meta.sessionId : null
@@ -408,6 +413,7 @@ export function createCopilotSessionsReader(options = {}) {
           const lane = typeof meta?.lane === 'string' ? meta.lane : ''
           const project = typeof meta?.project === 'string' ? meta.project : ''
           const isCopilot = meta?.harness === 'copilot' || (!meta?.harness && lane.startsWith('copilot'))
+          const keepLog = Boolean(cached && cached.mtimeMs === mtimeMs && cached.size === size && cached.isCopilot === isCopilot)
           cached = {
             mtimeMs,
             size,
@@ -416,10 +422,11 @@ export function createCopilotSessionsReader(options = {}) {
             lane,
             project,
             isCopilot,
-            logSessionId: '',
-            logMtimeMs: null,
-            logSize: null,
-            ended: false,
+            logSessionId: keepLog ? cached.logSessionId : '',
+            logMtimeMs: keepLog ? cached.logMtimeMs : null,
+            logSize: keepLog ? cached.logSize : null,
+            ended: keepLog ? cached.ended : false,
+            racy: isRacyStamp(mtimeMs),
           }
           metaFiles.set(name, cached)
         } catch {
@@ -427,6 +434,7 @@ export function createCopilotSessionsReader(options = {}) {
           continue
         }
       }
+      if (cached.racy) racyMeta = true
       const logName = name.replace(/\.meta\.json$/, '.log')
       const ended = records.has(pathKey(join(runsFolder, logName)))
       if (cached.isCopilot && !cached.logSessionId && !cached.ended) {
@@ -449,7 +457,11 @@ export function createCopilotSessionsReader(options = {}) {
     for (const lockPath of lockVerdicts.keys()) {
       if (!activeLocks.has(lockPath)) lockVerdicts.delete(lockPath)
     }
-    metaFolderStamp = stamp
+    if (relist) {
+      metaFolderStamp = stamp
+      metaFolderRacy = isRacyStamp(stamp)
+    }
+    hasRacyMeta = racyMeta
     hasUnresolvedLane = unresolved
     skippedIds = skipped
     return skippedIds
@@ -1231,6 +1243,8 @@ export function createCopilotSessionsReader(options = {}) {
     verifiedSessionIds.clear()
     skippedIds.clear()
     metaFolderStamp = null
+    metaFolderRacy = true
+    hasRacyMeta = false
     hasUnresolvedLane = false
     forgottenFloorMtimeMs = -1
   }

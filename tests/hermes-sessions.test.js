@@ -289,6 +289,9 @@ describe('the Hermes session reader', () => {
     const { projectRoot, runsFolder, dbPath } = setup()
     const metaPath = join(runsFolder, 'lane-1.meta.json')
     writeFileSync(metaPath, JSON.stringify({ sessionId: 'ses-lane' }))
+    const settled = new Date(Date.now() - 10000)
+    utimesSync(metaPath, settled, settled)
+    utimesSync(runsFolder, settled, settled)
     const stats = []
     const { reader, frames } = startReader({
       dbPath, projectRoot, runsFolder,

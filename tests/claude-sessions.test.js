@@ -407,6 +407,26 @@ describe('claude sessions reader', () => {
     expect(frames).toEqual([])
   })
 
+  it('skips a run whose meta file is added in the same clock tick as the runs folder was listed', () => {
+    const { projectRoot, home, runs, sessionsFolder } = setup()
+    const tick = new Date(Math.floor(Date.now() / 1000) * 1000)
+    utimesSync(runs, tick, tick)
+    const frames = []
+    const reader = makeReader({ projectRoot, home, runs, frames })
+    reader.tick()
+
+    writeFileSync(join(runs, 'claude-same-tick.meta.json'), `${JSON.stringify({ lane: 'claude', project: projectRoot, sessionId: 'sess-same-tick' })}\n`)
+    utimesSync(runs, tick, tick)
+    writeFileSync(join(sessionsFolder, 'sess-same-tick.jsonl'), jsonLines([
+      sessionLine('user', { role: 'user', content: 'A lane turn.' }, { sessionId: 'sess-same-tick' }, projectRoot),
+      sessionLine('assistant', { role: 'assistant', content: [readUse('same-tick-1', join(projectRoot, 'src', 'math.js'))] }, { sessionId: 'sess-same-tick' }, projectRoot),
+    ]))
+    reader.tick()
+
+    expect(frames).toEqual([])
+    expect(reader.sessions().get('sess-same-tick')?.skipped).toBe(true)
+  })
+
   it('caches meta file reads by mtime and forgets removed meta files', () => {
     const { projectRoot, home, runs } = setup()
     const metaPath = join(runs, 'claude-test.meta.json')
@@ -435,6 +455,8 @@ describe('claude sessions reader', () => {
   it('lists the runs folder only when its change time moves', () => {
     const { projectRoot, home, runs, sessionsFolder } = setup()
     writeFileSync(join(runs, 'claude-a.meta.json'), `${JSON.stringify({ sessionId: 'sess-a' })}\n`)
+    const settled = new Date(Date.now() - 10000)
+    utimesSync(runs, settled, settled)
     let lists = 0
     const reader = makeReader({
       projectRoot,
@@ -566,6 +588,8 @@ describe('claude sessions reader', () => {
   it('lists the project folders only when the projects folder change time moves', () => {
     const { projectRoot, home, runs } = setup()
     const projectsRoot = join(home, '.claude', 'projects')
+    const settled = new Date(Date.now() - 10000)
+    utimesSync(projectsRoot, settled, settled)
     let lists = 0
     const reader = makeReader({
       projectRoot,

@@ -462,7 +462,11 @@ describe('the Antigravity session reader, reading the summaries and the transcri
     const { projectRoot, home, dbPath, base } = setup()
     const runs = join(base, 'runs')
     mkdirSync(runs, { recursive: true })
-    writeFileSync(join(runs, 'agy-a.meta.json'), `${JSON.stringify({ sessionId: 'a6c00006' })}\n`)
+    const metaPath = join(runs, 'agy-a.meta.json')
+    writeFileSync(metaPath, `${JSON.stringify({ sessionId: 'a6c00006' })}\n`)
+    const settled = new Date(Date.now() - 10000)
+    utimesSync(metaPath, settled, settled)
+    utimesSync(runs, settled, settled)
     let lists = 0
     const stats = []
     const reader = makeReader({
