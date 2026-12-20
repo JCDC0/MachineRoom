@@ -399,6 +399,7 @@ describe('the runs route with a starter', () => {
       },
       readJsonBody: async () => ({ lane: 'opencode', task: 'Fix it.', startedBy: 'frontend', confirmed: true }),
       lanesFile: join(REPO_ROOT, 'docs', 'agents', 'lanes.json'),
+      activeLanes: { isChosen: () => true, isLaneActive: () => true, isLaneHidden: () => false },
       orchestrators: () => ({
         idForToken: () => null,
         sector: (id) => (id === 'frontend' ? { id, name: 'Frontend', lanes: ['opencode'] } : null),
@@ -672,6 +673,62 @@ describe('the runs route with a queue', () => {
       if (previous === undefined) delete process.env.TEMP
       else process.env.TEMP = previous
     }
+  })
+
+  it('refuses a run body that mixes task with briefs', async () => {
+    const project = tempDir('mr-project-dispatch-')
+    const runnerDir = tempDir('mr-project-runner-')
+    const out = join(runnerDir, 'args.json')
+    const { url } = await startBridge({ projectRoot: project, runnerPath: writeRunner(runnerDir, out) })
+    const res = await postJson(`${url}/api/control/runs`, {
+      lane: 'opencode',
+      task: 'two',
+      briefs: ['C3e'],
+      confirmed: true,
+    })
+    expect(res.status).toBe(400)
+    expect(res.body).toEqual({ error: RUN_KIND_PROBLEM })
+    expect(readArgs(out)).toBeNull()
+  })
+
+  it('reads recordsDir and saved active lanes when activeLanes and isLaneActive are omitted', async () => {
+    const base = tempDir('mr-lane-start-fallback-')
+    const project = join(base, 'project')
+    const runs = join(base, 'runs')
+    mkdirSync(project, { recursive: true })
+    mkdirSync(runs, { recursive: true })
+    const lanesFile = join(base, 'lanes.json')
+    writeFileSync(lanesFile, JSON.stringify({
+      opencode: { name: 'OpenCode', cli: { harness: 'opencode', bin: 'opencode', model: 'm' } },
+      other: { name: 'Other', cli: { harness: 'opencode', bin: 'opencode', model: 'm' } },
+    }))
+    const previousRuns = process.env.MACHINEROOM_RUNS
+    process.env.MACHINEROOM_RUNS = runs
+    let answer = null
+    const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
+      projectRoot: project,
+      briefsDir: base,
+      lanesFile,
+      runnerCommand: { file: process.execPath, args: ['-e', 'process.exit(0)'] },
+      sendJson: (_req, _res, status, body) => {
+        answer = { status, body }
+      },
+      readJsonBody: async () => ({ lane: 'opencode', task: 'Work.', allowDirty: true, confirmed: true }),
+    })
+    cleanups.push(() => {
+      api.stopAll()
+      if (previousRuns === undefined) delete process.env.MACHINEROOM_RUNS
+      else process.env.MACHINEROOM_RUNS = previousRuns
+    })
+    const post = () => api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/control/runs'))
+
+    await post()
+    expect(answer).toEqual({ status: 400, body: { error: 'Pick the lanes for this project first.' } })
+
+    writeActiveLanes(activeLanesFileFor(project, runs), ['other'])
+    await post()
+    expect(answer).toEqual({ status: 400, body: { error: 'The lane opencode is not active. Add it in Agents first.' } })
   })
 
   it('refuses a queue on a folder that is not a git checkout before it writes the queue file', async () => {

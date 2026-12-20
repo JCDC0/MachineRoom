@@ -780,6 +780,10 @@ export function createBridge(options = {}) {
     briefsDir: options.briefsDir ?? process.env.BRIEFS_DIR,
     sendJson,
   })
+  const lanesSourceOption = options.lanesSource
+  const lanesSourceOn =
+    lanesSourceOption === true || (lanesSourceOption !== null && typeof lanesSourceOption === 'object') || env.MACHINEROOM_LANES === '1'
+  const lanesSourceObject = lanesSourceOption !== null && typeof lanesSourceOption === 'object' ? lanesSourceOption : {}
   const runs = createRunsApi({
     resolveOwner,
     projectRoot,
@@ -787,7 +791,7 @@ export function createBridge(options = {}) {
     runnerCommand: options.runnerCommand,
     refreshModelDetails: (...args) => endpoints.refreshMissing(...args),
     lanesFile: options.lanesFile,
-    runsFolder: options.runsFolder ?? options.orchestratorFolder,
+    runsFolder: options.runsFolder ?? options.orchestratorFolder ?? lanesSourceObject.folder,
     sendJson: sendRunsJson,
     readJsonBody,
     orchestrators: () => orchestrators,
@@ -802,10 +806,6 @@ export function createBridge(options = {}) {
       for (const client of clients) writeSseChange(client, event)
     },
   })
-  const lanesSourceOption = options.lanesSource
-  const lanesSourceOn =
-    lanesSourceOption === true || (lanesSourceOption !== null && typeof lanesSourceOption === 'object') || env.MACHINEROOM_LANES === '1'
-  const lanesSourceObject = lanesSourceOption !== null && typeof lanesSourceOption === 'object' ? lanesSourceOption : {}
   const reviews = createReviewsApi({
     resolveOwner,
     projectRoot,
@@ -822,6 +822,7 @@ export function createBridge(options = {}) {
   const control = createControlApi({
     sendJson,
     readJsonBody,
+    runsFolder: options.runsFolder ?? options.orchestratorFolder ?? lanesSourceObject.folder,
     lanes: () => lanesSource,
   })
   const policy = createPolicyApi({

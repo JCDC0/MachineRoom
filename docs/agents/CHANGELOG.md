@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reuse the capped 50-file partial touched list in `touchedForLog`, pass the configured runs folder to `createControlApi` and include `lanesSource.folder` for `createRunsApi`, reject `task` mixed with `briefs` on `POST /api/control/runs`, and make `laneStartProblem` use `recordsDir()` and saved active lanes when helpers are omitted (P1025, review 116 findings 3 to 6).
 - Key ACP parser calls by session and tool id (keeping single-session parent ids unchanged and prefixing non-parent ids with `<session>:`) and cap retained ended AGY child conversations at 200 oldest first while keeping active and recent ended children resumable (P1023, review 118 finding 4 and review 120 finding 7).
 - Bound OpenCode message `handled` and tool `sent` caches at 200 entries (pruning timestamps below `info.since` and tracking `evictedSeq` at the current timestamp), and retire idle Hermes sessions and children past `retentionMs` (default 60 minutes) into a 200-entry `retired` map with message id and time floors so resumed sessions emit only new messages (P1022, review 117 findings 1 and 2).
 

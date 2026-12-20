@@ -24,7 +24,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-113.md` (P941) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-114.md` (P950) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-115.md` (P953) | 1 | 1 | 0 | 0 |
-| `AUDIT-2026-12-REVIEW-116.md` (P959) | 6 | 2 | 4 | 0 |
+| `AUDIT-2026-12-REVIEW-116.md` (P959) | 6 | 6 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-117.md` (P960) | 4 | 4 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-118.md` (P962) | 4 | 4 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-119.md` (P965) | 3 | 2 | 1 | 0 |
@@ -36,7 +36,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 1 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-126.md` (P989) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-127.md` (P999) | 6 | 6 | 0 | 0 |
-| Total | 148 | 131 | 17 | 0 |
+| Total | 148 | 135 | 13 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -45,7 +45,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | 1 | High | Quiet lane freezes the bridge on Windows | fixed by P795 | `server/lanes-source.js:33, 1239-1244` throttles lock checks to 30 s and moves `lastGrowth` when alive. |
 | 2 | Medium | Long tool call ends a Claude session run | fixed by P798 | `server/claude-sessions.js:18, 244, 416-417, 553` keeps open `tool_use` ids and uses a 30-minute quiet window while any are open. |
 | 3 | Medium | OpenCode replays old sessions every hour | fixed by P798 | `server/opencode-sessions.js:161, 468, 475, 507-516` preserves `resumeSince` from `time_updated + 1` when an id leaves `forgotten`. |
-| 4 | Medium | `GET /api/control/runs` rereads live logs whole | fixed by P801 | `server/runs.js:1134-1212` caches byte offset and summary for growing logs; caveat: line 1163 (`!cached.cut`) falls back to reading from 0 once a run writes 50 or more distinct files (Review 116 Low Finding 3, listed in `LIMITS.md`). |
+| 4 | Medium | `GET /api/control/runs` rereads live logs whole | fixed by P801 and P1025 | `server/runs.js:1134-1221` caches byte offset and summary for growing logs; P1025 returns the cached 50-entry partial list when `same && cached.cut && info.size >= cached.size && info.mtimeMs >= cached.mtimeMs`. |
 | 5 | Medium | AGY holds outside conversations in memory | fixed by P798 | `server/agy-sessions.js:14, 16, 493-496, 559-598, 839` caps held `content` at 2,000 chars and marks a root `outside` after 20 paths with no majority, clearing `held`. |
 | 6 | Medium | Bad keys or labels file is wiped on next write | fixed by P801 | `server/family.js:82-97, 287-306, 363-369, 809-813, 893-902` strips a leading BOM and uses strict reads before writes; caveat: valid non-object JSON such as `[]` or `null` in labels still reads as `{}`. |
 | 7 | Low | Scans rerun git and meta reads forever | fixed by P795 and P1017 | `server/lanes-source.js:630-638, 843-853, 971-973`. P795 cached timeout nulls for 60 s and pruned deleted logs from `waitingMeta`. P1017 returns `false` from `inRoomRepo` when `checkoutOf` returns `false`, so a non-git `meta.project` settles after one scan without rereading meta or retrying git, while timeouts still return `null` and retry after 60 s. |
@@ -251,10 +251,10 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | ---: | --- | --- | --- | --- |
 | M1 | Medium | Live `running[i].task` and `running[i].lastLines` unmasked | fixed by P961 | `server/runs.js:1273, 1279, 1375-1379, 1644` masks `taskLabel` and `lastLines` via `maskRunText`, which runs `maskKeys`, ticket masking and `maskProfilePaths`. |
 | M2 | Medium | `GET /api/control/runs/conversation` searches all projects | fixed by P961 | `server/runs.js:2621` filters with `await roomRecords(readAllRunRecords(recordsPath()))`. |
-| L3 | Low | `touchedForLog` re-reads from byte 0 after 50 written files | open | `server/runs.js:1164` sets `const grow = same && !cached.cut && ...`, so once `cached.cut` is true every poll with changed size or mtime resets `offset` to 0 and re-summarizes the log (listed in `LIMITS.md:32`). |
-| L4 | Low | `createControlApi` reads `defaultRunsFolder()` instead of configured runs folder | open | `server/control.js:175, 188-194` accepts no `runsFolder` option and calls `readLaneCosts({ agents })`; `server/index.js:822-826` passes none and line `789` omits `lanesSourceObject.folder` when building `createRunsApi` (listed in `LIMITS.md:32`). |
-| L5 | Low | `POST /api/control/runs` ignores `task` when sent alongside `briefs` | open | `server/runs.js:2765-2769` only rejects `hasTasks && (body.task !== undefined || body.briefs !== undefined)`, so `task` plus `briefs` without `tasks` starts a brief run and drops `task` (listed in `LIMITS.md:32`). |
-| L6 | Low | `laneStartProblem` defaults `laneActive` to `true` and skips `recordsDir()` | open | `server/runs.js:1004-1020` reads raw `runsFolder` at lines `1006, 1012` instead of `recordsDir()` and defaults `laneActive = true` at line `1019` when `isLaneActive` and `activeHelper.isLaneActive` are omitted (listed in `LIMITS.md:32`). |
+| L3 | Low | `touchedForLog` re-reads from byte 0 after 50 written files | fixed by P1025 | `server/runs.js:1166-1169` returns the cached 50-entry partial list and updates `size` and `mtimeMs` when `same && cached.cut && info.size >= cached.size && info.mtimeMs >= cached.mtimeMs`, resetting to byte 0 on shrink or replacement. |
+| L4 | Low | `createControlApi` reads `defaultRunsFolder()` instead of configured runs folder | fixed by P1025 | `server/control.js:176-198` accepts `runsFolder` (falling back to `defaultRunsFolder()` when omitted) and passes `runs.jsonl` in that folder to `readLaneCosts`; `server/index.js:783-832` passes `options.runsFolder ?? options.orchestratorFolder ?? lanesSourceObject.folder` to both `createRunsApi` and `createControlApi`. |
+| L5 | Low | `POST /api/control/runs` ignores `task` when sent alongside `briefs` | fixed by P1025 | `server/runs.js:2774-2781` rejects `body.task !== undefined && body.briefs !== undefined` with `RUN_KIND_PROBLEM`, matching `tasks`. |
+| L6 | Low | `laneStartProblem` defaults `laneActive` to `true` and skips `recordsDir()` | fixed by P1025 | `server/runs.js:1004-1026` uses `recordsDir()`, reads `readActiveLanesChoice` when `isChosen` or `isLaneActive` is omitted, and requires `saved !== null && saved.includes(lane)` like `laneStatesFor`. |
 
 ## `AUDIT-2026-12-REVIEW-117.md` (P960)
 
@@ -348,7 +348,7 @@ Note: Review 126's unnumbered "Known gaps left for P988" section was merged in P
 
 ## Open findings
 
-No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 17 findings remain open (2 Medium including 1 by design, 15 Low).
+No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 13 findings remain open (2 Medium including 1 by design, 11 Low).
 
 ### Medium
 
@@ -364,14 +364,10 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 7. **Review 109 #4 (Low, Medium in review):** Primary stop can miss a backup that starts while the stop command runs (`server/runs.js:1865-1866`, `scripts/run-lane.mjs:486-492`). `sharedBackupForStop` runs before `runStopCommand`, and `stopLane` reports only the target lane's lock.
 8. **Review 109 #5 (Low, Medium in review):** Reply disappears if continuation fails over before its harness reads it (`scripts/run-lane.mjs:2321, 2325`). Failover clears `continueFrom: ''` and rebuilds the prompt without `interruptText`.
 9. **Review 110 #3 (Low):** Later stopped queue task inherits an earlier task's continuation link (`server/runs.js:1430-1432, 1450-1451`). `recordRefusal` still reads dispatch-wide `item.continueFrom` and `item.interruptedBy`.
-10. **Review 116 #3 (Low):** `touchedForLog` re-reads from byte 0 after 50 written files (`server/runs.js:1164`). `grow` requires `!cached.cut`, so polls after the cap reset `offset` to 0 and re-summarize the log.
-11. **Review 116 #4 (Low):** `createControlApi` reads `defaultRunsFolder()` instead of the configured runs folder (`server/control.js:175, 188-194`, `server/index.js:789, 822-826, 872`). `createControlApi` takes no `runsFolder` option and `createRunsApi` omits `lanesSourceObject.folder`.
-12. **Review 116 #5 (Low):** `POST /api/control/runs` ignores `task` when sent alongside `briefs` (`server/runs.js:2765-2769`). Validation rejects `tasks` mixed with `task` or `briefs`, but not `task` mixed with `briefs`.
-13. **Review 116 #6 (Low):** `laneStartProblem` defaults `laneActive` to `true` and skips `recordsDir()` (`server/runs.js:1004-1020`). Direct callers omitting `isLaneActive` read raw `runsFolder` and default the lane active.
-14. **Review 119 #3 (Low):** Later replies in a cut batch drop to a bare mark (`scripts/mr-agent.mjs:1486-1510`). `boundNewInbox` gives the first overflowing reply the longest tail that fits, leaving later replies at `sender: [start cut]`.
-15. **Review 120 #6 (Low):** Touched files outside the tree can accumulate without a bound (`src/model/state.js:171-181`). `ensureFile` inserts every unknown touched file and its ancestor directories with no cap or pruning.
-16. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
-17. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
+10. **Review 119 #3 (Low):** Later replies in a cut batch drop to a bare mark (`scripts/mr-agent.mjs:1486-1510`). `boundNewInbox` gives the first overflowing reply the longest tail that fits, leaving later replies at `sender: [start cut]`.
+11. **Review 120 #6 (Low):** Touched files outside the tree can accumulate without a bound (`src/model/state.js:171-181`). `ensureFile` inserts every unknown touched file and its ancestor directories with no cap or pruning.
+12. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
+13. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
 
 ## Not verified
 

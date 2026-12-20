@@ -359,7 +359,7 @@ describe('live touched files in GET /api/control/runs', () => {
     expect(answer.body.running[0].touched).toHaveLength(50)
     expect(answer.body.running[0].touchedPartial).toBe(true)
 
-    appendFileSync(join(runs, 'opencode-cap.log'), opencodeWriteLine('src/extra.js', 'w-extra'))
+    writeFileSync(join(runs, 'opencode-cap.log'), opencodeWriteLine('src/extra.js', 'w-extra'))
     await api.handle({ method: 'GET', headers: {} }, {}, new URL('http://127.0.0.1/api/control/runs'))
     const masked = answer.body.running[0].touched
     expect(masked.join('\n')).not.toContain(secretKey)

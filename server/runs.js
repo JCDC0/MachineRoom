@@ -1001,24 +1001,27 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     if (lane === 'orchestrator') {
       return { status: 400, error: 'The orchestrator lane runs from the room, not as a lane run.' }
     }
+    const folder = recordsDir()
     const activeHelper = typeof activeLanes === 'function' ? activeLanes() : activeLanes
     const isHidden = activeHelper && typeof activeHelper.isLaneHidden === 'function'
       ? activeHelper.isLaneHidden(lane)
-      : runsFolder && projectRoot
-        ? readHiddenLanes(projectLanesFileFor(projectRoot, runsFolder)).includes(lane)
+      : folder && projectRoot
+        ? readHiddenLanes(projectLanesFileFor(projectRoot, folder)).includes(lane)
         : false
     if (isHidden) return { status: 400, error: hiddenLaneProblem(lane) }
+    const needsSavedChoice =
+      !(activeHelper && typeof activeHelper.isChosen === 'function') ||
+      !(typeof isLaneActive === 'function' || (activeHelper && typeof activeHelper.isLaneActive === 'function'))
+    const saved = needsSavedChoice && folder ? readActiveLanesChoice(activeLanesFileFor(projectRoot, folder)) : null
     const chosen = activeHelper && typeof activeHelper.isChosen === 'function'
       ? activeHelper.isChosen()
-      : runsFolder
-        ? readActiveLanesChoice(activeLanesFileFor(projectRoot, runsFolder)) !== null
-        : true
+      : saved !== null
     if (!chosen) return { status: 400, error: 'Pick the lanes for this project first.' }
     const laneActive = typeof isLaneActive === 'function'
       ? isLaneActive(lane)
       : activeHelper && typeof activeHelper.isLaneActive === 'function'
         ? activeHelper.isLaneActive(lane)
-        : true
+        : saved !== null && saved.includes(lane)
     if (!laneActive) return { status: 400, error: `The lane ${lane} is not active. Add it in Agents first.` }
     return null
   }
@@ -1159,6 +1162,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     const same = cached && cached.harness === harness && cached.worktree === worktree && cached.ino === (info.ino ?? null)
     if (same && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
       return cached.partial ? Object.assign([...cached.touched], { partial: true }) : [...cached.touched]
+    }
+    if (same && cached.cut && info.size >= cached.size && info.mtimeMs >= cached.mtimeMs) {
+      touchedCache.set(resolvedLog, { ...cached, size: info.size, mtimeMs: info.mtimeMs })
+      return Object.assign([...cached.touched], { partial: true })
     }
     const grow = same && !cached.cut && info.size >= cached.offset && info.mtimeMs >= cached.mtimeMs
     const offset = grow ? cached.offset : 0
@@ -2768,7 +2775,10 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     }
 
     const hasTasks = body.tasks !== undefined
-    if (hasTasks && (body.task !== undefined || body.briefs !== undefined)) {
+    if (
+      (hasTasks && (body.task !== undefined || body.briefs !== undefined)) ||
+      (body.task !== undefined && body.briefs !== undefined)
+    ) {
       sendJson(req, res, 400, { error: RUN_KIND_PROBLEM })
       return true
     }
