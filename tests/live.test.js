@@ -6,7 +6,7 @@ import { makeTree } from '../src/model/paths.js'
 import { laneStarterTop } from '../src/model/laneStarter.js'
 import { RUN_IDLE_MS, SEEN_LIMIT, buildActivities, createPipeline } from '../src/model/pipeline.js'
 import { createPlayer } from '../src/model/player.js'
-import { SESSION_LIMIT, apply, createState } from '../src/model/state.js'
+import { SESSION_LIMIT, UNTRACKED_FILE_LIMIT, apply, createState } from '../src/model/state.js'
 import { agentStateWord } from '../src/ui/inspector.js'
 import { loadRecording } from './helpers.js'
 
@@ -1152,12 +1152,65 @@ describe('live player', () => {
 
   it('keeps a touched file once the bridge reports it in the tree', () => {
     const player = createLivePlayer({ tree: empty, agents: recording.agents })
-    player.state.untrackedFiles.add('a/b.js')
-    player.state.untrackedDirs.add('a')
-    player.state.files.set('a/b.js', { path: 'a/b.js', exists: true, reads: 0, writes: 1, failed: false, yellow: false })
+    player.push([{ type: 'run.start', agent: 'claude', runId: 'r1', time: 1 }])
+    player.push([
+      {
+        type: 'tool.start',
+        agent: 'claude',
+        runId: 'r1',
+        id: 't1',
+        label: 'read a/b.js',
+        touches: [{ kind: 'file', path: 'a/b.js', mode: 'read' }],
+        time: 2,
+      },
+    ])
+    expect(player.state.untrackedFiles.has('a/b.js')).toBe(true)
+    expect(player.state.untrackedDirs.has('a')).toBe(true)
+    expect(player.state.files.get('a/b.js').exists).toBe(false)
+    expect(player.state.missingFiles).toBe(1)
+    const versionBefore = player.state.fileVersion
     player.addFiles(['a/b.js'])
     expect(player.state.untrackedFiles.has('a/b.js')).toBe(false)
     expect(player.state.untrackedDirs.has('a')).toBe(false)
+    expect(player.state.files.get('a/b.js').exists).toBe(true)
+    expect(player.state.missingFiles).toBe(0)
+    expect(player.state.fileVersion).toBe(versionBefore + 1)
+  })
+
+  it('keeps a folder when the bridge adds a tree file beside an untracked one', () => {
+    const player = createLivePlayer({ tree: empty, agents: recording.agents })
+    player.push([{ type: 'run.start', agent: 'claude', runId: 'r1', time: 1 }])
+    player.push([
+      {
+        type: 'tool.start',
+        agent: 'claude',
+        runId: 'r1',
+        id: 't1',
+        label: 'read shared-dir/temp.js',
+        touches: [{ kind: 'file', path: 'shared-dir/temp.js', mode: 'read' }],
+        time: 2,
+      },
+      { type: 'tool.end', agent: 'claude', runId: 'r1', id: 't1', ok: true, time: 3 },
+    ])
+    player.addFiles(['shared-dir/real.js'])
+    expect(player.state.untrackedDirs.has('shared-dir')).toBe(false)
+    for (let i = 0; i < UNTRACKED_FILE_LIMIT + 5; i += 1) {
+      player.push([
+        {
+          type: 'tool.start',
+          agent: 'claude',
+          runId: 'r1',
+          id: `u${i}`,
+          label: `read gen/f${i}.js`,
+          touches: [{ kind: 'file', path: `gen/f${i}.js`, mode: 'read' }],
+          time: 10 + i * 2,
+        },
+        { type: 'tool.end', agent: 'claude', runId: 'r1', id: `u${i}`, ok: true, time: 11 + i * 2 },
+      ])
+    }
+    expect(player.state.files.has('shared-dir/temp.js')).toBe(false)
+    expect(player.state.files.has('shared-dir/real.js')).toBe(true)
+    expect(player.state.dirs.has('shared-dir')).toBe(true)
   })
 
   it('drops a removed file and the folder it emptied, but not the root', () => {
