@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Check all 61 findings from the four December 2026 deep audits against `main` in `docs/agents/OPEN-FINDINGS-2026-12.md`: 60 fixed, 1 Low open (P1016).
 - Folder cards say `1 item` and `1 folder`, not `1 items` and `1 folders`.
 - Test Retry recovery and repeated failure for Subagents, Direct API and the team builder, and update `readError` instead of `actionError` when a team builder retry fails (P1015).
 
