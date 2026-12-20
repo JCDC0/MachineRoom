@@ -209,10 +209,10 @@ function ViewControls({ onOverview, onToggleIdle, idleForced = false }) {
         type="button"
         className="transport-center mono"
         onClick={onOverview}
-        aria-label="Center camera"
-        title="Center camera"
+        aria-label="Overview"
+        title="Overview"
       >
-        Center
+        Overview
       </button>
       <button
         type="button"
@@ -343,7 +343,7 @@ export default function Transport({
               ))}
               {mainWorking || mainWaiting ? (
                 <button key="orchestrator" type="button" className="transport-agent mono" onClick={() => { setListOpen(false); openOrchestratorChat('orchestrator') }}>
-                  <span>Orchestrator</span><span className={`transport-agent-state is-${mainWaiting ? 'waiting' : 'working'}`}>{mainWaiting ? 'waiting for you' : 'working'}</span><span></span><span></span>
+                  <span>Main</span><span className={`transport-agent-state is-${mainWaiting ? 'waiting' : 'working'}`}>{mainWaiting ? 'waiting for you' : 'working'}</span><span></span><span></span>
                 </button>
               ) : null}
               {visibleChips.map((chip) => (
@@ -384,7 +384,7 @@ export default function Transport({
 
   return (
     <div className="transport">
-      <button type="button" onClick={onToggle} aria-label={playing ? 'Pause replay' : 'Play replay'}>
+      <button type="button" onClick={onToggle} aria-label={playing ? 'Pause replay' : finished ? 'Replay' : 'Play replay'}>
         {playing ? 'Pause' : finished ? 'Replay' : 'Play'}
       </button>
       <div className="scrubber">

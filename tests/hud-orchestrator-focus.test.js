@@ -58,11 +58,7 @@ function makeClient() {
 }
 
 function orchestratorButton(container) {
-  return (
-    container
-      .querySelectorAll('.hud-action')
-      .find((button) => button.textContent.includes('Chat')) ?? null
-  )
+  return container.querySelector('.hud-action.is-orchestrator') ?? null
 }
 
 function toMenu(container) {
@@ -324,7 +320,7 @@ describe('chat recipients and colours', () => {
         lanes: async () => ({ lanes: LANES, chosen: true }),
         sendOrchestrator: async (text, options) => sent.push({ text, options }),
       })
-      if (width < 900) await click(root, buttonWithText(container, 'Sessions'))
+      if (width < 900) await click(root, buttonWithText(container, 'Projects & Chat'))
       const row = container.querySelector('[title="Open conversation with OpenCode"]')
       expect(row).not.toBeNull()
       await click(root, row)

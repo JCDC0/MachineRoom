@@ -10,7 +10,7 @@ import { hasWaitingApproval, orchestratorAnswerList } from './transportOrchestra
 export const DOCK_LOG_LIMIT = 12
 const NOT_REPORTED = 'not reported'
 const NONE = 'none'
-const EMPTY_PROMPT = 'Pick an agent on the left to see what it is doing.'
+const EMPTY_PROMPT = 'Pick an agent in the room or Agents tab to see what it is doing.'
 
 const STATUS_WORDS = {
   active: 'idle',

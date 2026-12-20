@@ -82,7 +82,7 @@ describe('the lane pill list', () => {
       },
     ])
     expect(more).toBe(0)
-    expect(lanePillTitle(pills[0])).toBe('Frontend · U120 · working · 12 min')
+    expect(lanePillTitle(pills[0])).toBe('Frontend · working · U120 · 12 min')
   })
 
   it('names a queued run and keeps the yellow dot', () => {
@@ -281,7 +281,7 @@ describe('the lane pill list', () => {
       now: NOW,
     })
     expect(pills[0].minutes).toBeNull()
-    expect(lanePillTitle(pills[0])).toBe('OpenCode · U120 · working')
+    expect(lanePillTitle(pills[0])).toBe('OpenCode · working · U120')
   })
 })
 
@@ -298,9 +298,9 @@ describe('the footer list position and age', () => {
       record('agy', '2026-11-01T00:00:00Z', 1, { finishedAt: NOW - 2 * 86400000 }),
     ] }
     const { pills } = lanePills({ agents: AGENTS, records, now: NOW, includeIdle: true })
-    expect(pills.map((pill) => [pill.state, ageText(pill.minutes)])).toEqual([['failed', '2 d'], ['failed', '5 min'], ['finished', '3 h']])
+    expect(pills.map((pill) => [pill.state, ageText(pill.minutes)])).toEqual([['failed', '2 d ago'], ['failed', '5 min ago'], ['finished', '3 h ago']])
     expect(ageText(null)).toBe('')
-    expect(lanePillTitle(pills[1])).toContain('5 min')
+    expect(lanePillTitle(pills[1])).toContain('5 min ago')
   })
 })
 

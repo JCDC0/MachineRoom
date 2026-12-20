@@ -495,7 +495,7 @@ describe('The folded menu entry', () => {
           speeds: [1, 2, 4],
         })
       )
-      expect(html).toContain('Sessions')
+      expect(html).toContain('Projects &amp; Chat')
       expect(html).toContain('aria-controls="mr-side-overlay"')
     } finally {
       if (savedWindow === undefined) delete globalThis.window

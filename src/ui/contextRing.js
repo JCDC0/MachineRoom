@@ -36,7 +36,7 @@ export function contextPercent(share) {
 
 export function contextLabel(tokens, window) {
   const share = contextShare(tokens, window)
-  return share === null ? (numberOrNull(tokens) !== null && tokens >= 0 ? `${formatCount(tokens)} tokens` : 'context not reported') : `${contextPercent(share)}%`
+  return share === null ? (numberOrNull(tokens) !== null && tokens >= 0 ? `${formatCount(tokens)} tokens` : 'Context not reported') : `${contextPercent(share)}%`
 }
 
 export function contextTitle(tokens, window) {

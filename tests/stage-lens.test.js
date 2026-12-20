@@ -133,7 +133,7 @@ describe('Stage lens labels', () => {
 
     expect(badge).toBeGreaterThan(transport)
     expect(center).toBeGreaterThan(badge)
-    expect(html).toContain('>Center<')
+    expect(html).toContain('>Overview<')
     expect(html).not.toContain('Live feed')
     expect(html).toContain('>connecting</span>')
     expect(html).not.toContain('class="stage-badge"')

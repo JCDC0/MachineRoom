@@ -747,7 +747,7 @@ describe('tour steps, selector lookup and card placement', () => {
       await act(async () => {
         root.render(createElement(Hud, { snapshot: SNAPSHOT, speeds: [1], helpOpen: true }))
       })
-      expect(container.textContent).toContain('Keyboard Shortcuts')
+      expect(container.textContent).toContain('Help and shortcuts')
       expect(container.textContent).not.toContain('1 / 1')
       const guideButton = buttonWithText(container, 'Guide')
       expect(guideButton).not.toBeNull()

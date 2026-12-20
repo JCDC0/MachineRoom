@@ -80,7 +80,7 @@ describe('action badges', () => {
       expect(control.tagName).toBe('BUTTON')
       expect(control.textContent).toContain('Work')
       expect(control.getAttribute('title')).toBe(
-        'Work: start runs, follow tasks, see cost, the team and merge finished branches'
+        'Work: start, tasks, cost, team and merge'
       )
       expect(control.getAttribute('aria-label')).toBe('Work, 1 lane branch with commits ahead')
       expect(badge.tagName).toBe('BUTTON')
@@ -101,7 +101,7 @@ describe('action badges', () => {
       const badge = orchestrator.querySelector('.hud-action-badge')
       expect(badge).not.toBeNull()
       expect(badge.textContent).toBe('2')
-      expect(orchestrator.getAttribute('aria-label')).toBe('Chat, 2 items need the owner')
+      expect(orchestrator.getAttribute('aria-label')).toBe('Chat, 2 items need you')
     })
   })
 
@@ -129,7 +129,7 @@ describe('action badges', () => {
       expect(container.querySelector('.hud-action-slot').querySelector('.hud-action-badge')).toBeNull()
       const control = container.querySelector('.hud-action.is-control')
       expect(control.getAttribute('title')).toBe(
-        'Work: start runs, follow tasks, see cost, the team and merge finished branches'
+        'Work: start, tasks, cost, team and merge'
       )
       expect(control.getAttribute('aria-label')).toBe('Work: start, tasks, cost, team and merge')
     })

@@ -31,7 +31,7 @@ export function contextLine(context) {
   if (!isObject(contextUse)) return ''
   const window = typeof contextUse.window === 'number' ? contextUse.window : null
   const tokens = typeof contextUse.tokens === 'number' ? contextUse.tokens : null
-  if (tokens === null || tokens < 0) return 'Context size not reported'
+  if (tokens === null || tokens < 0) return 'Context not reported'
   return `Context size ${formatCount(tokens)}${window !== null && window > 0 ? ` / ${formatCount(window)}` : ''}`
 }
 

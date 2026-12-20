@@ -298,7 +298,7 @@ describe('agentContext', () => {
     expect(result.empty).toBe(true)
     expect(result.key).toBe('')
     expect(result.name).toBe('')
-    expect(result.message).toBe('Pick an agent on the left to see what it is doing.')
+    expect(result.message).toBe('Pick an agent in the room or Agents tab to see what it is doing.')
   })
 
   it('the orchestrator with context data', () => {
@@ -683,7 +683,7 @@ describe('AgentDock', () => {
       })
     )
 
-    expect(html).toContain('Pick an agent on the left to see what it is doing.')
+    expect(html).toContain('Pick an agent in the room or Agents tab to see what it is doing.')
     expect(html).not.toContain('Orchestrator')
     expect(html).not.toContain('not reported')
     expect(html).not.toContain('Focus')
@@ -817,7 +817,7 @@ describe('Hud dock', () => {
 
     expect(html).toContain('$42.42')
     expect(html).not.toContain('Orchestrator')
-    expect(html).not.toContain('Pick an agent on the left')
+    expect(html).not.toContain('Pick an agent in the room')
   })
 })
 

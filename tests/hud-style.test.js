@@ -141,7 +141,7 @@ describe('HUD concept style structure', () => {
     expect(html).not.toContain('type="range"')
     expect(html).toContain('Compacts at 140000 of 200000 tokens')
     expect(html).toContain('>Compact now</button>')
-    expect(html).toContain('Compacting is not available from this bridge.')
+    expect(html).toContain('Compacting needs a live bridge. Connect to a live project and try again.')
   })
 
   it('shows the lower half in place of the strip and dock at 900 pixels wide', () => {

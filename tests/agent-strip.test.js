@@ -663,7 +663,7 @@ describe('the context line', () => {
     expect(contextLine({})).toBe('')
     expect(contextLine(null)).toBe('')
     expect(contextLine({ context: { tokens: null, window: 200000 } })).toBe(
-      'Context size not reported'
+      'Context not reported'
     )
     expect(contextLine({ context: { tokens: 20, window: 0 } })).toBe('Context size 20')
   })

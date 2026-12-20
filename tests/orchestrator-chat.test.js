@@ -2362,10 +2362,10 @@ describe('Hud and Waiting with an orchestrator', () => {
     expect(html).toContain('aria-controls="hud-orchestrator-chat"')
     expect(html).toContain('>Chat</span>')
     expect(html).toContain('aria-pressed="false"')
-    expect(html).toContain('Open the chat')
-    expect(html).toContain('Toggle Work: start, tasks, cost, team and merge')
-    expect(html).toContain('Toggle the event log')
-    expect(html).toContain('Toggle this help')
+    expect(html).toContain('Open chat or Assistant')
+    expect(html).toContain('Show or hide the Work drawer')
+    expect(html).toContain('Show or hide the event log')
+    expect(html).toContain('Show or hide this help')
     expect(html).not.toContain('Open assistant terminal')
   })
 
@@ -2422,7 +2422,7 @@ describe('Hud and Waiting with an orchestrator', () => {
     )
     expect(html).toContain('class="mr-assistant"')
     expect(html).not.toContain('aria-controls="hud-orchestrator-chat"')
-    expect(html).toContain('Open the chat')
+    expect(html).toContain('Open chat or Assistant')
   })
 
   it('hides the assistant terminal while the orchestrator chat is on', () => {
