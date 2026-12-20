@@ -388,7 +388,7 @@ export default function Assistant({
       const fallbackEntry = {
         id: `entry-${nextEntryId++}`,
         kind: 'unknown',
-        say: result.say ?? 'Unknown command.',
+        say: result.say ?? 'Unknown command. Type "help" for examples.',
       }
       setEntries((prev) => appendEntries(prev, commandEntry, fallbackEntry))
     }
@@ -510,7 +510,7 @@ export default function Assistant({
       id="hud-assistant-terminal"
       className="mr-assistant"
       style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-      aria-label="Assistant terminal"
+      aria-label="Assistant"
     >
       <header className="mr-assistant-title hud-header-strip" onPointerDown={handlePointerDown}>
         <span className="mr-assistant-title-text">Assistant</span>
@@ -650,7 +650,7 @@ export default function Assistant({
           aria-label="Assistant input"
         />
         <button type="submit" className="mr-assistant-exec mono">
-          EXEC
+          Run
         </button>
       </form>
     </aside>

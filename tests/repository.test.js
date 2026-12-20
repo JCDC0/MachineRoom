@@ -147,7 +147,7 @@ describe('the visible branch list', () => {
   }
 
   it('shows the fold button text with the whole count', () => {
-    expect(showAllBranchesLabel(199)).toBe('Show all 199 branches')
+    expect(showAllBranchesLabel(199)).toBe('Show all (199)')
   })
 
   it('shows the current branch first and twenty others until asked for all', () => {
@@ -160,7 +160,7 @@ describe('the visible branch list', () => {
       'branch-00120',
       ...Array.from({ length: 20 }, (_, index) => `branch-${String(index).padStart(5, '0')}`),
     ])
-    expect(folded.more).toBe('Show all 199 branches')
+    expect(folded.more).toBe('Show all (199)')
     expect(folded.line).toBe('Showing 21 of 199 branches.')
   })
 
@@ -168,7 +168,7 @@ describe('the visible branch list', () => {
     const rows = branchRows(gitState({ branches: manyBranches(50, -1) }))
     const folded = visibleBranches(rows, '')
     expect(folded.rows).toHaveLength(BRANCH_FOLD_LIMIT)
-    expect(folded.more).toBe('Show all 50 branches')
+    expect(folded.more).toBe('Show all (50)')
   })
 
   it('shows the whole list up to the cap when asked for all', () => {
@@ -192,7 +192,7 @@ describe('the visible branch list', () => {
     const rows = branchRows(gitState({ branches: manyBranches(30) }))
     const folded = visibleBranches(rows, '')
     expect(folded.rows).toHaveLength(BRANCH_FOLD_LIMIT + 1)
-    expect(folded.more).toBe('Show all 30 branches')
+    expect(folded.more).toBe('Show all (30)')
   })
 
   it('shows no fold button for a list of twenty branches or fewer', () => {

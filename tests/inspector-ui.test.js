@@ -568,7 +568,7 @@ describe('the inspector panel', () => {
       })
 
       expect(reads).toBe(1)
-      expect(container.querySelector('.mr-inspector-title').textContent).toBe('Source control')
+      expect(container.querySelector('.mr-inspector-title').textContent).toBe('Repository')
       expect(container.textContent).toContain('Branch')
       expect(container.textContent).toContain('main')
       expect(container.textContent).toContain('Changes 3')
@@ -606,7 +606,7 @@ describe('the inspector panel', () => {
         client: plain,
         lanes: [],
       })
-      expect(container.textContent).toContain('This folder is not a git repository.')
+      expect(container.textContent).toContain('Not a git repository. Run git init here.')
     })
 
     await withDom(async ({ container, root }) => {
@@ -617,8 +617,8 @@ describe('the inspector panel', () => {
         client: makeClient(),
         lanes: [],
       })
-      expect(container.querySelector('.mr-inspector-title').textContent).toBe('Source control')
-      expect(container.textContent).not.toContain('This folder is not a git repository.')
+      expect(container.querySelector('.mr-inspector-title').textContent).toBe('Repository')
+      expect(container.textContent).not.toContain('Not a git repository. Run git init here.')
       expect(container.textContent).not.toContain('Changes')
     })
   })
@@ -676,7 +676,7 @@ describe('the inspector panel', () => {
 
       await click(root, buttonWithText(container, 'Stop'))
       await settle(10)
-      await click(root, buttonWithText(container.querySelector('.brief-confirm-card'), 'Confirm'))
+      await click(root, buttonWithText(container.querySelector('.brief-confirm-card'), 'Stop'))
       await settle(15)
 
       expect(stopCalls).toEqual([{ lane: 'opencode', startedAt, confirmed: true }])
@@ -754,7 +754,7 @@ describe('the inspector panel', () => {
       expect(card.textContent).toContain('Task: Clean the status row.')
       expect(card.textContent).toContain(startedAt)
 
-      await click(root, buttonWithText(card, 'Confirm'))
+      await click(root, buttonWithText(card, 'Stop'))
       await settle(15)
       expect(card.querySelector('[role="alert"]').textContent).toBe('That start time does not match the running run.')
     })

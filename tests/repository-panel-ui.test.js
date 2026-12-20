@@ -462,7 +462,7 @@ describe('the Repository section', () => {
       expect(list.querySelectorAll('.mr-repo-row')).toHaveLength(21)
       expect(rowByName(container, 'branch-000').className).toContain('is-current')
 
-      await click(root, buttonWithText(container, 'Show all 200 branches'))
+      await click(root, buttonWithText(container, 'Show all (200)'))
       await settle()
       const all = container.querySelector('.mr-repo-branches')
       expect(all.querySelectorAll('.mr-repo-row')).toHaveLength(200)
@@ -491,10 +491,10 @@ describe('the Repository section', () => {
       expect(rowByName(container, 'branch-021')).toBeNull()
       expect(container.querySelector('.mr-repo-count').textContent).toBe('Showing 21 of 199 branches.')
 
-      await click(root, buttonWithText(container, 'Show all 199 branches'))
+      await click(root, buttonWithText(container, 'Show all (199)'))
       await settle()
       expect(container.querySelectorAll('.mr-repo-row')).toHaveLength(199)
-      expect(buttonWithText(container, 'Show all 199 branches')).toBeNull()
+      expect(buttonWithText(container, 'Show all (199)')).toBeNull()
       expect(container.querySelector('.mr-repo-count')).toBeNull()
     })
   })
@@ -514,7 +514,7 @@ describe('the Repository section', () => {
       await type(root, container.querySelector('.mr-repo-filter').querySelector('input'), 'branch')
       await settle()
       expect(container.querySelectorAll('.mr-repo-row')).toHaveLength(199)
-      expect(buttonWithText(container, 'Show all 199 branches')).toBeNull()
+      expect(buttonWithText(container, 'Show all (199)')).toBeNull()
       expect(container.querySelector('.mr-repo-count').textContent).toBe('Showing 199 of 199 branches.')
     })
   })
@@ -531,7 +531,7 @@ describe('the Repository section', () => {
 
     await withDom(async ({ container, root }) => {
       await mount(root, { client, live: true, project: 'C:\\work\\demo' })
-      await click(root, buttonWithText(container, 'Show all 199 branches'))
+      await click(root, buttonWithText(container, 'Show all (199)'))
       await settle()
       expect(container.querySelectorAll('.mr-repo-row')).toHaveLength(199)
 
@@ -542,7 +542,7 @@ describe('the Repository section', () => {
       await type(root, container.querySelector('.mr-repo-filter').querySelector('input'), '')
       await settle()
       expect(container.querySelectorAll('.mr-repo-row')).toHaveLength(199)
-      expect(buttonWithText(container, 'Show all 199 branches')).toBeNull()
+      expect(buttonWithText(container, 'Show all (199)')).toBeNull()
       expect(container.querySelector('.mr-repo-count')).toBeNull()
     })
   })
@@ -566,7 +566,7 @@ describe('the Repository section', () => {
       await type(root, container.querySelector('.mr-repo-filter').querySelector('input'), '')
       await settle()
       expect(container.querySelectorAll('.mr-repo-row')).toHaveLength(21)
-      expect(buttonWithText(container, 'Show all 199 branches')).not.toBeNull()
+      expect(buttonWithText(container, 'Show all (199)')).not.toBeNull()
     })
   })
 
@@ -588,7 +588,7 @@ describe('the Repository section', () => {
       expect(list.querySelector('.mr-repo-name').textContent).toBe('branch-05000')
       expect(list.querySelector('.mr-repo-row').className).toContain('is-current')
 
-      await click(root, buttonWithText(container, 'Show all 10000 branches'))
+      await click(root, buttonWithText(container, 'Show all (10000)'))
       await settle()
       const all = container.querySelector('.mr-repo-branches')
       expect(all.querySelectorAll('.mr-repo-row')).toHaveLength(200)

@@ -189,7 +189,7 @@ describe('blocked result helpers', () => {
 
   it('returns say from result or a safe fallback', () => {
     expect(getBlockedSay({ say: 'Key blocked.' })).toBe('Key blocked.')
-    expect(getBlockedSay(null)).toBe('That looks like a key. I never read keys.')
+    expect(getBlockedSay(null)).toBe('That looks like a key. Keys are never read.')
   })
 
   it('masks command text only when blocked', () => {
@@ -233,7 +233,7 @@ describe('assistant and open dialogs', () => {
     await withModal(async ({ container, root, window, button }) => {
       await act(async () => root.render(createElement(Assistant, {})))
       await act(async () => window.dispatchEvent({ type: 'keydown', key: '/' }))
-      expect(container.querySelector('[aria-label="Assistant terminal"]')).toBeNull()
+      expect(container.querySelector('[aria-label="Assistant"]')).toBeNull()
       expect(button.ownerDocument.activeElement).toBe(button)
     })
   })
@@ -241,7 +241,7 @@ describe('assistant and open dialogs', () => {
   it('does not take focus from a modal dialog when it opens', async () => {
     await withModal(async ({ container, root, button }) => {
       await act(async () => root.render(createElement(Assistant, { open: true })))
-      expect(container.querySelector('[aria-label="Assistant terminal"]')).not.toBeNull()
+      expect(container.querySelector('[aria-label="Assistant"]')).not.toBeNull()
       await act(async () => { await new Promise((done) => setTimeout(done, 60)) })
       expect(button.ownerDocument.activeElement).toBe(button)
     })
