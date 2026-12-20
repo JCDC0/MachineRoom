@@ -2,7 +2,7 @@ export const BRANCH_LIST_LIMIT = 200
 export const BRANCH_FOLD_LIMIT = 20
 export const BRANCH_EMPTY_PROBLEM = 'Write a name for the new branch.'
 const BRANCH_LONG_PROBLEM = 'Keep the branch name to 200 characters.'
-export const BRANCH_NAME_PROBLEM = 'That is not a valid branch name.'
+export const BRANCH_NAME_PROBLEM = 'Branch names cannot have spaces, ".." or start with "-".'
 export const BRANCH_EXISTS_PROBLEM = 'That branch already exists.'
 export const BRANCH_FROM_PROBLEM = 'Choose the branch to start from.'
 export const DIRTY_REASON = 'Commit or stash the uncommitted changes first.'
@@ -89,7 +89,7 @@ export function branchRows(state) {
 }
 
 export function showAllBranchesLabel(total) {
-  return `Show all ${total} branches`
+  return `Show all (${total})`
 }
 
 export function visibleBranches(rows, query, limit = BRANCH_LIST_LIMIT, showAll = false) {

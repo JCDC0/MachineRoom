@@ -438,7 +438,7 @@ export function conversationMarkdown(conversation, { project = '', limit = EXPOR
     `# ${sessionTitle(source.title)}`,
     '',
     `Project: ${projectName({ path: project })}`,
-    `Started: ${exportTime(source.startedAt) || 'not recorded'}`,
+    `Started: ${exportTime(source.startedAt) || 'not reported'}`,
     `Messages: ${kept.length} (the room keeps at most ${EXPORT_MESSAGE_LIMIT} per conversation).`,
     '',
   ]

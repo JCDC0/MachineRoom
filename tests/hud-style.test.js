@@ -64,7 +64,7 @@ describe('HUD concept style structure', () => {
     expect(html).toContain('<span class="hud-index-num mono">1</span>')
   })
 
-  it('renders the assistant command bar with an outlined EXEC submit button', () => {
+  it('renders the assistant command bar with an outlined Run submit button', () => {
     const html = renderToString(
       createElement(Assistant, {
         open: true,
@@ -75,7 +75,7 @@ describe('HUD concept style structure', () => {
 
     expect(html).toContain('class="mr-assistant-title hud-header-strip"')
     expect(html).toContain('class="mr-assistant-form"')
-    expect(html).toContain('type="submit" class="mr-assistant-exec mono">EXEC</button>')
+    expect(html).toContain('type="submit" class="mr-assistant-exec mono">Run</button>')
   })
 
   it('renders outlined meter bars with percentages for budgets', () => {

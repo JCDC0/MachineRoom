@@ -65,7 +65,7 @@ function titleOf(target, lane, tree) {
   if (!target) return ''
   if (target.kind === 'agent') return lane?.name || lane?.key || target.id
   if (target.kind === 'internet') return 'INTERNET'
-  if (target.kind === 'git') return 'Source control'
+  if (target.kind === 'git') return 'Repository'
   if (target.kind === 'folder') {
     return target.id === '' ? tree?.rootName || 'Project' : basename(target.id)
   }
@@ -241,7 +241,7 @@ export default function Inspector({
       })
       .catch((failure) => {
         if (!active) return
-        setPreview({ loading: false, info: null, error: failure?.message || 'The bridge refused the preview.' })
+        setPreview({ loading: false, info: null, error: failure?.message || 'The bridge refused the preview. Check the bridge and try again.' })
       })
     return () => {
       active = false
@@ -311,7 +311,7 @@ export default function Inspector({
       } catch (failure) {
         if (!active || mine !== ticket) return
         setGit(null)
-        setGitError(failure?.message || 'The bridge refused the source control read.')
+        setGitError(failure?.message || 'The bridge refused the repository read. Check the bridge and try again.')
       }
     }
     read()
@@ -341,7 +341,7 @@ export default function Inspector({
         const answer = await client.orchestrator(id === 'orchestrator' ? undefined : id)
         if (active && mine === ticket) setChat({ chat: normalizeChat(answer), error: '' })
       } catch (failure) {
-        if (active && mine === ticket) setChat({ chat: null, error: failure?.message || 'Could not read the chat.' })
+        if (active && mine === ticket) setChat({ chat: null, error: failure?.message || 'Could not read the chat. Check the bridge and try again.' })
       }
     }
     read()
@@ -495,7 +495,7 @@ export default function Inspector({
     const reading = laneRecord.checkpoint
     const head = shortSha(reading.head)
     if (head !== '') {
-      const branch = typeof reading.branch === 'string' && reading.branch.trim() !== '' ? reading.branch.trim() : 'a detached HEAD'
+      const branch = typeof reading.branch === 'string' && reading.branch.trim() !== '' ? reading.branch.trim() : 'a detached commit'
       const count = Number.isInteger(reading.dirtyCount) && reading.dirtyCount >= 0
         ? reading.dirtyCount
         : Array.isArray(reading.dirtyFiles)
@@ -512,7 +512,7 @@ export default function Inspector({
           const unit = tracked === 1 ? 'file' : 'files'
           checkpointLine += recovery !== ''
             ? `, ${tracked} changed ${unit} kept as ${recovery}`
-            : `, ${tracked} changed ${unit} kept without a recovery ref`
+            : `, ${tracked} changed ${unit} kept without a backup ref`
         }
         if (untracked > 0) {
           const unit = untracked === 1 ? 'file' : 'files'
@@ -574,7 +574,7 @@ export default function Inspector({
       }
     } catch (failure) {
       if (!mountedRef.current) return
-      setStopError(failure?.message || 'Could not stop the run.')
+      setStopError(failure?.message || 'Could not stop the run. Check the bridge and try again.')
     } finally {
       if (mountedRef.current) setStoppingRun(false)
     }
@@ -657,7 +657,7 @@ export default function Inspector({
                         disabled={stoppingRun}
                         onClick={handleConfirmStop}
                       >
-                        {stoppingRun ? 'Stopping' : 'Confirm'}
+                        {stoppingRun ? 'Stopping' : 'Stop'}
                       </button>
                       <button
                         type="button"
@@ -682,7 +682,7 @@ export default function Inspector({
             )}
 
             <h3 className="mr-inspector-subtitle mono">Last 12 log lines</h3>
-            <ol className="mr-inspector-log" aria-label="Recent log lines">
+            <ol className="mr-inspector-log" aria-label="Last 12 log lines">
               {context.log.length === 0 ? (
                 <li className="mr-inspector-note mono">No log lines.</li>
               ) : (
@@ -720,7 +720,7 @@ export default function Inspector({
             )}
 
             {orchestratorAgent && bridge && (
-              <section className="mr-inspector-chat" aria-label="Orchestrator chat">
+              <section className="mr-inspector-chat" aria-label="Chat">
                 <h3 className="mr-inspector-subtitle mono">Chat</h3>
                 {chat?.error && <p className="mr-inspector-error mono">{chat.error}</p>}
                 {!chat?.error && chatList.length === 0 && (
@@ -808,7 +808,7 @@ export default function Inspector({
             )}
 
             {bridge && !ownerReady && <p className="mr-inspector-note mono">Unlock owner controls to see this.</p>}
-            {bridge && ownerReady && preview?.loading && <p className="mr-inspector-note mono">Reading the file.</p>}
+            {bridge && ownerReady && preview?.loading && <p className="mr-inspector-note mono">Loading file...</p>}
             {bridge && ownerReady && preview?.error && <p className="mr-inspector-error mono">{preview.error}</p>}
             {bridge && ownerReady && preview?.info && (
               <>
@@ -829,7 +829,7 @@ export default function Inspector({
             {webNames.length === 0 ? (
               <p className="mr-inspector-note mono">No agents on the web now.</p>
             ) : (
-              <ul className="mr-inspector-web" aria-label="Agents on the web">
+              <ul className="mr-inspector-web" aria-label="On the web now">
                 {webNames.map((name, index) => (
                   <li className="mr-inspector-web-agent mono" key={`${name}-${index}`}>
                     {name}
@@ -843,7 +843,7 @@ export default function Inspector({
         {item.kind === 'git' && (
           <>
             {gitError && <p className="mr-inspector-error mono">{gitError}</p>}
-            {git?.git === false && <p className="mr-inspector-note mono">This folder is not a git repository.</p>}
+            {git?.git === false && <p className="mr-inspector-note mono">Not a git repository. Run git init here.</p>}
             {gitReady && (
               <>
                 <dl className="mr-inspector-rows">
@@ -885,7 +885,7 @@ export default function Inspector({
                 ) : graphRows.length === 0 ? (
                   <p className="mr-inspector-note mono">No commits.</p>
                 ) : (
-                  <ol className="mr-inspector-graph" aria-label="Commit graph">
+                  <ol className="mr-inspector-graph" aria-label="Graph">
                     {graphRows.map((row) => (
                       <li className="mr-inspector-graph-row" key={row.sha}>
                         <svg

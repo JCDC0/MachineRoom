@@ -19,7 +19,7 @@ import {
 function messageOf(error) {
   if (error instanceof Error && error.message) return error.message
   if (typeof error === 'string' && error.trim()) return error.trim()
-  return 'The bridge refused the change.'
+  return 'The bridge refused the change. Check the bridge and try again.'
 }
 
 export default function RepositoryPanel({ client = null, live = false, project = '' }) {
@@ -165,7 +165,7 @@ export default function RepositoryPanel({ client = null, live = false, project =
       }
       if (typeof client?.switchBranch !== 'function') {
         setConfirm(null)
-        setError('This bridge cannot switch branches.')
+        setError('This bridge cannot switch branches. Connect to a live, updated bridge.')
         return
       }
       setBusy('switch')
@@ -184,7 +184,7 @@ export default function RepositoryPanel({ client = null, live = false, project =
     }
     if (typeof client?.createBranch !== 'function') {
       setConfirm(null)
-      setError('This bridge cannot make a branch.')
+      setError('This bridge cannot create a branch. Connect to a live bridge.')
       return
     }
     setBusy('create')
@@ -252,7 +252,6 @@ export default function RepositoryPanel({ client = null, live = false, project =
               <input
                 className="mr-repo-input mono"
                 value={filter}
-                aria-label="Filter branches"
                 placeholder="Filter branches"
                 onChange={(event) => {
                   setFilter(event.target.value)
@@ -318,7 +317,6 @@ export default function RepositoryPanel({ client = null, live = false, project =
                   className="mr-repo-input mono"
                   value={name}
                   maxLength={200}
-                  aria-label="New branch name"
                   onChange={(event) => {
                     setName(event.target.value)
                     setFormError('')
@@ -330,7 +328,6 @@ export default function RepositoryPanel({ client = null, live = false, project =
                 <select
                   className="mr-repo-select mono"
                   value={from}
-                  aria-label="Start the branch from"
                   onChange={(event) => {
                     setFrom(event.target.value)
                     setFormError('')

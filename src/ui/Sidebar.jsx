@@ -32,7 +32,7 @@ import {
 const GROUP_LABEL = { pinned: 'Pinned', recent: 'Recent', archived: 'Archived' }
 
 function messageOf(error) {
-  return error instanceof Error && error.message ? error.message : 'The bridge refused the change.'
+  return error instanceof Error && error.message ? error.message : 'The bridge refused the change. Check the bridge and try again.'
 }
 
 async function readLaneCatalogue(client) {
@@ -77,7 +77,7 @@ function NoGitHint() {
         type="button"
         className="mr-no-git-copy"
         onClick={async () => {
-          setLabel((await copyGitInit()) ? 'Copied.' : 'Copy failed.')
+          setLabel((await copyGitInit()) ? 'Copied.' : 'Copy failed. Run git init in that folder.')
         }}
       >
         {label || 'Copy'}
@@ -98,6 +98,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
   const [lanes, setLanes] = useState([])
   const [sessionsError, setSessionsError] = useState(false)
   const [readError, setReadError] = useState('')
+  const [loadTick, setLoadTick] = useState(0)
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(null)
@@ -121,6 +122,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
     if (!connected) return undefined
     let active = true
     setReadError('')
+    setSessionsError(false)
     const reads = [
       ['projects', () => client?.projects?.()],
       ['sessions', () => client?.orchestratorSessions?.({ id: ORCHESTRATOR_ID })],
@@ -147,7 +149,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
     return () => {
       active = false
     }
-  }, [client, connected])
+  }, [client, connected, loadTick])
 
   useEffect(() => {
     if (!connected || typeof client?.subscribe !== 'function') return undefined
@@ -220,7 +222,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
 
   function askNew() {
     if (typeof client?.newOrchestratorSession !== 'function') {
-      setActionError('This bridge cannot start a conversation.')
+      setActionError('This bridge cannot start a conversation. Update or reconnect the bridge.')
       return
     }
     ask({
@@ -245,7 +247,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
     setPreview({ loading: true, current: row.current, session: row.id, title: row.title })
     try {
       if (row.current) {
-        if (typeof client?.orchestrator !== 'function') throw new Error('This bridge cannot show this conversation.')
+        if (typeof client?.orchestrator !== 'function') throw new Error('This bridge cannot show this conversation. Update or reconnect the bridge.')
         const [answer, laneList] = await Promise.all([client.orchestrator(), readLaneCatalogue(client)])
         if (previewReqRef.current !== ticket) return
         setLanes(laneList)
@@ -259,9 +261,9 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
         markOpened(row)
         return
       }
-      if (!row.id) throw new Error('This conversation has no session.')
+      if (!row.id) throw new Error('This conversation has not started yet. Send a message first.')
       if (typeof client?.orchestratorSession !== 'function') {
-        throw new Error('This bridge cannot show a conversation.')
+        throw new Error('This bridge cannot show a conversation. Update or reconnect the bridge.')
       }
       const [answer, laneList] = await Promise.all([
         client.orchestratorSession({ id: ORCHESTRATOR_ID, session: row.id }),
@@ -287,7 +289,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
   function askContinue() {
     if (!preview || preview.current) return
     if (typeof client?.openOrchestratorSession !== 'function') {
-      setActionError('This bridge cannot open a conversation.')
+      setActionError('This bridge cannot open a conversation. Update or reconnect the bridge.')
       return
     }
     const target = preview
@@ -310,7 +312,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
 
   async function setFlag(row, patch) {
     if (typeof client?.updateOrchestratorSession !== 'function') {
-      setActionError('This bridge cannot change conversations.')
+      setActionError('This bridge cannot change conversations. Update or reconnect the bridge.')
       return
     }
     setBusy(true)
@@ -348,7 +350,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
       return
     }
     if (typeof client?.updateOrchestratorSession !== 'function') {
-      setActionError('This bridge cannot change conversations.')
+      setActionError('This bridge cannot change conversations. Update or reconnect the bridge.')
       return
     }
     setBusy(true)
@@ -372,7 +374,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
   function askDelete(row) {
     if (!row.id) return
     if (typeof client?.deleteOrchestratorSession !== 'function') {
-      setActionError('This bridge cannot delete a conversation.')
+      setActionError('This bridge cannot delete a conversation. Update or reconnect the bridge.')
       return
     }
     ask({
@@ -411,14 +413,14 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
   async function forkCount(row) {
     if (row.current) {
       if (typeof client?.orchestrator !== 'function') {
-        throw new Error('This bridge cannot show this conversation.')
+        throw new Error('This bridge cannot show this conversation. Update or reconnect the bridge.')
       }
       const answer = await client.orchestrator()
       return Array.isArray(answer?.messages) ? answer.messages.length : 0
     }
-    if (!row.id) throw new Error('This conversation has no session.')
+    if (!row.id) throw new Error('This conversation has not started yet. Send a message first.')
     if (typeof client?.orchestratorSession !== 'function') {
-      throw new Error('This bridge cannot show a conversation.')
+      throw new Error('This bridge cannot show a conversation. Update or reconnect the bridge.')
     }
     const answer = await client.orchestratorSession({ id: ORCHESTRATOR_ID, session: row.id })
     return Array.isArray(answer?.messages) ? answer.messages.length : 0
@@ -427,7 +429,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
   async function forkSession(row) {
     if (!row || busy) return
     if (typeof client?.branchOrchestratorSession !== 'function') {
-      setActionError('This bridge cannot start a branch.')
+      setActionError('This bridge cannot branch a conversation. Update or reconnect the bridge.')
       return
     }
     setBusy(true)
@@ -440,7 +442,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
       }
       if (!row.current) {
         if (typeof client?.openOrchestratorSession !== 'function') {
-          throw new Error('This bridge cannot open a conversation.')
+          throw new Error('This bridge cannot open a conversation. Update or reconnect the bridge.')
         }
         await client.openOrchestratorSession({ id: ORCHESTRATOR_ID, session: row.id, confirmed: true })
       }
@@ -464,13 +466,13 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
       let answer
       if (row.current) {
         if (typeof client?.orchestrator !== 'function') {
-          throw new Error('This bridge cannot show this conversation.')
+          throw new Error('This bridge cannot show this conversation. Update or reconnect the bridge.')
         }
         answer = await client.orchestrator()
       } else {
-        if (!row.id) throw new Error('This conversation has no session.')
+        if (!row.id) throw new Error('This conversation has not started yet. Send a message first.')
         if (typeof client?.orchestratorSession !== 'function') {
-          throw new Error('This bridge cannot show a conversation.')
+          throw new Error('This bridge cannot show a conversation. Update or reconnect the bridge.')
         }
         answer = await client.orchestratorSession({ id: ORCHESTRATOR_ID, session: row.id })
       }
@@ -576,7 +578,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
       busyText: `Opening ${label}...`,
       run: async () => {
         if (typeof client?.openProject !== 'function') {
-          throw new Error('This bridge cannot open another project.')
+          throw new Error('This bridge cannot open another project. Update or reconnect the bridge.')
         }
         await client.openProject({ path, confirmed: true })
         const ready = await waitForBridge(client, { path })
@@ -732,7 +734,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
 
   function renderChat() {
     return (
-      <section className="mr-side-chat" aria-label="Conversations">
+      <section className="mr-side-chat" aria-label="Chat">
         {renderNewButton()}
         {available ? (
           <>
@@ -761,9 +763,16 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
             ) : null}
             <div className="mr-side-conversations">
               {!sessions ? (
-                <p className="mr-side-note">
-                  {sessionsError ? 'Conversations are not available.' : 'Loading conversations...'}
-                </p>
+                <>
+                  <p className="mr-side-note">
+                    {sessionsError ? 'Conversations are not available. Check the bridge and try again.' : 'Loading conversations...'}
+                  </p>
+                  {sessionsError ? (
+                    <button type="button" className="mr-side-action" onClick={() => setLoadTick((value) => value + 1)}>
+                      Retry
+                    </button>
+                  ) : null}
+                </>
               ) : rows.rows.length === 0 && rows.archivedTotal === 0 ? (
                 <p className="mr-side-note">{search ? 'No conversations match.' : 'No conversations yet.'}</p>
               ) : (
@@ -771,7 +780,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
                   {renderSessionRows()}
                   {rows.hidden > 0 ? (
                     <button type="button" className="mr-side-more" onClick={() => setShowAll(true)}>
-                      {`See all (${rows.total})`}
+                      {`Show all (${rows.total})`}
                     </button>
                   ) : null}
                   {showAll && rows.total > SESSION_LIMIT ? (
@@ -808,7 +817,7 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
         <span className="mr-side-head-title mono">Projects</span>
         {connected ? (
           <button type="button" className="mr-side-open-folder" onClick={showProjects}>
-            Open folder
+            Open project
           </button>
         ) : null}
       </div>
@@ -820,7 +829,16 @@ function Sidebar({ client = null, live = false, project = '', tasks = null }) {
       <section className="mr-side-projects" aria-label="Projects">
         {renderProjectsHead()}
         {!projects ? (
-          <p className="mr-side-note">{readError ? 'Projects are not available.' : 'Loading projects...'}</p>
+          <>
+            <p className="mr-side-note">
+              {readError ? 'Projects are not available. Check the bridge and try again.' : 'Loading projects...'}
+            </p>
+            {readError ? (
+              <button type="button" className="mr-side-action" onClick={() => setLoadTick((value) => value + 1)}>
+                Retry
+              </button>
+            ) : null}
+          </>
         ) : null}
         {available ? (
           <>

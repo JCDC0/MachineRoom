@@ -47,16 +47,25 @@ function rowByTitle(container, title) {
 }
 
 describe('a conversation list that cannot be read', () => {
-  it('says the list is unavailable instead of loading it forever', async () => {
+  it('says the list is unavailable instead of loading it forever and retries', async () => {
+    let calls = 0
     const client = makeClient({
       orchestratorSessions: async () => {
-        throw new Error('The bridge refused the read.')
+        calls += 1
+        if (calls === 1) throw new Error('The bridge refused the read.')
+        return sessionsAnswer()
       },
     })
     await withDom(async ({ container, root }) => {
       await mount(root, { client, live: true, project: 'C:\\project' })
-      expect(container.textContent).toContain('Conversations are not available.')
+      expect(container.textContent).toContain('Conversations are not available. Check the bridge and try again.')
       expect(container.textContent).not.toContain('Loading conversations...')
+      const retry = buttonWithText(container, 'Retry')
+      expect(retry).not.toBeNull()
+      await click(root, retry)
+      await settle()
+      expect(calls).toBe(2)
+      expect(rowByTitle(container, 'Alpha')).not.toBeNull()
     })
   })
 })
@@ -175,7 +184,7 @@ describe('the conversation preview', () => {
 })
 
 describe('the Projects tab in a replay', () => {
-  it('does not offer Open folder when the room is not live', async () => {
+  it('does not offer Open project when the room is not live', async () => {
     await withDom(async ({ container, root }) => {
       await mount(root, { client: makeClient(), live: false })
       await click(root, buttonWithText(container, 'Projects'))
@@ -183,7 +192,7 @@ describe('the Projects tab in a replay', () => {
     })
   })
 
-  it('offers Open folder when the room is live and sends the event', async () => {
+  it('offers Open project when the room is live and sends the event', async () => {
     await withDom(async ({ container, dom, root }) => {
       await mount(root, { client: makeClient(), live: true })
       await click(root, buttonWithText(container, 'Projects'))

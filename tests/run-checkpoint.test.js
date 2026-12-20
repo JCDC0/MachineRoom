@@ -320,7 +320,7 @@ describe('a lane run checkpoint', { timeout: 60000 }, () => {
         )
       })
       await settle(20)
-      expect(rowValue(container, 'Checkpoint')).toBe('abcdef1 on feat/x, 1 changed file kept without a recovery ref')
+      expect(rowValue(container, 'Checkpoint')).toBe('abcdef1 on feat/x, 1 changed file kept without a backup ref')
 
       answer = { running: [], last: [{ ...single, checkpoint: { ...single.checkpoint, recovery: '1234567890abcdef' } }] }
       await act(async () => {

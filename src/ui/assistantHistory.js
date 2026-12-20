@@ -89,7 +89,7 @@ export function getBlockedSay(result) {
   if (result && typeof result.say === 'string' && result.say.length > 0) {
     return result.say
   }
-  return 'That looks like a key. I never read keys.'
+  return 'That looks like a key. Keys are never read.'
 }
 
 export function formatCommandLine(text, isBlocked) {
