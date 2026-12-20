@@ -28,7 +28,7 @@ async function loadBridge(params, url) {
 
 async function loadLive(connection, params) {
   if (connection.source === 'demo') return loadSimulated(params)
-  if (!connection.bridge) throw new Error('No bridge address is saved.')
+  if (!connection.bridge) throw new Error('No Bridge URL is saved. Enter one and connect.')
   return loadBridge(params, connection.bridge)
 }
 

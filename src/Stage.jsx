@@ -1683,19 +1683,22 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
                     Clear
                   </button>
                 </div>
-                {failureList.rows.map((row) => (
-                  <button
-                    key={row.id}
-                    type="button"
-                    className="lens-failure"
-                    aria-label={`Inspect ${failureName(row.agent)}`}
-                    onClick={() => focus(row.agent)}
-                  >
-                    <span className="lens-failure-agent">{failureName(row.agent)}</span>
-                    <span className="lens-failure-text">{row.text}</span>
-                    <span className="lens-failure-age mono">{failureAge(row.at, Date.now())}</span>
-                  </button>
-                ))}
+                {failureList.rows.map((row) => {
+                  const age = failureAge(row.at, Date.now())
+                  return (
+                    <button
+                      key={row.id}
+                      type="button"
+                      className="lens-failure"
+                      aria-label={`Inspect ${failureName(row.agent)}: ${row.text}, ${age}`}
+                      onClick={() => focus(row.agent)}
+                    >
+                      <span className="lens-failure-agent">{failureName(row.agent)}</span>
+                      <span className="lens-failure-text">{row.text}</span>
+                      <span className="lens-failure-age mono">{age}</span>
+                    </button>
+                  )
+                })}
               </div>
             )}
           </div>
@@ -1783,7 +1786,7 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
         )}
         {following && (
           <div className="stage-badge" style={{ ...BADGE, bottom: live ? 128 : 96, color: 'var(--white)' }} role="status">
-            Follow // {following}
+            Following: {following}
           </div>
         )}
         {toast && (
