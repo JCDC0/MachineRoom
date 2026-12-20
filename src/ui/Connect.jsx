@@ -146,7 +146,7 @@ export default function Connect({
               <h2>Connect through the bridge</h2>
             </div>
             <p className="connect-hint">
-              Run <code className="mono">machineroom YOUR-PROJECT</code> in a terminal, then open the printed address. Or paste a running Bridge URL below.
+              After <code className="mono">npm link</code>, run <code className="mono">machineroom YOUR-PROJECT</code> in a terminal, then open the printed address. Or paste a running Bridge URL below.
             </p>
             <div className="connect-field">
               <div className="connect-field-row">
