@@ -4,7 +4,7 @@ P929, 2026-12-06. Reviewed `2a818132..686a6066` on main as one change. The revie
 
 **High 0, Medium 5, Low 0.**
 
-Orchestrator's grading: Findings 1 to 3 stay Medium and are fixed by P930 and P931. Findings 4 and 5 are Low by likelihood (a failed kill of the room's own runner; a failover arriving inside one sector Stop's wait with a cross-sector fallback) and are listed in `architecture/LIMITS.md`.
+Orchestrator's grading: Findings 1 to 3 stay Medium and are fixed by P930 and P931. Findings 4 and 5 are Low by likelihood (a failed kill of the room's own runner; a failover arriving inside one sector Stop's wait with a cross-sector fallback) and are listed in `architecture/LIMITS.md`. Finding 5 was fixed by P1026: `claimBackupTicket` separates an HTTP refusal from no bridge, no ticket or a network failure, and `startFailover` prints one plain line, releases the backup lock, starts no backup and leaves the run failed on a refusal.
 
 ## Checks against review 107
 

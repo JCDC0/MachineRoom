@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refuse to start a failover backup when the bridge rejects `/api/orchestrator/failover` (releasing the backup lock and leaving the run failed while keeping no-bridge, no-ticket and network-failure failover unchanged), and carry a continuation's `interruptText` into the backup prompt without passing `continueFrom` or resuming the session (P1026, review 108 finding 5 and review 109 finding 5).
+
 - Cap untracked touched files outside the current tree at 2,000 oldest first in `src/model/state.js` (keeping tree files, files held by open calls, and non-empty folders) and split spare room evenly across cut replies in `boundNewInbox` in `scripts/mr-agent.mjs` (P1024, review 120 finding 6 and review 119 finding 3).
 
 - Reuse the capped 50-file partial touched list in `touchedForLog`, pass the configured runs folder to `createControlApi` and include `lanesSource.folder` for `createRunsApi`, reject `task` mixed with `briefs` on `POST /api/control/runs`, and make `laneStartProblem` use `recordsDir()` and saved active lanes when helpers are omitted (P1025, review 116 findings 3 to 6).

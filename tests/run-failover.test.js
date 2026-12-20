@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
@@ -120,7 +121,7 @@ function removeRecordings(names, indexBefore, existed) {
   else rmSync(join(RECORDINGS, 'index.json'), { force: true })
 }
 
-async function runFailover({ laneKey, lane, lanes, runs, prompt = 'Do it.', promptFor = null, name = 'failover' }) {
+async function runFailover({ laneKey, lane, lanes, runs, prompt = 'Do it.', promptFor = null, name = 'failover', options = {} }) {
   const saved = process.env.MACHINEROOM_RUNS
   process.env.MACHINEROOM_RUNS = runs
   const indexPath = join(RECORDINGS, 'index.json')
@@ -131,7 +132,7 @@ async function runFailover({ laneKey, lane, lanes, runs, prompt = 'Do it.', prom
   const spy = vi.spyOn(console, 'log').mockImplementation((line) => logs.push(String(line)))
   try {
     const result = await startLane({
-      options: { lane: laneKey, minutes: 1, folderCheck: check },
+      options: { lane: laneKey, minutes: 1, folderCheck: check, ...options },
       lane,
       lanes,
       wanted: [BRIEF],
@@ -151,6 +152,172 @@ async function runFailover({ laneKey, lane, lanes, runs, prompt = 'Do it.', prom
 }
 
 describe('a lane that hits its quota hands its run to a backup lane', { timeout: 60000 }, () => {
+  it('starts no backup and releases the backup lock when the bridge refuses the claim', async () => {
+    const base = makeTempDir('machine-room-failover-bridge-refused-')
+    const savedTicket = process.env.MACHINEROOM_LANE_TICKET
+    const savedBridge = process.env.MACHINEROOM_BRIDGE
+    let requests = 0
+    const server = createServer((req, res) => {
+      req.resume()
+      req.on('end', () => {
+        if (req.method === 'POST' && req.url === '/api/orchestrator/failover') {
+          requests += 1
+          res.writeHead(409, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ error: 'The sector is stopping.' }))
+          return
+        }
+        res.writeHead(404)
+        res.end()
+      })
+    })
+    await new Promise((done) => server.listen(0, '127.0.0.1', done))
+    const bridgeUrl = `http://127.0.0.1:${server.address().port}`
+    try {
+      const first = join(base, '.worktrees', 'first')
+      const backup = join(base, '.worktrees', 'backup')
+      const runs = join(base, 'runs')
+      const failCount = join(base, 'fail-count.txt')
+      const okCount = join(base, 'ok-count.txt')
+      makeRepo(first, failScript(failCount))
+      makeRepo(backup, okScript(okCount, 'note.txt'))
+      mkdirSync(runs, { recursive: true })
+      const lanes = {
+        opencode: { name: 'Fail lane', worktree: first, fallback: 'agy', cli: { harness: 'opencode', bin: process.execPath, model: 'fake/fail', commits: 'runner' } },
+        agy: { name: 'Backup lane', worktree: backup, cli: { harness: 'opencode', bin: process.execPath, model: 'fake/ok', commits: 'runner' } },
+      }
+      process.env.MACHINEROOM_LANE_TICKET = '00112233445566778899aabbccddeeff'
+      process.env.MACHINEROOM_BRIDGE = bridgeUrl
+      const { result, logs } = await runFailover({ laneKey: 'opencode', lane: lanes.opencode, lanes, runs })
+      expect(result.code, logs.join('\n')).toBe(1)
+      expect(requests).toBe(1)
+      expect(count(failCount)).toBe(1)
+      expect(count(okCount)).toBe(0)
+      expect(existsSync(join(runs, 'agy.lock'))).toBe(false)
+      expect(logs.join('\n')).toContain('The bridge refused the backup lane agy (409), so the run stays failed.')
+      const records = readRecords(runs)
+      expect(records).toHaveLength(1)
+      expect(records[0].failover).toEqual({ kind: 'rate-limit', to: 'agy', refused: true })
+    } finally {
+      server.close()
+      server.closeAllConnections?.()
+      if (savedTicket === undefined) delete process.env.MACHINEROOM_LANE_TICKET
+      else process.env.MACHINEROOM_LANE_TICKET = savedTicket
+      if (savedBridge === undefined) delete process.env.MACHINEROOM_BRIDGE
+      else process.env.MACHINEROOM_BRIDGE = savedBridge
+      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('still starts the backup when there is no bridge', async () => {
+    const base = makeTempDir('machine-room-failover-no-bridge-')
+    const savedTicket = process.env.MACHINEROOM_LANE_TICKET
+    const savedBridge = process.env.MACHINEROOM_BRIDGE
+    try {
+      const first = join(base, '.worktrees', 'first')
+      const backup = join(base, '.worktrees', 'backup')
+      const runs = join(base, 'runs')
+      const failCount = join(base, 'fail-count.txt')
+      const okCount = join(base, 'ok-count.txt')
+      makeRepo(first, failScript(failCount))
+      makeRepo(backup, okScript(okCount, 'note.txt'))
+      mkdirSync(runs, { recursive: true })
+      const lanes = {
+        opencode: { name: 'Fail lane', worktree: first, fallback: 'agy', cli: { harness: 'opencode', bin: process.execPath, model: 'fake/fail', commits: 'runner' } },
+        agy: { name: 'Backup lane', worktree: backup, cli: { harness: 'opencode', bin: process.execPath, model: 'fake/ok', commits: 'runner' } },
+      }
+      delete process.env.MACHINEROOM_LANE_TICKET
+      delete process.env.MACHINEROOM_BRIDGE
+      const { result, logs } = await runFailover({ laneKey: 'opencode', lane: lanes.opencode, lanes, runs })
+      expect(result.code, logs.join('\n')).toBe(0)
+      expect(count(failCount)).toBe(1)
+      expect(count(okCount)).toBe(1)
+      const records = readRecords(runs)
+      expect(records).toHaveLength(2)
+      expect(records[0].failover).toEqual({ kind: 'rate-limit', to: 'agy' })
+      expect(records[1].lane).toBe('agy')
+      expect(records[1].branch).toBe(FAILOVER_BRANCH)
+    } finally {
+      if (savedTicket === undefined) delete process.env.MACHINEROOM_LANE_TICKET
+      else process.env.MACHINEROOM_LANE_TICKET = savedTicket
+      if (savedBridge === undefined) delete process.env.MACHINEROOM_BRIDGE
+      else process.env.MACHINEROOM_BRIDGE = savedBridge
+      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('carries the continuation reply into the backup prompt without continuing or resuming on the backup', async () => {
+    const base = makeTempDir('machine-room-failover-continue-reply-')
+    try {
+      const first = join(base, '.worktrees', 'first')
+      const backup = join(base, '.worktrees', 'backup')
+      const runs = join(base, 'runs')
+      const failCount = join(base, 'fail-count.txt')
+      const okCount = join(base, 'ok-count.txt')
+      const promptFile = join(base, 'backup-prompt.txt')
+      const okPromptScript = [
+        "const { appendFileSync, writeFileSync } = require('node:fs')",
+        `appendFileSync(${JSON.stringify(okCount)}, 'x')`,
+        `writeFileSync(${JSON.stringify(promptFile)}, process.argv[process.argv.length - 1])`,
+        "writeFileSync('note.txt', 'done\\n')",
+        "console.log('{\"type\":\"step_finish\",\"part\":{\"cost\":0,\"tokens\":{\"input\":1,\"output\":1}}}')",
+        '',
+      ].join('\n')
+      makeRepo(first, failScript(failCount))
+      makeRepo(backup, okPromptScript)
+      mkdirSync(runs, { recursive: true })
+      const prevName = 'opencode-P260X-20261206-120000'
+      const replyText = 'Reply from owner: keep this message on failover.'
+      writeFileSync(join(runs, `${prevName}.log`), '')
+      writeFileSync(join(runs, `${prevName}.interrupt.txt`), `${replyText}\n`)
+      writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify({
+        lane: 'opencode',
+        briefs: [BRIEF.id],
+        startedAt: '2026-12-06T12:00:00.000Z',
+        branch: 'main',
+        exitCode: 1,
+        killed: true,
+        log: join(runs, `${prevName}.log`),
+      })}\n`)
+      const lanes = {
+        opencode: { name: 'Fail lane', worktree: first, fallback: 'agy', forbidden: [], cli: { harness: 'opencode', bin: process.execPath, model: 'fake/fail', commits: 'runner' } },
+        agy: { name: 'Backup lane', worktree: backup, forbidden: [], cli: { harness: 'opencode', bin: process.execPath, model: 'fake/ok', commits: 'runner' } },
+      }
+      const promptFor = (laneKey, branchSuffix = '') => buildPrompt({ briefs: [BRIEF], laneKey, lanes, rules: { about: '', rules: [] }, version: '0.1.1', branchSuffix })
+      const { result, logs } = await runFailover({
+        laneKey: 'opencode',
+        lane: lanes.opencode,
+        lanes,
+        runs,
+        prompt: promptFor('opencode'),
+        promptFor,
+        options: { continueFrom: prevName },
+      })
+      expect(result.code, logs.join('\n')).toBe(0)
+      expect(count(failCount)).toBe(1)
+      expect(count(okCount)).toBe(1)
+      const prompt = readFileSync(promptFile, 'utf8')
+      expect(prompt).toContain(`Your worktree is ${backup}.`)
+      expect(prompt).toContain(`${branchFor(BRIEF)}-on-agy`)
+      expect(prompt.endsWith(`\n\n${replyText}`)).toBe(true)
+      expect(prompt).not.toContain(`Your worktree is ${first}.`)
+      const records = readRecords(runs)
+      expect(records).toHaveLength(3)
+      expect(records[1].continues).toBe(prevName)
+      expect(records[1].failover).toEqual({ kind: 'rate-limit', to: 'agy' })
+      expect(records[2].lane).toBe('agy')
+      expect(records[2].failoverFrom).toEqual({ lane: 'opencode', startedAt: records[1].startedAt })
+      expect(records[2].continues).toBeUndefined()
+      expect(records[2].interruptedBy).toBeUndefined()
+      expect(records[2].resumed).toBeUndefined()
+      const backupMetaPath = join(runs, `${basename(records[2].log).replace(/\.log$/i, '')}.meta.json`)
+      const backupMeta = JSON.parse(readFileSync(backupMetaPath, 'utf8'))
+      expect(backupMeta.continues).toBeUndefined()
+      expect(backupMeta.resumed).toBeUndefined()
+    } finally {
+      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
   it('starts the same brief once on the backup lane with a -on- branch and links both records', async () => {
     const base = makeTempDir('machine-room-failover-')
     try {
@@ -415,6 +582,51 @@ describe('a lane that hits its quota hands its run to a backup lane', { timeout:
       expect(gitIn(project, ['branch', '--show-current'])).toBe('main-on-agy')
       expect(count(okCount)).toBe(1)
     } finally {
+      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('returns a project to its branch when the bridge refuses the backup', async () => {
+    const base = makeTempDir('machine-room-failover-project-refused-')
+    let requests = 0
+    const server = createServer((req, res) => {
+      req.resume()
+      req.on('end', () => {
+        if (req.method === 'POST' && req.url === '/api/orchestrator/failover') requests += 1
+        res.writeHead(req.url === '/api/orchestrator/failover' ? 409 : 404, { 'content-type': 'application/json' })
+        res.end('{}')
+      })
+    })
+    await new Promise((done) => server.listen(0, '127.0.0.1', done))
+    try {
+      const project = join(base, 'project')
+      const runs = join(base, 'runs')
+      const failCount = join(base, 'fail-count.txt')
+      mkdirSync(runs, { recursive: true })
+      makeRepo(project, failScript(failCount))
+      const lanes = {
+        opencode: { name: 'Fail lane', worktree: join(base, 'first'), fallback: 'agy', cli: { harness: 'opencode', bin: process.execPath, model: 'fake/fail' } },
+        agy: { name: 'Backup lane', worktree: join(base, 'backup'), cli: { harness: 'opencode', bin: process.execPath, model: 'fake/ok' } },
+      }
+      const lanesFile = join(base, 'lanes.json')
+      writeFileSync(lanesFile, `${JSON.stringify(lanes, null, 2)}\n`)
+      const queueFile = join(base, 'queue.txt')
+      writeFileSync(queueFile, 'Do the task.\n')
+      const result = await runLane(['opencode', '--project', project, '--queue', queueFile], {
+        MACHINEROOM_RUNS: runs,
+        MACHINEROOM_LANES_FILE: lanesFile,
+        MACHINEROOM_LANE_TICKET: '00112233445566778899aabbccddeeff',
+        MACHINEROOM_BRIDGE: `http://127.0.0.1:${server.address().port}`,
+      })
+      expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(1)
+      expect(requests).toBe(1)
+      expect(result.stdout).toContain('The bridge refused the backup lane agy (409)')
+      const branch = readRecords(runs)[0].branch
+      expect(gitIn(project, ['branch', '--show-current'])).toBe(branch)
+      expect(gitIn(project, ['branch', '--list', `${branch}-on-agy`])).toBe('')
+    } finally {
+      server.close()
+      server.closeAllConnections?.()
       rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
