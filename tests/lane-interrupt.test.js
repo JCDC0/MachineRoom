@@ -665,6 +665,41 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     })
   })
 
+  it('writes no record and answers that the bridge stopped when shutdown happens during the close wait', async () => {
+    let rig
+    let bridgeStopPromise = null
+    const realSetTimeout = globalThis.setTimeout
+    let timeoutSpy = null
+    rig = await makeRetryRig({
+      stopOptions: () => ({
+        kill: () => {
+          timeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn, delay, ...args) => {
+            if (!bridgeStopPromise && delay === 50) {
+              timeoutSpy.mockRestore()
+              timeoutSpy = null
+              bridgeStopPromise = Promise.resolve().then(() => rig.bridge.stop())
+            }
+            return realSetTimeout(fn, delay, ...args)
+          })
+          return true
+        },
+      }),
+    })
+    try {
+      const stopped = await pagePost(rig.url, '/api/control/runs/stop', {
+        lane: 'opencode', startedAt: rig.run.startedAt, confirmed: true,
+      })
+      expect(bridgeStopPromise).not.toBeNull()
+      await bridgeStopPromise
+      expect(stopped.status).toBe(500)
+      expect(stopped.body).toEqual({ error: 'The bridge stopped.' })
+      expect(readRecords(rig.runs)).toEqual([])
+    } finally {
+      timeoutSpy?.mockRestore()
+      await bridgeStopPromise
+    }
+  })
+
   it('answers 409 and keeps a failed run own failure record when the child closes before stop finishes', async () => {
     const rig = await makeRetryRig()
     rig.onStop(() => {
