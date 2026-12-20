@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Return `'The bridge stopped.'` and write no run record when `stopAll()` stops the bridge during `waitForItemClose` in `stopRunningItem` in `server/runs.js`, keeping review 104 L1 part two as a recorded limit (P1031).
+
 - Pause the ladder, family, git, network, roster and costs reads of `src/Stage.jsx` while the tab is hidden with `pollWhileVisible` in `src/ui/pageVisibility.js`, reading once on return (P1029, review 122 finding 3 part two).
 - Add `src/ui/pageVisibility.js` (`pageHidden`, `onPageVisible`) and pause hidden-tab timer and notice reads in `src/ui/useBridgeHealth.js` and `src/ui/OrchestratorChat.jsx`, reading once on return (P1028, review 122 finding 3 part one).
 

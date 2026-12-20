@@ -1926,6 +1926,9 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         }
       }
     }
+    if (stopped) {
+      return { ok: false, status: 500, error: 'The bridge stopped.', output: '' }
+    }
     if (item && result.attempt === null && !enteredKill) {
       releaseUnstopped()
       return endedResult()
