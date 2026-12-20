@@ -26,9 +26,9 @@ const MAX_MESSAGE_CHARS = 8000
 const GENERIC_RESULT_TEXTS = new Set(['The run ended.', 'The run failed.'])
 const STATUS_LABELS = {
   queued: 'Queued',
-  fetched: 'Read by the runner',
+  fetched: 'Read by the agent',
   interrupted: 'Interrupted the run',
-  prompted: 'Included in the restart prompt',
+  prompted: 'Sent in the next start prompt',
 }
 const RUN_TONES = { running: 'working', finished: 'finished', failed: 'paused', stopped: 'paused' }
 
@@ -271,7 +271,7 @@ export default function LaneConversation({
     : { loading: true, data: null, error: '' }
   const historySettled = Boolean(runs) || historyFailed
   const historyLoading = !historySettled && typeof client?.runs === 'function'
-  const emptyRunLabel = historyFailed ? 'Run history unavailable' : historyLoading ? 'Reading runs' : 'No runs'
+  const emptyRunLabel = historyFailed ? 'Run history unavailable' : historyLoading ? 'Loading runs...' : 'No runs'
   const options = useMemo(() => runOptions(runs, lane, { liveRuns, lanes }), [runs, lane, liveRuns, lanes])
   const currentRun = options.find((run) => run.startedAt === selected) ?? null
   const colour = agentColor(lane, agentColors ?? chatAgentColors(lanes))
@@ -535,7 +535,7 @@ export default function LaneConversation({
         startedAt,
         loading: false,
         data: null,
-        error: failure?.message || 'Could not read the conversation.',
+        error: failure?.message || 'Could not read the conversation. Try again or check the bridge log.',
       })
     }
   }
@@ -645,7 +645,7 @@ export default function LaneConversation({
     } catch (failure) {
       if (startPending && startedRunRef.current === startPending) clearStartedRun()
       if (!mountedRef.current) return
-      setSendError(failure?.message || 'Could not send the message.')
+      setSendError(failure?.message || 'Could not send the message. Try again or check the bridge log.')
     } finally {
       if (mountedRef.current) setSending(false)
     }
@@ -663,7 +663,7 @@ export default function LaneConversation({
       await readConversation(selected, { force: true })
     } catch (failure) {
       if (!mountedRef.current) return
-      setStopError(failure?.message || 'Could not stop the run.')
+      setStopError(failure?.message || 'Could not stop the run. Try again or check the bridge log.')
     } finally {
       if (mountedRef.current) setStopping(false)
     }
@@ -690,7 +690,7 @@ export default function LaneConversation({
     if (planStartingRef.current || !isFinishedPlan) return
     if (planDraft.trim() === '') return
     if (!client || typeof client.startRun !== 'function') {
-      setPlanStartError('Could not start the run.')
+      setPlanStartError('Could not start the run. Try again or check the bridge log.')
       return
     }
     planStartingRef.current = true
@@ -704,7 +704,7 @@ export default function LaneConversation({
       setPlanStartStatus(runStartLine(answer))
     } catch (failure) {
       if (!mountedRef.current) return
-      setPlanStartError(failure?.message || 'Could not start the run.')
+      setPlanStartError(failure?.message || 'Could not start the run. Try again or check the bridge log.')
     } finally {
       planStartingRef.current = false
       if (mountedRef.current) setPlanStarting(false)
@@ -746,7 +746,7 @@ export default function LaneConversation({
           <div className="brief-confirm-warning">This stops the running lane and tells its orchestrator.</div>
           <div className="brief-confirm-actions">
             <button type="button" className="brief-confirm-btn" disabled={stopping} onClick={stopRun}>
-              {stopping ? 'Stopping' : 'Confirm'}
+              {stopping ? 'Stopping' : 'Stop'}
             </button>
             <button
               type="button"
@@ -824,12 +824,19 @@ export default function LaneConversation({
         </div>
       ) : null}
 
-      {conversation.error ? <p className="mr-orch-error mono">{conversation.error}</p> : null}
-      {conversation.loading && (selected || !historySettled) ? <p className="mr-orch-empty">Reading the conversation.</p> : null}
+      {conversation.error ? (
+        <div className="mr-lane-conv-tools">
+          <p className="mr-orch-error mono" role="alert">{conversation.error}</p>
+          <button type="button" className="brief-run-btn" onClick={() => readConversation(selected, { force: true })}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {conversation.loading && (selected || !historySettled) ? <p className="mr-orch-empty">Loading conversation...</p> : null}
 
       <div className="mr-orch-log mr-lane-conv-log" ref={follow.ref} onScroll={follow.onScroll}>
         {(!conversation.loading || (runs && !selected)) && !conversation.error && entries.length === 0 && (!historyFailed || options.length > 0) ? (
-          <p className="mr-orch-empty">{options.length === 0 ? 'No runs yet.' : 'Nothing has been said yet.'}</p>
+          <p className="mr-orch-empty">{options.length === 0 ? 'No runs yet.' : 'Nothing said yet.'}</p>
         ) : null}
         {promptEntry ? (
           <section className="mr-lane-conv-prompt" aria-label="Prompt">
@@ -913,7 +920,7 @@ export default function LaneConversation({
           value: draft,
           maxLength: MAX_MESSAGE_CHARS,
           placeholder: onRecipientSend ? (recipientRunning ? `Message ${label}` : `Start ${label} with a message`) : 'Message this running lane',
-          'aria-label': `Message ${label}`,
+          'aria-label': onRecipientSend ? (recipientRunning ? `Message ${label}` : `Start ${label} with a message`) : 'Message this running lane',
           onChange: (event) => setDraft(event.target.value),
         } : null}
         onSubmit={(event) => {

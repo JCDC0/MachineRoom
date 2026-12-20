@@ -242,7 +242,7 @@ describe('the chat worktree switch', () => {
         toSelect.value = 'opencode'
         toSelect.dispatchEvent({ type: 'change', bubbles: true })
       })
-      const worktree = container.querySelector('button[role="switch"][aria-label="Worktree"]')
+      const worktree = container.querySelector('button[role="switch"][aria-label="Separate worktree"]')
       expect(worktree.getAttribute('aria-checked')).toBe('true')
       await act(async () => worktree.click())
       expect(worktree.getAttribute('aria-checked')).toBe('false')

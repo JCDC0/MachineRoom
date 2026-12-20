@@ -217,7 +217,7 @@ describe('the chat worktree switch', () => {
         toSelect.value = 'opencode'
         toSelect.dispatchEvent({ type: 'change', bubbles: true })
       })
-      const worktree = container.querySelector('button[role="switch"][aria-label="Worktree"]')
+      const worktree = container.querySelector('button[role="switch"][aria-label="Separate worktree"]')
       expect(classesOf(worktree)).toContain('ui-switch')
       expect(worktree.hasAttribute('style')).toBe(false)
       expect(styleKeys(worktree)).toEqual([])

@@ -240,7 +240,7 @@ describe('the room commands', () => {
       await mount(root, client, { initialChat: seatChat, initialDraft: '/grant 3 1' })
       await submit(container)
       expect(calls.send).toHaveLength(0)
-      expect(container.textContent).toContain('3 lanes turned on in ring 0 (2 of 3 seats free)')
+      expect(container.textContent).toContain('Allow Orchestrator to turn on up to 3 lanes in ring 0 (2 of 3 seats free)')
       expect(container.textContent).toContain('1 sub on ring 1 (3 of 4 seats free)')
 
       const cancel = Array.from(container.querySelectorAll('.mr-orch-confirm-btn')).find(
@@ -281,9 +281,7 @@ describe('the room commands', () => {
       await mount(root, client, { initialChat: seatChat, initialDraft: '/revoke' })
       await submit(container)
       expect(calls.send).toHaveLength(0)
-      expect(container.textContent).toContain('from 2 lanes and 0 subs to 0 lanes and 0 subs')
-      expect(container.textContent).toContain('ring 1 (2 of 4 seats free)')
-      expect(container.textContent).toContain('Agents already made stay as they are.')
+      expect(container.textContent).toContain("Remove Orchestrator's agent seat grant? Existing agents stay active. This notifies Orchestrator.")
 
       const buttons = Array.from(container.querySelectorAll('.mr-orch-confirm-btn'))
       expect(buttons.map((button) => button.textContent.trim())).toEqual(['Cancel', 'Revoke'])
@@ -300,7 +298,7 @@ describe('the room commands', () => {
       await mount(root, client, { initialDraft: '/grant nope' })
       await submit(container)
       expect(calls.send).toHaveLength(0)
-      expect(container.querySelector('.mr-orch-error')?.textContent).toContain('/grant LANES [SUBS]')
+      expect(container.querySelector('.mr-orch-error')?.textContent).toContain('/grant LANES [SUB_ORCHESTRATORS]')
     })
   })
 })

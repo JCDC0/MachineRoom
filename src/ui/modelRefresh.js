@@ -86,7 +86,7 @@ export async function loadHarnessModels(client, harness, { refresh = false } = {
   } catch (error) {
     return {
       models: null,
-      error: modelErrorText(error) || 'Could not refresh the models.',
+      error: modelErrorText(error) || 'Could not refresh the models. Check the bridge or API key and try again.',
     }
   }
 }

@@ -128,7 +128,7 @@ describe('a harness pick keeps Harness default', () => {
       await click(root, harnessPill(form, 'Claude Code'))
       await click(root, harnessPill(form, 'OpenCode'))
 
-      const trigger = form.querySelector('button[aria-label="New agent model"]')
+      const trigger = form.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('New agent model'))
       expect(trigger.textContent.trim()).toBe('Harness default')
     })
   })
@@ -144,7 +144,7 @@ describe('a harness pick keeps Harness default', () => {
       await type(root, picker, 'claude')
       await type(root, picker, 'opencode')
 
-      const trigger = form.querySelector('button[aria-label="Sub orchestrator model"]')
+      const trigger = form.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Sub orchestrator model'))
       expect(trigger.textContent.trim()).toBe('Harness default')
     })
   })
@@ -162,7 +162,7 @@ describe('a harness pick keeps Harness default', () => {
       await click(root, harnessPill(form, 'Direct API'))
       await settle()
 
-      const trigger = form.querySelector('button[aria-label="New agent model"]')
+      const trigger = form.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('New agent model'))
       expect(trigger.textContent.trim()).toContain('flash')
 
       await type(root, form.querySelector('input[aria-label="New agent label"]'), 'Writer')
@@ -185,7 +185,7 @@ describe('a harness pick keeps Harness default', () => {
 
       await type(root, picker, 'opencode')
 
-      const trigger = editor.querySelector('button[aria-label="Model for Orchestrator"]')
+      const trigger = editor.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Orchestrator'))
       expect(trigger.textContent.trim()).toBe('Harness default')
       await click(root, trigger)
       const rows = editor.querySelectorAll('.mr-picker-row')
@@ -204,7 +204,7 @@ describe('a harness pick keeps Harness default', () => {
       await type(root, picker, DIRECT_HARNESS)
       await settle()
 
-      const trigger = editor.querySelector('button[aria-label="Model for Orchestrator"]')
+      const trigger = editor.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Orchestrator'))
       expect(trigger.textContent.trim()).toContain('flash')
       await click(root, trigger)
       const rows = editor.querySelectorAll('.mr-picker-row')

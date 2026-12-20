@@ -708,7 +708,7 @@ describe('LaneConversation message box and status updates', () => {
         await settle(15)
 
         expect(statusCalls).toHaveLength(4)
-        expect(container.textContent).toContain('Included in the restart prompt')
+        expect(container.textContent).toContain('Sent in the next start prompt')
         expect(container.textContent).toContain('Check the header.')
         expect(container.querySelector('button[aria-label="Send"]')).toBeNull()
 
@@ -786,7 +786,7 @@ describe('LaneConversation message box and status updates', () => {
   })
 
   it.each([
-    ['Send and interrupt', true, 'prompted', 'Included in the restart prompt'],
+    ['Send and interrupt', true, 'prompted', 'Sent in the next start prompt'],
     ['Send after current action', false, 'queued', 'Queued'],
   ])('%s sends its explicit choice', async (label, interrupt, status, statusText) => {
     const sentCalls = []

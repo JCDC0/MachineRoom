@@ -3,7 +3,7 @@ import { Chip } from './controls.jsx'
 export function RecipientChip({ value, onChange, recipients, lanes }) {
   return (
     <Chip label="To" value={value} onChange={onChange} options={[
-      { value: 'orchestrator', label: 'Orchestrator' },
+      { value: 'orchestrator', label: 'Main' },
       ...recipients.map(({ id, name }) => ({ value: id, label: name || id })),
       ...lanes.map(({ key, name }) => ({ value: key, label: name || key })),
     ]} />
