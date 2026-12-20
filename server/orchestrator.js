@@ -158,6 +158,8 @@ const NO_PROJECT_PROBLEM = 'The bridge has no project folder, so the orchestrato
 export const MESSAGE_PROBLEM = 'Write a message from 1 to 8000 characters.'
 export const CHAT_SAVE_PROBLEM = 'The chat file could not be saved.'
 export const EMPTY_REPLY = 'The orchestrator ended its turn without a reply.'
+export const ORCHESTRATOR_INTERRUPT_LIMIT = 3
+export const INTERRUPTED_TURN_MESSAGE = 'A message interrupted this turn. Continuing on the same session.'
 const STOPPED_REPLY = 'The orchestrator stopped.'
 export const PROMPT_TOO_LONG_REPLY = 'The orchestrator stopped: the prompt is too long for the command line.'
 export const NO_NEW_REPORT = 'No new report.'
@@ -1225,6 +1227,7 @@ export function createOrchestrator({
       ...(typeof item.firstCommit === 'string' && item.firstCommit ? { firstCommit: maskText(item.firstCommit) } : {}),
       ...(item.chatOnly === true ? { chatOnly: true } : {}),
       ...(item.passive === true ? { passive: true } : {}),
+      ...(typeof item.interrupt === 'boolean' ? { interrupt: item.interrupt } : {}),
     }
     if (from === 'agent') {
       const agent = restoredAgent(item.agent)
@@ -1767,6 +1770,113 @@ export function createOrchestrator({
     return check
   }
 
+  function shouldInterruptFor(choice) {
+    return typeof choice === 'boolean'
+      ? choice
+      : readHarnessSettings(folder).laneReplies === 'interrupt'
+  }
+
+  function isToolResultLine(harnessName, line) {
+    const text = String(line ?? '').trim()
+    if (!text.startsWith('{')) return false
+    let json
+    try {
+      json = JSON.parse(text)
+    } catch {
+      return false
+    }
+    if (!json || typeof json !== 'object') return false
+    if (harnessName === 'claude') {
+      return (
+        json.type === 'user' &&
+        Array.isArray(json.message?.content) &&
+        json.message.content.some((item) => item && typeof item === 'object' && item.type === 'tool_result')
+      )
+    }
+    if (harnessName === 'opencode') {
+      if (json.type !== 'tool_use') return false
+      const status = json.part?.state?.status
+      return status !== 'pending' && status !== 'running'
+    }
+    if (harnessName === 'codex') {
+      if (json.type !== 'item.completed' && json.type !== 'item.failed') return false
+      const itemType = json.item?.type
+      return (
+        itemType === 'command_execution' ||
+        itemType === 'file_change' ||
+        itemType === 'web_search' ||
+        itemType === 'mcp_tool_call'
+      )
+    }
+    return false
+  }
+
+  function interruptTurn(turn) {
+    if (stopped || !turn || turn.done || turn.compacting || turn.interrupted || turn.killed) return false
+    if (turn.interruptCount >= ORCHESTRATOR_INTERRUPT_LIMIT) return false
+    turn.interrupted = true
+    denyApprovals(APPROVAL_NO_ANSWER)
+    if (!turn.exited && turn.child) {
+      killTree(turn.child)
+    }
+    return true
+  }
+
+  function handleStdoutChunk(turn, chunk) {
+    const text = `${turn.stdoutTail}${String(chunk)}`
+    const lines = text.split(/\r\n?|\n/)
+    turn.stdoutTail = lines.pop().slice(-8 * 1024 * 1024)
+    for (const line of lines) {
+      if (harness === 'opencode' && !sessionId) {
+        const found = opencodeSessionId(line)
+        if (found) {
+          sessionId = found
+          try {
+            writeFileSync(turn.metaPath, `${JSON.stringify({ project: root, sessionId })}\n`)
+          } catch {}
+        }
+      }
+      if (
+        hasActivePending() &&
+        !turn.compacting &&
+        !turn.interrupted &&
+        !turn.killed &&
+        !turn.hasLiveInbox &&
+        isToolResultLine(harness, line)
+      ) {
+        interruptTurn(turn)
+      }
+    }
+  }
+
+  function takeInbox() {
+    if (stopped || !running || running.done || running.compacting) return { messages: [] }
+    const taken = []
+    const kept = []
+    for (const message of pending) {
+      if (message.passive === true) kept.push(message)
+      else taken.push(message)
+    }
+    if (taken.length === 0) return { messages: [] }
+    pending.splice(0, pending.length, ...kept)
+    let interrupt = false
+    const out = taken.map((message) => {
+      const wants = message.interrupt === true
+      const allow = wants && running.interruptCount < ORCHESTRATOR_INTERRUPT_LIMIT
+      if (allow) interrupt = true
+      return {
+        id: message.id,
+        from: message.from,
+        text: message.text,
+        at: message.at,
+        interrupt: allow,
+      }
+    })
+    if (interrupt) running.interruptCount += 1
+    persist()
+    return { messages: out }
+  }
+
   function hasActivePending() {
     return pending.some((message) => message.passive !== true)
   }
@@ -1983,6 +2093,10 @@ export function createOrchestrator({
     const manualCompacting = Boolean(options?.compacting)
     const keepText = manualCompacting ? (options.keep || '') : (pendingCompaction?.keep || '')
     const compaction = manualCompacting || Boolean(pendingCompaction)
+    const resumingInterrupt = options?.fromInterrupt === true && !compaction
+    const interruptCount = !compaction && Number.isInteger(options?.interruptCount) && options.interruptCount >= 0
+      ? options.interruptCount
+      : 0
     pendingCompaction = null
     const queued = compaction ? [] : pending.splice(0, pending.length)
     const fit = compaction ? { text: '', used: [] } : fitTurnText(expandOwners(queued))
@@ -2021,8 +2135,34 @@ ${current}`
     const needsMcp = (enabledServers.length > 0 || ask) && (harness === 'claude' || harness === 'opencode')
     const needsOpencodeConfig = harness === 'opencode' && (needsMcp || turnMode === 'edits' || turnMode === 'plan')
     const mcpConfigPath = needsMcp || needsOpencodeConfig ? join(folder, `${logName}.mcp.json`) : ''
+    const hasLiveInbox = !compaction && harness === 'machineroom' && bridgeAddress !== ''
+    const transcriptPath = !compaction && harness === 'machineroom'
+      ? join(folder, `${logPrefix}-transcript-${currentConversationId}.json`)
+      : ''
     let mcpEnv = null
-    const turn = { startedAt, logFile, logPath, metaPath, mcpConfigPath, killed: false, done: false, started: false, provisionalSessionId: first ? sessionId : null, child: null, timer: null, compacting: compaction, stderr: '', anchorId: turnMessages[0]?.id ?? '', steps: [], parser: null, sourceLogs: compaction ? turnLogNames() : [] }
+    const turn = {
+      startedAt,
+      logFile,
+      logPath,
+      metaPath,
+      mcpConfigPath,
+      killed: false,
+      interrupted: false,
+      interruptCount,
+      hasLiveInbox,
+      stdoutTail: '',
+      done: false,
+      started: false,
+      provisionalSessionId: first ? sessionId : null,
+      child: null,
+      timer: null,
+      compacting: compaction,
+      stderr: '',
+      anchorId: turnMessages[0]?.id ?? '',
+      steps: [],
+      parser: null,
+      sourceLogs: compaction ? turnLogNames() : [],
+    }
     turn.parser = compaction ? null : stepParserFor(harness)
     running = turn
     if (state === 'working') persist()
@@ -2138,12 +2278,20 @@ ${current}`
         .slice(0, firstNewIndex === -1 ? messages.length : firstNewIndex)
         .filter((m) => m.chatOnly !== true)
         .slice(-20)
-      const freshPrompt = fitHarnessPrompt({
-        instruction,
-        summary,
-        historyBlocks: prior.map(blockFor),
-        message,
-      })
+      if (transcriptPath && !resumingInterrupt) {
+        try {
+          rmSync(transcriptPath, { force: true })
+        } catch {}
+      }
+      const useTranscript = Boolean(transcriptPath && resumingInterrupt && existsSync(transcriptPath))
+      const freshPrompt = useTranscript
+        ? message
+        : fitHarnessPrompt({
+            instruction,
+            summary,
+            historyBlocks: prior.map(blockFor),
+            message,
+          })
       if (freshPrompt === null) {
         if (mcpConfigPath) {
           try {
@@ -2186,6 +2334,18 @@ ${current}`
       }
       if (cmd?.env && typeof cmd.env === 'object') {
         mcpEnv = { ...(mcpEnv || {}), ...cmd.env }
+      }
+      if (transcriptPath) {
+        mcpEnv = { ...(mcpEnv || {}), MACHINEROOM_TRANSCRIPT: transcriptPath }
+      }
+      if (hasLiveInbox) {
+        mcpEnv = {
+          ...(mcpEnv || {}),
+          MACHINEROOM_BRIDGE: bridgeAddress,
+          MACHINEROOM_ORCHESTRATOR_ID: key,
+          MACHINEROOM_ORCHESTRATOR_TOKEN: token,
+          MACHINEROOM_ORCHESTRATOR_INBOX: '1',
+        }
       }
     }
     try {
@@ -2240,7 +2400,10 @@ ${current}`
     child.once('spawn', markStarted)
     child.stdout?.pipe(stream, { end: false })
     child.stdout?.once('data', markStarted)
-    child.stdout?.on('data', (chunk) => collectSteps(turn, chunk))
+    child.stdout?.on('data', (chunk) => {
+      collectSteps(turn, chunk)
+      handleStdoutChunk(turn, chunk)
+    })
     let stderrTail = Buffer.alloc(0)
     child.stderr?.on('data', (chunk) => {
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8')
@@ -2316,8 +2479,9 @@ ${current}`
     if (code === 0 && !error && report) {
       turn.killed = false
     }
-    const failed = turn.killed || Boolean(error) || !Number.isInteger(code) || code !== 0
-    const noReport = !failed && typeof report === 'string' && report.trim() === NO_REPORT
+    const interrupted = turn.interrupted === true && !turn.killed && state !== 'paused' && !stopped
+    const failed = !interrupted && (turn.killed || Boolean(error) || !Number.isInteger(code) || code !== 0)
+    const noReport = !interrupted && !failed && typeof report === 'string' && report.trim() === NO_REPORT
     const text = failed
       ? stoppedTurnText({ code, report, killed: turn.killed, failureMessage, stderrMessage, error })
       : noReport
@@ -2343,6 +2507,15 @@ ${current}`
     if (running === turn) running = null
     if (stopped) return
     settleWork(turn)
+    if (interrupted) {
+      addMessage('room', INTERRUPTED_TURN_MESSAGE)
+      if (!stopped) {
+        setState(state === 'paused' ? 'paused' : 'idle')
+        if (hasActivePending()) startTurn({ fromInterrupt: true, interruptCount: turn.interruptCount + 1 })
+        else maybeStartTurn()
+      }
+      return
+    }
     addMessage('orchestrator', text)
     if (!turn.compacting && typeof onReply === 'function') {
       try {
@@ -2482,24 +2655,36 @@ ${modelSummary}` : modelSummary
       if (seatCommand.error) return { status: 400, body: { error: seatCommand.error } }
       return typeof onSeatCommand === 'function' ? onSeatCommand(seatCommand) : runFallbackSeatCommand(seatCommand)
     }
+    const shouldInterrupt = shouldInterruptFor(typeof body.interrupt === 'boolean' ? body.interrupt : undefined)
     if (state === 'paused') setState('idle')
-    const message = addMessage('owner', text)
+    const message = addMessage('owner', text, false, { interrupt: shouldInterrupt })
     pending.push(message)
-    maybeStartTurn()
+    persist()
+    if (running && !running.done && !running.compacting) {
+      if (shouldInterrupt && !running.hasLiveInbox) interruptTurn(running)
+    } else {
+      maybeStartTurn()
+    }
     // The message is queued and its turn starts, so a failure here would invite a second send.
     return { status: 202, body: persistError ? { id: message.id, saveError: persistError } : { id: message.id } }
   }
 
-  function deliver(from, text) {
+  function deliver(from, text, interrupt) {
     if (stopped) return null
     const value = typeof text === 'string' ? text.trim() : ''
     if (!value) return null
     if (state === 'paused' && (from === 'owner' || (key !== ORCHESTRATOR_KEY && from === ORCHESTRATOR_KEY))) {
       setState('idle')
     }
-    const message = addMessage(from, value)
+    const shouldInterrupt = shouldInterruptFor(interrupt)
+    const message = addMessage(from, value, false, { interrupt: shouldInterrupt })
     pending.push(message)
-    maybeStartTurn()
+    persist()
+    if (running && !running.done && !running.compacting) {
+      if (shouldInterrupt && !running.hasLiveInbox) interruptTurn(running)
+    } else {
+      maybeStartTurn()
+    }
     return message
   }
 
@@ -3216,6 +3401,7 @@ ${modelSummary}` : modelSummary
     answer,
     send,
     deliver,
+    takeInbox,
     stop,
     commands: commandList,
     setAutocompact,

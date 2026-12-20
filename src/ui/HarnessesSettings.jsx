@@ -567,7 +567,7 @@ export function LaneSettingsFields({ client }) {
           <option value="interrupt">Interrupt it at once</option>
         </select>
         <p className="endpoints-note mono">
-          Native lanes take a message after their current model reply and its tool calls. Other harnesses read it when they next check their inbox.
+          Native lanes and orchestrators take a message after their current model reply and its tool calls. CLI orchestrators stop at the next tool result and resume the same session. Other lanes read it when they next check their inbox.
         </p>
       </div>
       <div className="endpoints-field">

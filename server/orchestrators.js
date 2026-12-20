@@ -1541,6 +1541,21 @@ export function createOrchestrators({
       sendJson(req, res, 200, { commands: instance.commands() })
       return true
     }
+    if (path === '/api/orchestrator/inbox') {
+      if (method !== 'GET') return methodNotAllowed(req, res)
+      if (page) {
+        sendJson(req, res, 403, { error: 'A page cannot read an orchestrator inbox.' })
+        return true
+      }
+      const actor = token ? idForToken(token) : null
+      if (!actor || !instances.has(actor)) {
+        sendJson(req, res, 403, { error: NO_TOKEN_PROBLEM })
+        return true
+      }
+      const out = instances.get(actor).takeInbox?.() ?? { messages: [] }
+      sendJson(req, res, 200, out)
+      return true
+    }
     if (path === '/api/orchestrator/messages/status') {
       if (method !== 'GET') return methodNotAllowed(req, res)
       if (!page && !token && !laneValue) return sendOwnerRequired(sendJson, req, res)
