@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck `sharedBackupForStop` after `runStopCommand` returns in `stopRunningItem` in `server/runs.js` (keeping the pre-stop primary lock snapshot when the primary lock was removed) so a shared backup that started while a primary stop ran gets one stopped row and completion wake while keeping P1031's shutdown guard intact (P1032, review 109 finding 4).
+
 - Report a lane stop attempt in `stopLane` only after the kill loop finishes with no failed kill and no unseen run (still before descendants and leftovers), so a failed runner kill or unseen run prints no success report and exits 1 (P1030b, review 108 finding 4).
 - Return `'The bridge stopped.'` and write no run record when `stopAll()` stops the bridge during `waitForItemClose` in `stopRunningItem` in `server/runs.js`, keeping review 104 L1 part two as a recorded limit (P1031).
 
