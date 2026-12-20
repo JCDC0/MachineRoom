@@ -276,7 +276,7 @@ function playTrack(at) {
   sound.playMusic(musicTrackUrl(state.list.base, track)).then((ok) => {
     if (token !== playToken) return
     if (ok) return
-    publish({ playing: false, playError: `Could not play ${track.name}.` })
+    publish({ playing: false, playError: `Could not play ${track.name}. Check that the file exists and press Refresh.` })
   })
 }
 
@@ -443,13 +443,13 @@ export async function openMusicFolder() {
       body: JSON.stringify({ confirmed: true }),
     })
     if (response.status === 204) return
-    let sentence = 'Could not open the music folder.'
+    let sentence = 'Could not open the music folder. Check that the bridge is running and try again.'
     try {
       const body = await response.json()
       if (body && typeof body.error === 'string' && body.error) sentence = body.error
     } catch {}
     publish({ openError: sentence })
   } catch {
-    publish({ openError: 'Could not open the music folder.' })
+    publish({ openError: 'Could not open the music folder. Check that the bridge is running and try again.' })
   }
 }

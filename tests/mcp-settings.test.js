@@ -240,14 +240,14 @@ describe('the MCP settings helpers', () => {
     expect(mcpResultText({ ok: true, result: { content: 'ok' } })).toContain('"content": "ok"')
     expect(mcpResultText({ ok: true, result: 'plain' })).toBe('plain')
     expect(mcpResultText({ ok: false, problem: 'The server did not answer.' })).toBe('The server did not answer.')
-    expect(mcpResultText({ ok: false })).toBe('The tool call failed.')
+    expect(mcpResultText({ ok: false })).toBe('The tool call failed. Check the server and try again.')
     expect(mcpResultText({ content: 'ok' })).toContain('"content": "ok"')
     expect(mcpResultText(null)).toBe('')
   })
 })
 
 describe('the MCP settings panel', () => {
-  it('lists each server with its transport, command or URL, switch and Remove', async () => {
+  it('lists each server with its transport, command or URL, switch and Delete', async () => {
     const { client } = makeClient()
     await withDom(async ({ container, root }) => {
       await mount(root, { client })
@@ -261,10 +261,12 @@ describe('the MCP settings panel', () => {
       expect(rows[1].textContent).toContain('https://mcp.example/rpc')
       const switches = rows.map((row) => row.querySelector('[role="switch"]'))
       expect(switches[0].getAttribute('aria-checked')).toBe('true')
+      expect(switches[0].getAttribute('aria-label')).toBe('docs enabled')
       expect(switches[0].textContent.trim()).toBe('On')
       expect(switches[1].getAttribute('aria-checked')).toBe('false')
+      expect(switches[1].getAttribute('aria-label')).toBe('remote enabled')
       expect(switches[1].textContent.trim()).toBe('Off')
-      expect(buttonWithText(rows[0], 'Remove')).not.toBeNull()
+      expect(buttonWithText(rows[0], 'Delete')).not.toBeNull()
     })
   })
 
@@ -286,14 +288,14 @@ describe('the MCP settings panel', () => {
     await withDom(async ({ container, root, dom }) => {
       await mount(root, { client })
       const row = container.querySelectorAll('.mr-mcp-server')[0]
-      await click(root, buttonWithText(row, 'Remove'))
+      await click(root, buttonWithText(row, 'Delete'))
       const card = container.querySelector('.brief-confirm-card')
       expect(card).not.toBeNull()
       const rows = container.querySelectorAll('.mr-mcp-server')
       expect(isDisabled(rows[0].querySelector('[role="switch"]'))).toBe(true)
-      expect(isDisabled(buttonWithText(rows[0], 'Remove'))).toBe(true)
-      expect(isDisabled(buttonWithText(rows[1], 'Remove'))).toBe(true)
-      const first = buttonWithText(card, 'Remove server')
+      expect(isDisabled(buttonWithText(rows[0], 'Delete'))).toBe(true)
+      expect(isDisabled(buttonWithText(rows[1], 'Delete'))).toBe(true)
+      const first = buttonWithText(card, 'Delete server')
       const last = buttonWithText(card, 'Cancel')
       expect(dom.document.activeElement).toBe(first)
       last.focus()
@@ -310,7 +312,7 @@ describe('the MCP settings panel', () => {
       expect(container.querySelector('.brief-confirm-card')).toBeNull()
       expect(event.cancelBubble).toBe(true)
       expect(isDisabled(rows[0].querySelector('[role="switch"]'))).toBe(false)
-      expect(isDisabled(buttonWithText(rows[0], 'Remove'))).toBe(false)
+      expect(isDisabled(buttonWithText(rows[0], 'Delete'))).toBe(false)
       expect(calls.remove).toEqual([])
     })
   })
@@ -320,12 +322,12 @@ describe('the MCP settings panel', () => {
     await withDom(async ({ container, root }) => {
       await mount(root, { client })
       const row = container.querySelectorAll('.mr-mcp-server')[0]
-      await click(root, buttonWithText(row, 'Remove'))
+      await click(root, buttonWithText(row, 'Delete'))
       expect(calls.remove).toEqual([])
       const card = container.querySelector('.brief-confirm-card')
       expect(card).not.toBeNull()
-      expect(card.textContent).toContain('Remove docs? Its command and settings are lost.')
-      await click(root, buttonWithText(card, 'Remove server'))
+      expect(card.textContent).toContain('Delete docs? Its command and settings are lost.')
+      await click(root, buttonWithText(card, 'Delete server'))
       expect(calls.remove).toEqual([{ name: 'docs', confirmed: true }])
       expect(container.querySelector('.brief-confirm-card')).toBeNull()
     })
@@ -471,7 +473,7 @@ describe('the MCP settings panel', () => {
     })
   })
 
-  it('renders the server form with Name, Transport, Command and Args', () => {
+  it('renders the server form with Name, Transport, Command and Arguments', () => {
     const html = renderToString(
       createElement(McpSettings, {
         client: makeClient().client,
@@ -485,7 +487,7 @@ describe('the MCP settings panel', () => {
     expect(html).toContain('Name')
     expect(html).toContain('Transport')
     expect(html).toContain('Command')
-    expect(html).toContain('Args')
+    expect(html).toContain('Arguments')
     expect(html).toContain('id="mr-mcp-name"')
     expect(html).toContain('id="mr-mcp-transport"')
     expect(html).toContain('id="mr-mcp-command"')

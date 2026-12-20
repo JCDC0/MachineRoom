@@ -121,7 +121,7 @@ export default function HarnessesSettings({ client }) {
       await loadCounts()
     } catch (error) {
       if (!mountedRef.current) return
-      setSectionError(error?.message || 'Could not load harnesses.')
+      setSectionError(error?.message || 'Could not load harnesses. Check that the bridge is running and try again.')
     }
   }, [client, live, loadCounts, mergeDrafts])
 
@@ -160,7 +160,7 @@ export default function HarnessesSettings({ client }) {
       if (!mountedRef.current) return
       setRowErrors((current) => ({
         ...current,
-        [key]: error?.message || 'Could not update harness.',
+        [key]: error?.message || 'Could not update harness. Check the bridge and try again.',
       }))
     } finally {
       if (mountedRef.current) setBusyKey('')
@@ -185,7 +185,7 @@ export default function HarnessesSettings({ client }) {
       }
     } catch (error) {
       if (!mountedRef.current) return
-      setSectionError(error?.message || 'Could not check harnesses.')
+      setSectionError(error?.message || 'Could not check harnesses. Check that the bridge is running and try again.')
     } finally {
       if (mountedRef.current) setChecking(false)
     }
@@ -207,7 +207,7 @@ export default function HarnessesSettings({ client }) {
       const seconds = answer?.seconds
       text = answer?.status === 'reached' ? `Reached in ${seconds}s` : answer?.status === 'failed' ? `Failed: ${answer.line}` : `Unknown: no clear reply in ${seconds}s`
     } catch (error) {
-      text = `Failed: ${error?.message || 'The test did not run.'}`
+      text = `Failed: ${error?.message || 'The test did not run. Check the bridge and try again.'}`
     }
     if (mountedRef.current) setProbes((current) => ({ ...current, [key]: { text } }))
   }
@@ -249,9 +249,14 @@ export default function HarnessesSettings({ client }) {
       ) : (
         <>
           {sectionError ? (
-            <p className="endpoints-error mono" role="alert">
-              {sectionError}
-            </p>
+            <div className="endpoints-actions">
+              <p className="endpoints-error mono" role="alert">
+                {sectionError}
+              </p>
+              <button type="button" className="hud-settings-switch" onClick={loadAll}>
+                Retry
+              </button>
+            </div>
           ) : null}
           {rows.some((row) => harnessStatus(row).state === 'ready') ? (
             <p className="endpoints-note mono" data-harness-ready-help="true">
@@ -354,7 +359,7 @@ export default function HarnessesSettings({ client }) {
                           kind: 'probe',
                           key: row.key,
                           label: `Test connection to ${name}`,
-                          text: `This sends one short prompt to ${row.key}, which may use a little quota.`,
+                          text: `This sends one short prompt to ${name}, which may use a little quota.`,
                           confirmText: 'Test',
                         })
                       }
@@ -475,7 +480,7 @@ export function LaneSettingsFields({ client }) {
       setLoaded(true)
       setError('')
     } catch (failure) {
-      if (isCurrent()) setError(failure?.message || 'Could not load the lane settings.')
+      if (isCurrent()) setError(failure?.message || 'Could not load the lane settings. Check that the bridge is running and try again.')
     }
   }, [client, live])
 
@@ -505,7 +510,7 @@ export function LaneSettingsFields({ client }) {
   }
 
   function saveReplies(value) {
-    return save({ laneReplies: value }, 'Could not save the reply choice.', () => setLaneReplies(value))
+    return save({ laneReplies: value }, 'Could not save the reply choice. Check the bridge and try again.', () => setLaneReplies(value))
   }
 
   function saveLaneCount() {
@@ -515,7 +520,7 @@ export function LaneSettingsFields({ client }) {
       setError('Write the lane count warning as a whole number, 0 or more.')
       return undefined
     }
-    return save({ laneCountWarning: count }, 'Could not save the lane count warning.', () => {
+    return save({ laneCountWarning: count }, 'Could not save the lane count warning. Check the bridge and try again.', () => {
       dirtyRef.current.delete('laneCount')
       setLaneCountWarning(String(count))
     })
@@ -524,7 +529,7 @@ export function LaneSettingsFields({ client }) {
   function saveWorktree() {
     const command = worktreeSetup.trim()
     const copies = worktreeCopies.split(/\r?\n/).map((path) => path.trim()).filter(Boolean)
-    return save({ worktreeSetup: command, worktreeCopies: copies }, 'Could not save the worktree setup command.', () => {
+    return save({ worktreeSetup: command, worktreeCopies: copies }, 'Could not save the worktree setup command. Check the bridge and try again.', () => {
       dirtyRef.current.delete('setup')
       dirtyRef.current.delete('copies')
       setWorktreeSetup(command)
@@ -535,7 +540,7 @@ export function LaneSettingsFields({ client }) {
 
   return (
     <section className="hud-settings-section endpoints-panel" aria-label="Lane settings">
-      {!loaded && !error ? <p className="endpoints-note mono">Loading the saved settings. Save is off until they load.</p> : null}
+      {!loaded && !error ? <p className="endpoints-note mono">Loading saved settings... Save is off until they load.</p> : null}
       {error ? (
         <div className="endpoints-actions">
           <span className="endpoints-error mono" role="alert">{error}</span>
@@ -567,7 +572,7 @@ export function LaneSettingsFields({ client }) {
           <option value="interrupt">Interrupt it at once</option>
         </select>
         <p className="endpoints-note mono">
-          Native lanes and orchestrators take a message after their current model reply and its tool calls. CLI orchestrators stop at the next tool result and resume the same session. Other lanes read it when they next check their inbox.
+          Direct API lanes and orchestrators read messages after the current step. CLI orchestrators stop at the next tool result and resume the same session. Other lanes read them on their next check.
         </p>
       </div>
       <div className="endpoints-field">
@@ -624,7 +629,7 @@ export function LaneSettingsFields({ client }) {
             setWorktreeCopies(event.target.value)
           }}
         />
-        <p className="endpoints-note mono">One project-relative file path per line. Each copy adds an ignore line shared with the main checkout.</p>
+        <p className="endpoints-note mono">One path from the project root per line. Copied files are excluded from commits.</p>
         <div className="endpoints-actions">
           <button
             type="button"

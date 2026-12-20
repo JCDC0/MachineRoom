@@ -528,7 +528,7 @@ describe('the reply choice in Settings', () => {
       expect(container.textContent).toContain('Messages to a working agent')
       const options = select.querySelectorAll('option')
       expect(options.map((option) => option.textContent)).toEqual(['After its current action', 'Interrupt it at once'])
-      expect(container.textContent).toContain('Native lanes and orchestrators take a message after their current model reply and its tool calls.')
+      expect(container.textContent).toContain('Direct API lanes and orchestrators read messages after the current step.')
 
       await type(root, select, 'interrupt')
       await settle()

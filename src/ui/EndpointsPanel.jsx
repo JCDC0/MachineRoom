@@ -10,10 +10,10 @@ const MAX_MODELS = 1000
 
 export const ENDPOINT_NAME_PROBLEM = 'The endpoint name must be 1 to 40 letters, digits, spaces, dashes or underscores.'
 const ENDPOINT_PROVIDER_PROBLEM = 'Choose a provider from the list.'
-export const ENDPOINT_BASE_URL_PROBLEM = 'The base URL must be a full https address, or http on this computer.'
-export const ENDPOINT_KEY_PROBLEM = 'A remote endpoint needs a key slot.'
+export const ENDPOINT_BASE_URL_PROBLEM = 'Enter a full https URL, or an http URL on this computer.'
+export const ENDPOINT_KEY_PROBLEM = 'A remote endpoint needs a saved key.'
 export const ENDPOINT_KEY_NAME_PROBLEM = 'The key slot name must be 1 to 40 letters, digits, spaces, dashes or underscores.'
-export const ENDPOINT_MODELS_PROBLEM = 'Models must be a list of 0 to 1000 ids.'
+export const ENDPOINT_MODELS_PROBLEM = 'Models must list 0 to 1000 IDs.'
 const ENDPOINT_MAX_PROBLEM = 'At most 20 endpoints are allowed.'
 export const QUICK_PROVIDER_PROBLEM = 'Choose a provider from the list.'
 export const QUICK_KEY_PROBLEM = 'Write the key.'
@@ -164,6 +164,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
   const [keyNames, setKeyNames] = useState(() => (Array.isArray(initialKeys) ? initialKeys : []))
   const [loading, setLoading] = useState(() => !Array.isArray(initialEndpoints))
   const [error, setError] = useState('')
+  const [readFailed, setReadFailed] = useState(false)
   const ownerReady = useOwnerRead(client)
   const [modelsError, setModelsError] = useState('')
   const [note, setNote] = useState('')
@@ -217,6 +218,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
     }
     setLoading(true)
     setError('')
+    setReadFailed(false)
     try {
       const [endpointList, keys] = await Promise.allSettled([
         Promise.resolve().then(() => client.endpoints()),
@@ -224,8 +226,10 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
       ])
       if (endpointList.status === 'fulfilled') {
         setEndpoints(Array.isArray(endpointList.value) ? endpointList.value : [])
+        setReadFailed(false)
       } else {
-        setError(endpointList.reason?.message || reloadFailed || 'Could not load the endpoints.')
+        setReadFailed(true)
+        setError(endpointList.reason?.message || reloadFailed || 'Could not load the endpoints. Check that the bridge is running and try again.')
       }
       if (keys.status === 'fulfilled' && keys.value !== null) setKeyNames(keySlotNames(keys.value))
     } finally {
@@ -248,8 +252,13 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
         ])
         if (!alive) return
         if (providerList.status === 'fulfilled') setProviders(Array.isArray(providerList.value) ? providerList.value : [])
-        if (endpointList.status === 'fulfilled') setEndpoints(Array.isArray(endpointList.value) ? endpointList.value : [])
-        else setError(endpointList.reason?.message || 'Could not load the endpoints.')
+        if (endpointList.status === 'fulfilled') {
+          setEndpoints(Array.isArray(endpointList.value) ? endpointList.value : [])
+          setReadFailed(false)
+        } else {
+          setReadFailed(true)
+          setError(endpointList.reason?.message || 'Could not load the endpoints. Check that the bridge is running and try again.')
+        }
         if (keys.status === 'fulfilled') {
           setKeyNames(keySlotNames(keys.value))
         }
@@ -259,7 +268,8 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
     }
     load().catch((error) => {
       if (!alive) return
-      setError(error?.message || 'Could not load the endpoints.')
+      setReadFailed(true)
+      setError(error?.message || 'Could not load the endpoints. Check that the bridge is running and try again.')
     })
     return () => {
       alive = false
@@ -323,7 +333,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
 
   async function save(next) {
     if (!client || typeof client.saveEndpoint !== 'function') {
-      setError('The bridge is not reachable.')
+      setError('The bridge is not reachable. Check that it is running and try again.')
       return
     }
     setBusy(true)
@@ -334,7 +344,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
       if (err?.message === 'Approve this origin for the key slot first.' && !next.approveOrigin) {
         setConfirm({ kind: 'approveOrigin', endpoint: next })
       } else {
-        setError(err?.message || 'Could not save the endpoint.')
+        setError(err?.message || 'Could not save the endpoint. Check the bridge and try again.')
       }
       setBusy(false)
       return
@@ -362,7 +372,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
 
   async function saveQuick(next) {
     if (!client || typeof client.quickEndpoint !== 'function') {
-      setQuickNotice({ text: 'The bridge is not reachable.', error: true })
+      setQuickNotice({ text: 'The bridge is not reachable. Check that it is running and try again.', error: true })
       setQuickConfirm(null)
       return
     }
@@ -377,7 +387,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
         ...(next.name ? { name: next.name, keyName: next.keyName } : {}),
       })
     } catch (err) {
-      setQuickNotice({ text: err?.message || 'Could not save the key.', error: true })
+      setQuickNotice({ text: err?.message || 'Could not save the key. Check the bridge and try again.', error: true })
       setQuickBusy(false)
       setQuickConfirm(null)
       return
@@ -423,7 +433,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
 
   async function remove(endpoint) {
     if (!client || typeof client.deleteEndpoint !== 'function') {
-      setError('The bridge is not reachable.')
+      setError('The bridge is not reachable. Check that it is running and try again.')
       return
     }
     setBusy(true)
@@ -431,7 +441,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
     try {
       await client.deleteEndpoint({ name: endpoint.name, confirmed: true })
     } catch (err) {
-      setError(err?.message || 'Could not delete the endpoint.')
+      setError(err?.message || 'Could not delete the endpoint. Check the bridge and try again.')
       setBusy(false)
       return
     }
@@ -444,7 +454,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
   async function refreshModels(endpoint) {
     if (!ownerReady) return
     if (!client || typeof client.endpointModels !== 'function' || typeof client.saveEndpoint !== 'function') {
-      setError('The bridge is not reachable.')
+      setError('The bridge is not reachable. Check that it is running and try again.')
       return
     }
     setBusy(true)
@@ -462,7 +472,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
       setBusy(false)
       await loadData({ reloadFailed: 'The models were saved, but the list could not be read.' })
     } catch (err) {
-      setError(err?.message || 'Could not refresh the models.')
+      setError(err?.message || 'Could not refresh the models. Check the bridge or API key and try again.')
       setBusy(false)
     }
   }
@@ -470,7 +480,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
   async function fetchModels(nameForFetch) {
     if (!ownerReady) return
     if (!client || typeof client.endpointModels !== 'function') {
-      setError('The bridge is not reachable.')
+      setError('The bridge is not reachable. Check that it is running and try again.')
       return
     }
     setBusy(true)
@@ -483,7 +493,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
       setModelText(modelsText(models))
       setNote(`Fetched ${endpointCount(models)} for ${nameForFetch}.`)
     } catch (err) {
-      setModelsError(err?.message || 'Could not fetch the models.')
+      setModelsError(err?.message || 'Could not fetch the models. Check the bridge or API key and try again.')
     } finally {
       setBusy(false)
       setModelsBusy(false)
@@ -561,8 +571,17 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
         </p>
       ) : null}
 
-      {loading ? <p className="endpoints-note mono">Loading endpoints.</p> : null}
-      {error ? <p className="endpoints-error mono">{error}</p> : null}
+      {loading ? <p className="endpoints-note mono">Loading endpoints...</p> : null}
+      {error ? (
+        <div className="endpoints-actions">
+          <p className="endpoints-error mono">{error}</p>
+          {readFailed && typeof client?.endpoints === 'function' ? (
+            <button type="button" className="hud-settings-switch" disabled={loading || busy} onClick={() => loadData()}>
+              Retry
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {note ? <p className="endpoints-note mono">{note}</p> : null}
 
       {!loading && endpoints.length === 0 ? (
@@ -579,7 +598,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
             </div>
             <div className="endpoints-meta mono">{endpointCount(endpoint.models)}</div>
             <ModelPicker
-              label="Model list"
+              label="Models"
               ariaLabel={`Models for ${endpoint.name}`}
               value={pickedModel[endpoint.name] ?? ''}
               choices={endpoint.models}
@@ -688,7 +707,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
               disabled={busy || confirm !== null}
               onChange={(event) => setModelText(event.target.value)}
             />
-            {!endpoints.some((entry) => entry.name === name.trim()) ? <p>Save first, then use Refresh models on its row.</p> : null}
+            {!endpoints.some((entry) => entry.name === name.trim()) ? <p>Save the endpoint first, then click Refresh models.</p> : null}
             <div className="endpoints-actions">
               {endpoints.some((entry) => entry.name === name.trim()) ? (
                 <ModelRefresh

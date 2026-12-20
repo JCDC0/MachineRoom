@@ -69,7 +69,7 @@ describe('the Lanes section in Settings', () => {
       await mount(root, client)
       await click(root, buttonWithText(container, 'Show'))
       expect(calls.showLane).toEqual([{ key: 'claude', confirmed: true }])
-      expect(container.textContent).toContain('Shown Claude Code.')
+      expect(container.textContent).toContain('Claude Code is shown again.')
       expect(container.querySelector('.mr-lanes-tag')).toBeNull()
     })
   })

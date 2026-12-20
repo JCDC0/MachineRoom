@@ -82,7 +82,7 @@ describe('StorageSettings', () => {
 
       expect(previewSpy).toHaveBeenCalledWith({ days: 40 })
       expect(archiveSpy).not.toHaveBeenCalled()
-      expect(container.textContent).toContain('3 files (4.5 KB) ready to move into archive/.')
+      expect(container.textContent).toContain('3 files (4.5 KB) ready to archive.')
       expect(container.textContent).toContain('agy-20260925-100000-001.log')
 
       await click(root, buttonWithText(container, 'Archive'))

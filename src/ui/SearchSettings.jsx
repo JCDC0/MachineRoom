@@ -83,6 +83,14 @@ export default function SearchSettings({ client = null }) {
   const [keyConfirm, setKeyConfirm] = useState(false)
   const confirmRef = useRef(null)
   const keyConfirmRef = useRef(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useDialogFocus(confirm, { containerRef: confirmRef })
   useDialogFocus(keyConfirm, { containerRef: keyConfirmRef })
@@ -105,29 +113,30 @@ export default function SearchSettings({ client = null }) {
     if (!client) return undefined
     if (typeof client.searchProvider !== 'function') {
       setLoading(false)
-      setFailed('Web search settings need a newer bridge.')
+      setFailed('Web search settings need a newer bridge. Update MachineRoom and restart it.')
       return undefined
     }
-    let active = true
-    setLoading(true)
-    Promise.resolve()
-      .then(() => client.searchProvider())
-      .then((answer) => {
-        if (!active) return
-        const next = searchChoiceFrom(answer)
-        setForm(next)
-        setSavedChoice(next)
-        setLoading(false)
-      })
-      .catch((error) => {
-        if (!active) return
-        setLoading(false)
-        setFailed(String(error?.message ?? 'Could not read the web search provider.'))
-      })
-    return () => {
-      active = false
-    }
+    loadProvider()
+    return undefined
   }, [client])
+
+  async function loadProvider() {
+    if (!client || typeof client.searchProvider !== 'function') return
+    setLoading(true)
+    setFailed('')
+    try {
+      const answer = await client.searchProvider()
+      if (!mountedRef.current) return
+      const next = searchChoiceFrom(answer)
+      setForm(next)
+      setSavedChoice(next)
+    } catch (error) {
+      if (!mountedRef.current) return
+      setFailed(String(error?.message ?? 'Could not read the web search provider. Check that the bridge is running and try again.'))
+    } finally {
+      if (mountedRef.current) setLoading(false)
+    }
+  }
 
   if (!client) return null
 
@@ -159,7 +168,7 @@ export default function SearchSettings({ client = null }) {
 
   async function saveKey() {
     if (!client || typeof client.setKey !== 'function') {
-      setNotice({ text: 'Web search settings need a newer bridge.', error: true })
+      setNotice({ text: 'Web search settings need a newer bridge. Update MachineRoom and restart it.', error: true })
       setKeyConfirm(false)
       return
     }
@@ -185,7 +194,7 @@ export default function SearchSettings({ client = null }) {
 
   async function save() {
     if (!client || typeof client.setSearchProvider !== 'function') {
-      setNotice({ text: 'Web search settings need a newer bridge.', error: true })
+      setNotice({ text: 'Web search settings need a newer bridge. Update MachineRoom and restart it.', error: true })
       setConfirm(false)
       return
     }
@@ -273,10 +282,19 @@ export default function SearchSettings({ client = null }) {
       )}
 
       <p className="mr-search-state mono">
-        {loading ? 'Loading' : `Saved: ${searchChoiceSummary(savedChoice)}`}
+        {loading ? 'Loading web search...' : `Saved: ${searchChoiceSummary(savedChoice)}`}
       </p>
       {problem !== '' && <p className="mr-search-state is-error">{problem}</p>}
-      {failed !== '' && <p className="mr-search-state is-error">{failed}</p>}
+      {failed !== '' && (
+        <div className="mr-search-actions">
+          <p className="mr-search-state is-error">{failed}</p>
+          {typeof client?.searchProvider === 'function' && (
+            <button type="button" className="mr-search-save" disabled={loading || busy} onClick={loadProvider}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       {notice.text !== '' && (
         <p className={`mr-search-state ${notice.error ? 'is-error' : 'is-good'}`}>{notice.text}</p>
       )}
