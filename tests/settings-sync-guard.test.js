@@ -56,7 +56,7 @@ describe('first reads that throw before they return a promise', () => {
     await withDom(async ({ container, root }) => {
       await mount(container, root, createElement(EndpointsPanel, { client }))
       expect(container.textContent).toContain('The endpoint read failed.')
-      expect(container.textContent).not.toContain('Loading endpoints.')
+      expect(container.textContent).not.toContain('Loading endpoints...')
     })
   })
 })

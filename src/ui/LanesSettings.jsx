@@ -4,7 +4,7 @@ import { deleteLaneText, removeLaneText } from './family.js'
 import { cleanText, laneSummary, projectName } from './sidebar.js'
 
 function messageOf(error) {
-  return error instanceof Error && error.message ? error.message : 'The bridge refused the change.'
+  return error instanceof Error && error.message ? error.message : 'The bridge refused the change. Check the bridge and try again.'
 }
 
 export default function LanesSettings({ client = null, project = '' }) {
@@ -104,7 +104,7 @@ export default function LanesSettings({ client = null, project = '' }) {
     setNotice('')
     try {
       await client.showLane({ key: lane.key, confirmed: true })
-      setNotice(`Shown ${lane.name || lane.key}.`)
+      setNotice(`${lane.name || lane.key} is shown again.`)
       await readLanes()
     } catch (failure) {
       setError(messageOf(failure))
@@ -137,9 +137,9 @@ export default function LanesSettings({ client = null, project = '' }) {
       <h3 id="mr-lanes-title" className="hud-settings-section-title">
         Lanes
       </h3>
-      {lanes === null ? <p className="mr-lanes-state mono">Loading lanes</p> : null}
+      {lanes === null ? <p className="mr-lanes-state mono">Loading lanes...</p> : null}
       {lanes !== null && rows.length === 0 && !error ? (
-        <p className="mr-lanes-state mono">No lanes are listed.</p>
+        <p className="mr-lanes-state mono">No lanes found.</p>
       ) : null}
       {rows.length > 0 ? (
         <ul className="mr-lanes-list">
@@ -170,7 +170,7 @@ export default function LanesSettings({ client = null, project = '' }) {
                       aria-label={
                         lane.custom === true
                           ? `Delete ${label} everywhere`
-                          : `Remove ${label} from this project`
+                          : `Remove ${label} from project`
                       }
                       onClick={() => askDelete(lane)}
                     >
@@ -184,7 +184,22 @@ export default function LanesSettings({ client = null, project = '' }) {
         </ul>
       ) : null}
       {notice ? <p className="mr-lanes-state mono">{notice}</p> : null}
-      {error ? <p className="mr-lanes-state mono is-error">{error}</p> : null}
+      {error ? (
+        <div className="mr-lanes-actions">
+          <p className="mr-lanes-state mono is-error">{error}</p>
+          <button
+            type="button"
+            className="mr-lanes-show"
+            disabled={busy}
+            onClick={() => {
+              setError('')
+              readLanes()
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
       {confirm ? (
         <div ref={confirmRef} className="mr-side-confirm" role="dialog" aria-modal="true" aria-label={confirm.label}>
           <section className="mr-side-confirm-card">

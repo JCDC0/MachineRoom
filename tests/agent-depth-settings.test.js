@@ -99,7 +99,7 @@ describe('the Subagents section', () => {
       expect(card).not.toBeNull()
       expect(card.querySelector('.mr-depth-confirm-text').textContent).toBe(UNLOCK_TEXT)
       expect(UNLOCK_TEXT).toBe(
-        'Allow subagents deeper than 2 levels? Each level can multiply the runs, tokens and cost of one task, and a deep tree is hard to stop. Only unlock this if you watch the costs.'
+        'Allow subagents deeper than 2 levels? Deeper trees cost more and are harder to stop.'
       )
       expect(client.calls.setAgentDepth).toEqual([])
 

@@ -190,7 +190,7 @@ export default function MusicPlayer() {
     <div className="hud-sound-player">
       <div className="hud-sound-row">
         <span className="hud-settings-label">Music</span>
-        <span className="hud-settings-value mono">{current?.name || (media.loading ? 'Loading' : 'Off')}</span>
+        <span className="hud-settings-value mono">{current?.name || (media.loading ? 'Loading...' : 'Off')}</span>
       </div>
       <div className="hud-sound-row">
         <label className="hud-settings-label" htmlFor="music-playlist">Playlist</label>
@@ -293,8 +293,8 @@ export default function MusicPlayer() {
           type="button"
           className="hud-sound-button"
           onClick={openMusicFolder}
-          aria-label="Open folder"
-          title="Open folder"
+          aria-label="Open music folder"
+          title="Open music folder"
         >
           <FolderIcon />
         </button>
@@ -337,7 +337,11 @@ export default function MusicPlayer() {
       {!media.loading && !media.failed && queue.length === 0 && media.list.folder && (
         <p className="hud-sound-empty mono">{media.list.folder}</p>
       )}
-      {media.failed && <p className="hud-sound-empty">Could not read the music folder.</p>}
+      {media.failed && (
+        <p className="hud-sound-empty">
+          Could not read the music folder. Check that the bridge is running and press Refresh.
+        </p>
+      )}
       {media.playError && <p className="hud-sound-empty">{media.playError}</p>}
       {media.openError && <p className="hud-sound-empty">{media.openError}</p>}
     </div>

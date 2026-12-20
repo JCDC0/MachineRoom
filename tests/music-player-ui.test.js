@@ -359,7 +359,7 @@ describe('the music player', () => {
       })
       await settle(5)
 
-      expect(container.textContent).toContain('Could not play alpha.mp3.')
+      expect(container.textContent).toContain('Could not play alpha.mp3. Check that the file exists and press Refresh.')
       expect(control(container, 'Play')).not.toBeNull()
     })
   })
@@ -675,7 +675,7 @@ describe('the music player', () => {
       })
       await settle(5)
 
-      const labels = ['Previous track', 'Play', 'Next track', 'Shuffle', 'Loop off', 'Open folder', 'Refresh', 'Mute music']
+      const labels = ['Previous track', 'Play', 'Next track', 'Shuffle', 'Loop off', 'Open music folder', 'Refresh', 'Mute music']
       for (const label of labels) {
         const button = control(container, label)
         expect(button).not.toBeNull()
@@ -684,7 +684,7 @@ describe('the music player', () => {
       }
 
       await act(async () => {
-        control(container, 'Open folder').click()
+        control(container, 'Open music folder').click()
       })
       await settle(5)
       expect(posts).toHaveLength(1)
@@ -694,7 +694,7 @@ describe('the music player', () => {
 
       openStatus = 501
       await act(async () => {
-        control(container, 'Open folder').click()
+        control(container, 'Open music folder').click()
       })
       await settle(5)
       expect(posts).toHaveLength(2)

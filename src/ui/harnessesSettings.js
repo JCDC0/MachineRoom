@@ -108,9 +108,9 @@ function pluralCount(count, singular) {
  */
 export function directApiSummary(counts) {
   if (!counts || typeof counts.keys !== 'number' || typeof counts.endpoints !== 'number') {
-    return 'Keys and endpoints are added in Direct API below.'
+    return 'Add keys and endpoints in the Direct API section.'
   }
-  return `${pluralCount(counts.keys, 'key')} and ${pluralCount(counts.endpoints, 'endpoint')} saved. Keys and endpoints are added in Direct API below.`
+  return `${pluralCount(counts.keys, 'key')} and ${pluralCount(counts.endpoints, 'endpoint')} saved. Add keys and endpoints in the Direct API section.`
 }
 
 /**

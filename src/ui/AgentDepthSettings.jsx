@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useDialogFocus } from './dialogFocus.js'
 
 export const UNLOCK_TEXT =
-  'Allow subagents deeper than 2 levels? Each level can multiply the runs, tokens and cost of one task, and a deep tree is hard to stop. Only unlock this if you watch the costs.'
+  'Allow subagents deeper than 2 levels? Deeper trees cost more and are harder to stop.'
 
 const DEPTH_CHOICES = [1, 2]
 const UNLOCKED_CHOICES = [1, 2, 3, 4]
@@ -84,6 +84,7 @@ export default function AgentDepthSettings({ client = null }) {
   const [state, setState] = useState({ limit: 2, unlocked: false, deepest: 0, deepestAgents: 0, rings: [] })
   const [loading, setLoading] = useState(available)
   const [error, setError] = useState('')
+  const [readFailed, setReadFailed] = useState(false)
   const [dialog, setDialog] = useState(null)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
@@ -104,16 +105,19 @@ export default function AgentDepthSettings({ client = null }) {
     const seq = ++readSeqRef.current
     setLoading(true)
     setError('')
+    setReadFailed(false)
     Promise.resolve()
       .then(() => client.agentDepth())
       .then((answer) => {
         if (!alive || seq !== readSeqRef.current) return
         setState(depthAnswer(answer))
+        setReadFailed(false)
         setLoading(false)
       })
       .catch((failure) => {
         if (!alive || seq !== readSeqRef.current) return
         setLoading(false)
+        setReadFailed(true)
         setError(String(failure?.message ?? failure))
       })
     return () => {
@@ -152,11 +156,30 @@ export default function AgentDepthSettings({ client = null }) {
     }
   }, [client, available])
 
+  async function retryRead() {
+    const seq = ++readSeqRef.current
+    setLoading(true)
+    setError('')
+    try {
+      const answer = await client.agentDepth()
+      if (!mountedRef.current || seq !== readSeqRef.current) return
+      setState(depthAnswer(answer))
+      setReadFailed(false)
+    } catch (failure) {
+      if (!mountedRef.current || seq !== readSeqRef.current) return
+      setReadFailed(true)
+      setError(String(failure?.message ?? failure))
+    } finally {
+      if (mountedRef.current && seq === readSeqRef.current) setLoading(false)
+    }
+  }
+
   async function save(patch) {
     if (busyRef.current) return
     busyRef.current = true
     setBusy(true)
     setError('')
+    setReadFailed(false)
     const payload = {
       limit: patch.limit ?? state.limit,
       unlocked: patch.unlocked ?? state.unlocked,
@@ -272,8 +295,17 @@ export default function AgentDepthSettings({ client = null }) {
           )}
         </div>
       </div>
-      {loading && <p className="mr-depth-state mono">Loading</p>}
-      {error !== '' && <p className="mr-depth-state mono is-error">{error}</p>}
+      {loading && <p className="mr-depth-state mono">Loading subagent depth...</p>}
+      {error !== '' && (
+        <div className="hud-settings-actions">
+          <p className="mr-depth-state mono is-error">{error}</p>
+          {readFailed && (
+            <button type="button" className="mr-depth-unlock" disabled={loading || busy} onClick={retryRead}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       {dialog && (
         <section
           id="mr-depth-confirm"

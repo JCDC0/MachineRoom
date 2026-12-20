@@ -16,7 +16,7 @@ describe('friendly settings states', () => {
       const form = container.querySelector('#endpoints-models').parentNode
       await type(root, container.querySelector('#endpoints-name'), 'New endpoint')
       expect(form.querySelector('button[aria-label="Refresh models"]')).toBeNull()
-      expect(form.textContent).toContain('Save first, then use Refresh models on its row.')
+      expect(form.textContent).toContain('Save the endpoint first, then click Refresh models.')
       await type(root, container.querySelector('#endpoints-name'), 'Saved')
       expect(form.querySelector('button[aria-label="Refresh models"]')).not.toBeNull()
     })
@@ -28,7 +28,7 @@ describe('friendly settings states', () => {
       await act(async () => { root.render(createElement(LanesSettings, { client })) })
       await settle()
       expect(container.textContent).toContain('Could not read lanes.')
-      expect(container.textContent).not.toContain('No lanes are listed.')
+      expect(container.textContent).not.toContain('No lanes found.')
     })
   })
 })

@@ -11,12 +11,12 @@ export const MCP_EMPTY_DRAFT = Object.freeze({
   args: '',
   url: '',
 })
-export const MCP_UNAVAILABLE = 'MCP tools need a newer bridge.'
+export const MCP_UNAVAILABLE = 'MCP tools need a newer bridge. Update MachineRoom and restart it.'
 export const MCP_NAME_PROBLEM = 'The server name must be 1 to 40 letters, digits, dashes or underscores.'
 export const MCP_TRANSPORT_PROBLEM = 'Choose stdio or http.'
 export const MCP_COMMAND_PROBLEM = 'Add the command that starts the server.'
 export const MCP_URL_PROBLEM = 'The server URL must start with http:// or https://.'
-export const MCP_ARGS_PROBLEM = 'The arguments must be a JSON object.'
+export const MCP_ARGS_PROBLEM = 'Arguments must be valid JSON wrapped in { }.'
 export const MCP_SERVER_PROBLEM = 'Choose the MCP server to call.'
 export const MCP_TOOL_PROBLEM = 'Add the tool name to call.'
 
@@ -190,7 +190,7 @@ export function mcpResultText(answer) {
   if (answer === null || answer === undefined) return ''
   if (typeof answer === 'string') return answer
   const problem = typeof answer.problem === 'string' ? answer.problem.trim() : ''
-  if (answer.ok === false) return problem || 'The tool call failed.'
+  if (answer.ok === false) return problem || 'The tool call failed. Check the server and try again.'
   if (Object.hasOwn(answer, 'result')) return prettyValue(answer.result)
   return prettyValue(answer)
 }
@@ -250,7 +250,7 @@ export default function McpSettings({
       setServers(mcpServerList(answer))
       setListError('')
     } catch (error) {
-      setListError(String(error?.message ?? 'Could not load the MCP servers.'))
+      setListError(String(error?.message ?? 'Could not load the MCP servers. Check that the bridge is running and try again.'))
     } finally {
       setLoading(false)
     }
@@ -270,7 +270,7 @@ export default function McpSettings({
       })
       .catch((error) => {
         if (!active) return
-        setListError(String(error?.message ?? 'Could not load the MCP servers.'))
+        setListError(String(error?.message ?? 'Could not load the MCP servers. Check that the bridge is running and try again.'))
         setLoading(false)
       })
     return () => {
@@ -302,7 +302,7 @@ export default function McpSettings({
       setNotice({ text: `Added ${name}.`, error: false })
       await readServers()
     } catch (error) {
-      setNotice({ text: String(error?.message ?? 'Could not add the MCP server.'), error: true })
+      setNotice({ text: String(error?.message ?? 'Could not add the MCP server. Check the bridge and try again.'), error: true })
     }
     setBusy('')
   }
@@ -320,7 +320,7 @@ export default function McpSettings({
       setNotice({ text: `${server.name} is ${next ? 'on' : 'off'}.`, error: false })
       await readServers()
     } catch (error) {
-      setNotice({ text: String(error?.message ?? 'Could not change the MCP server.'), error: true })
+      setNotice({ text: String(error?.message ?? 'Could not change the MCP server. Check the bridge and try again.'), error: true })
     }
     setBusy('')
   }
@@ -335,11 +335,11 @@ export default function McpSettings({
       await client.deleteMcpServer({ name: server.name, confirmed: true })
       setServers((current) => current.filter((entry) => entry.name !== server.name))
       setTester((current) => (current.server === server.name ? { ...current, server: '' } : current))
-      setNotice({ text: `Removed ${server.name}.`, error: false })
+      setNotice({ text: `Deleted ${server.name}.`, error: false })
       setRemoveConfirm(null)
       await readServers()
     } catch (error) {
-      setNotice({ text: String(error?.message ?? 'Could not remove the MCP server.'), error: true })
+      setNotice({ text: String(error?.message ?? 'Could not delete the MCP server. Check the bridge and try again.'), error: true })
     }
     setBusy('')
   }
@@ -360,7 +360,7 @@ export default function McpSettings({
       setToolsLoaded(true)
     } catch (error) {
       setTools([])
-      setToolErrors([String(error?.message ?? 'Could not read the MCP tools.')])
+      setToolErrors([String(error?.message ?? 'Could not read the MCP tools. Check the bridge and try again.')])
       setToolsLoaded(true)
     }
     setToolsBusy(false)
@@ -390,7 +390,7 @@ export default function McpSettings({
       const answer = await client.callMcpTool({ ...runConfirm, confirmed: true })
       setToolResult({ text: mcpResultText(answer), error: answer?.ok === false })
     } catch (error) {
-      setToolResult({ text: String(error?.message ?? 'The tool call failed.'), error: true })
+      setToolResult({ text: String(error?.message ?? 'The tool call failed. Check the server and try again.'), error: true })
     }
     setToolBusy(false)
     setRunConfirm(null)
@@ -411,8 +411,22 @@ export default function McpSettings({
 
       <div className="mr-mcp-group">
         <h4 className="mr-mcp-subtitle">Servers</h4>
-        {loading && <p className="mr-mcp-state mono">Loading</p>}
-        {listError !== '' && <p className="mr-mcp-state is-error">{listError}</p>}
+        {loading && <p className="mr-mcp-state mono">Loading servers...</p>}
+        {listError !== '' && (
+          <div className="endpoints-actions">
+            <p className="mr-mcp-state is-error">{listError}</p>
+            {supported && (
+              <button
+                type="button"
+                className="hud-settings-switch"
+                disabled={loading || busy !== ''}
+                onClick={readServers}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
         {!loading && listError === '' && servers.length === 0 && (
           <p className="mr-mcp-state">No MCP servers yet.</p>
         )}
@@ -427,7 +441,7 @@ export default function McpSettings({
                     type="button"
                     role="switch"
                     aria-checked={server.enabled}
-                    aria-label={`${server.enabled ? 'Disable' : 'Enable'} ${server.name}`}
+                    aria-label={`${server.name} enabled`}
                     className={`hud-settings-switch ${server.enabled ? 'is-on' : ''}`}
                     disabled={rowLocked}
                     onClick={() => toggleServer(server)}
@@ -440,7 +454,7 @@ export default function McpSettings({
                     disabled={rowLocked}
                     onClick={() => setRemoveConfirm(server)}
                   >
-                    Remove
+                    Delete
                   </button>
                 </div>
                 <p className="mr-mcp-target mono">{mcpServerTarget(server)}</p>
@@ -449,9 +463,9 @@ export default function McpSettings({
           </ul>
         )}
         {removeConfirm && (
-          <div ref={removeRef} className="brief-confirm-card" role="dialog" aria-modal="true" aria-label="Remove MCP server">
+          <div ref={removeRef} className="brief-confirm-card" role="dialog" aria-modal="true" aria-label="Delete MCP server">
             <p className="brief-confirm-warning">
-              {`Remove ${removeConfirm.name}? Its command and settings are lost.`}
+              {`Delete ${removeConfirm.name}? Its command and settings are lost.`}
             </p>
             <div className="brief-confirm-actions">
               <button
@@ -460,7 +474,7 @@ export default function McpSettings({
                 disabled={busy !== ''}
                 onClick={() => removeServer(removeConfirm)}
               >
-                Remove server
+                Delete server
               </button>
               <button
                 type="button"
@@ -516,7 +530,7 @@ export default function McpSettings({
               />
             </div>
             <div className="mr-mcp-field">
-              <label className="hud-settings-label" htmlFor="mr-mcp-args">Args</label>
+              <label className="hud-settings-label" htmlFor="mr-mcp-args">Arguments</label>
               <input
                 id="mr-mcp-args"
                 className="mr-mcp-input mono"
@@ -580,9 +594,9 @@ export default function McpSettings({
         {tools.length === 0 && (
           <p className="mr-mcp-state">
             {toolsBusy
-              ? 'Loading tools'
+              ? 'Loading tools...'
               : toolsLoaded
-                ? 'No tools answered.'
+                ? 'No tools found.'
                 : 'Refresh tools to list the tools each server offers.'}
           </p>
         )}

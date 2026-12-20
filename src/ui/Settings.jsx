@@ -284,7 +284,7 @@ export default function Settings({ open = true, effects, onChange, onSettingsCha
                             type="button"
                             role="switch"
                             aria-checked={effect.pulse === true}
-                            aria-label="Fine dust pulse"
+                            aria-label="Fine dust motion"
                             className={`hud-settings-switch ${effect.pulse ? 'is-on' : ''}`}
                             disabled={!effect.on}
                             onClick={() => updateEffect(key, { pulse: !effect.pulse })}

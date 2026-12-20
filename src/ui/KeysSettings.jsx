@@ -16,6 +16,7 @@ export default function KeysSettings({ client = null }) {
   const [names, setNames] = useState([])
   const [loading, setLoading] = useState(canList)
   const [error, setError] = useState('')
+  const [readFailed, setReadFailed] = useState(false)
   const [notice, setNotice] = useState('')
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
@@ -31,11 +32,13 @@ export default function KeysSettings({ client = null }) {
       .then((answer) => {
         if (!alive) return
         setNames(keyNamesFrom(answer))
+        setReadFailed(false)
         setLoading(false)
       })
       .catch((failure) => {
         if (!alive) return
         setLoading(false)
+        setReadFailed(true)
         setError(String(failure?.message ?? failure))
       })
     return () => {
@@ -44,12 +47,17 @@ export default function KeysSettings({ client = null }) {
   }, [client, canList])
 
   async function readKeys() {
+    setLoading(true)
     try {
       const answer = await client.keys()
       setNames(keyNamesFrom(answer))
       setError('')
+      setReadFailed(false)
     } catch (failure) {
+      setReadFailed(true)
       setError(String(failure?.message ?? failure))
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -58,7 +66,7 @@ export default function KeysSettings({ client = null }) {
     const name = confirm
     if (!canDelete) {
       setConfirm('')
-      setError('Keys need a newer bridge.')
+      setError('Keys need a newer bridge. Update MachineRoom and restart it.')
       return
     }
     setBusy(true)
@@ -97,7 +105,7 @@ export default function KeysSettings({ client = null }) {
   return (
     <section className="hud-settings-section mr-keys" aria-labelledby="mr-keys-title">
       <h3 id="mr-keys-title" className="hud-settings-section-title">Keys</h3>
-      {loading && <p className="mr-keys-state mono">Loading</p>}
+      {loading && <p className="mr-keys-state mono">Loading keys...</p>}
       {!loading && names.length === 0 && error === '' && (
         <p className="mr-keys-state mono">No saved keys.</p>
       )}
@@ -127,7 +135,16 @@ export default function KeysSettings({ client = null }) {
         </ul>
       )}
       {notice !== '' && <p className="mr-keys-state mono">{notice}</p>}
-      {error !== '' && <p className="mr-keys-state mono is-error">{error}</p>}
+      {error !== '' && (
+        <div className="hud-settings-actions">
+          <p className="mr-keys-state mono is-error">{error}</p>
+          {readFailed && (
+            <button type="button" className="mr-keys-delete" disabled={loading || busy} onClick={readKeys}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       {confirm !== '' && (
         <section
           id="mr-keys-confirm"

@@ -21,7 +21,7 @@ export function formatBytes(value) {
 }
 
 function messageOf(error) {
-  return error instanceof Error && error.message ? error.message : 'The storage request failed.'
+  return error instanceof Error && error.message ? error.message : 'The storage request failed. Check the bridge and try again.'
 }
 
 function parseDays(text) {
@@ -95,10 +95,17 @@ export default function StorageSettings({ client = null }) {
 
   async function refreshSummary() {
     if (!shown) return
+    setLoading(true)
     try {
       const answer = await client.storage()
-      if (mountedRef.current) setSummary(answer ?? null)
-    } catch {}
+      if (!mountedRef.current) return
+      setSummary(answer ?? null)
+      setError('')
+    } catch (failure) {
+      if (mountedRef.current) setError(messageOf(failure))
+    } finally {
+      if (mountedRef.current) setLoading(false)
+    }
   }
 
   async function runPreview() {
@@ -181,7 +188,7 @@ export default function StorageSettings({ client = null }) {
       <h3 id="mr-storage-title" className="hud-settings-section-title">
         Storage
       </h3>
-      {loading && <p className="mr-search-state">Loading storage usage</p>}
+      {loading && <p className="mr-search-state">Loading storage usage...</p>}
       {summary ? (
         <>
           <ul className="mr-lanes-list" aria-label="Storage usage by kind">
@@ -203,7 +210,7 @@ export default function StorageSettings({ client = null }) {
           </div>
           {cleanWorktrees.length > 0 ? (
             <>
-              <p className="mr-search-hint">Clean merged worktrees (not moved automatically):</p>
+              <p className="mr-search-hint">Clean merged worktrees (remove manually):</p>
               <ul className="mr-lanes-list" aria-label="Clean merged worktrees">
                 {cleanWorktrees.map((item) => (
                   <li className="mr-lanes-row" key={item.lane || item.path}>
@@ -255,7 +262,7 @@ export default function StorageSettings({ client = null }) {
           <p className="mr-search-state">
             {preview.count === 0
               ? `No finished files older than ${preview.days} ${preview.days === 1 ? 'day' : 'days'} to archive.`
-              : `${preview.count} ${preview.count === 1 ? 'file' : 'files'} (${formatBytes(preview.totalBytes)}) ready to move into archive/.`}
+              : `${preview.count} ${preview.count === 1 ? 'file' : 'files'} (${formatBytes(preview.totalBytes)}) ready to archive.`}
           </p>
           {shownPreviewFiles.length > 0 ? (
             <ul className="mr-lanes-list" aria-label="Archive preview files">
@@ -294,7 +301,16 @@ export default function StorageSettings({ client = null }) {
       ) : null}
 
       {notice ? <p className="mr-search-state is-good">{notice}</p> : null}
-      {error ? <p className="mr-search-state is-error">{error}</p> : null}
+      {error ? (
+        <div className="mr-search-actions">
+          <p className="mr-search-state is-error">{error}</p>
+          {!summary && (
+            <button type="button" className="mr-search-save" disabled={loading || busy} onClick={refreshSummary}>
+              Retry
+            </button>
+          )}
+        </div>
+      ) : null}
 
       {confirmOpen && preview ? (
         <section
@@ -309,7 +325,7 @@ export default function StorageSettings({ client = null }) {
             {`Move ${preview.count} ${preview.count === 1 ? 'file' : 'files'} (${formatBytes(preview.totalBytes)}) older than ${preview.days} ${preview.days === 1 ? 'day' : 'days'} to archive?`}
           </p>
           <p className="mr-search-confirm-detail">
-            Files keep their names under the archive month folder. Nothing is deleted.
+            Files move into the monthly archive folder without deleting them.
           </p>
           <div className="mr-search-confirm-actions">
             <button
