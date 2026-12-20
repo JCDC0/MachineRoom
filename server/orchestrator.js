@@ -62,6 +62,7 @@ export const DEFAULT_AUTOCOMPACT_VALUE = 80
 export const DEFAULT_AUTOCOMPACT_PERCENT = 80
 const COMPACT_RULES_LIMIT = 2000
 export const CONFIRM_HARNESS_PROBLEM = 'Confirm the harness change first.'
+export const HARNESS_MODE_CHANGED_PROBLEM = 'The mode changed while the card was open. Open it again.'
 export const DEFAULT_COMPACT_RULES =
   "keep the owner's goals and standing rules in the owner's words, the decisions made and why, each lane run started with its branch and result, the files changed, what is unfinished or blocked, and the next steps; leave out tool output, logs and work already merged and checked."
 export const COMPACT_PROMPT =
@@ -2846,6 +2847,12 @@ ${modelSummary}` : modelSummary
     if (running && !running.done) return { status: 409, body: { error: COMPACT_RUNNING_PROBLEM } }
     const changedHarness = nextHarness !== harness
     const keptMode = changedHarness ? mode : (mode ?? legacyMode(harness))
+    const keepsMode = keptMode !== 'bypass' || !changedHarness
+    const nextMode = keepsMode && modesFor(nextHarness).some((entry) => entry.id === keptMode) ? keptMode : defaultMode(nextHarness)
+    const expectedMode = typeof body?.mode === 'string' ? body.mode.trim() : body?.mode
+    if (expectedMode !== undefined && expectedMode !== null && expectedMode !== '' && nextMode !== expectedMode) {
+      return { status: 409, body: { error: HARNESS_MODE_CHANGED_PROBLEM } }
+    }
     harness = nextHarness
     model = nextModel
     reportedWindow = null
@@ -2861,8 +2868,7 @@ ${modelSummary}` : modelSummary
       s.opencodeSessionId = null
     }
     contextWindow = resolveContextWindow(model, harness, windowOption, laneDetails())
-    const keepsMode = keptMode !== 'bypass' || !changedHarness
-    mode = keepsMode && modesFor(harness).some((entry) => entry.id === keptMode) ? keptMode : defaultMode(harness)
+    mode = nextMode
     persist()
     notify()
     refreshContextWindow()

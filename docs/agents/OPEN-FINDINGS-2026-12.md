@@ -8,7 +8,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-CORE-RUNNER.md` (P792) | 20 | 20 | 0 | 0 |
 | `AUDIT-2026-12-ENGINE-LEAKS.md` (P818) | 14 | 14 | 0 | 0 |
 | `AUDIT-2026-12-ENGINE-UI.md` (P791) | 14 | 14 | 0 | 0 |
-| `AUDIT-2026-12-REVIEW-100.md` (P898) | 3 | 1 | 2 | 0 |
+| `AUDIT-2026-12-REVIEW-100.md` (P898) | 3 | 2 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-101.md` (P900) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-102.md` (P902) | 3 | 3 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-103.md` (P912) | 8 | 8 | 0 | 0 |
@@ -36,7 +36,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 1 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-126.md` (P989) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-127.md` (P999) | 6 | 6 | 0 | 0 |
-| Total | 148 | 124 | 24 | 0 |
+| Total | 148 | 125 | 23 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -125,7 +125,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | ---: | --- | --- | --- | --- |
 | 1 | Medium | Starting lane rereads other runs' logs on every interrupt poll | fixed by P899 | `server/runs.js:2103-2129` checks `readLockState(lane)` first and gates `currentOpenRuns()` to once per 1000 ms while polling locks every 20 ms (`tests/lane-interrupt.test.js:1325-1379`). |
 | 2 | Medium | Hermes database guess can leave a lane in the owner feed | open | `scripts/run-lane.mjs:2548, 2560, 2590-2598, 2800-2803` and `server/hermes-sessions.js:310-337`: `refreshSession` saves the first `tentativeSessionId` and stops polling, and exiting without a printed or usage ID clears it so the session is no longer excluded from the owner feed (listed in `LIMITS.md:41`). |
-| 3 | Medium | Family Tree confirmation can show one mode and save another | open | `src/ui/FamilyTree.jsx:134-137, 989-991, 1289, 1376-1435` and `server/orchestrator.js:2835-2869`: `askSetup` computes `modeLabel` when opening the dialog and calls `setOrchestratorHarness` without passing a predicted mode, so `setHarness` keeps the mode from current server state without comparing (listed in `LIMITS.md:41`). |
+| 3 | Medium | Family Tree confirmation can show one mode and save another | fixed by P1019 | `src/ui/FamilyTree.jsx`, `src/control/client.js`, `src/control/mock.js` and `server/orchestrator.js`: `askSetup` sends the shown `mode` on implicit-mode harness changes, and `setHarness` answers 409 `The mode changed while the card was open. Open it again.` when the resulting mode does not match. Requests without `mode` keep the old behaviour. |
 
 ## `AUDIT-2026-12-REVIEW-101.md` (P900)
 

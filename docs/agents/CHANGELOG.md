@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Send the mode shown on the Family Tree confirm card with implicit harness changes and refuse a stale or mismatched mode with 409 `The mode changed while the card was open. Open it again.` on `POST /api/orchestrator/harness` (P1019, review 100 finding 3).
+
 - Check all 87 numbered findings from December 2026 reviews 100 to 127 against `main` in `docs/agents/OPEN-FINDINGS-2026-12.md`: 63 fixed (58 by brief, 5 without a brief), 24 open (3 Medium including 1 by design, 21 Low) (P1018).
 - Return `false` from `inRoomRepo` in `server/lanes-source.js` when a log's `meta.project` is not a git checkout, so it settles after one scan instead of rereading meta and retrying git every 60 s; keep `null` and the 60 s retry for timeouts (P1017, backend audit finding 7).
 
