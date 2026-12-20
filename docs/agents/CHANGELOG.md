@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Mark reported untracked files as existing (lowering `missingFiles` and bumping `fileVersion`) in `src/live/livePlayer.js`, track per-folder untracked counts and skip repeated empty `pruneUntracked` passes in `ensureFile` in `src/model/state.js`, and record Hermes `retiredFloorTime` and OpenCode `evictedSeq` and `sent` bounds in `docs/agents/architecture/LIMITS.md` (P1034, review 128 findings 2 to 5).
+
 - Report a lane stop attempt in `stopLane` only after the kill loop finishes with no failed kill and no unseen run (still before descendants and leftovers), so a failed runner kill or unseen run prints no success report and exits 1 (P1030b, review 108 finding 4).
 - Return `'The bridge stopped.'` and write no run record when `stopAll()` stops the bridge during `waitForItemClose` in `stopRunningItem` in `server/runs.js`, keeping review 104 L1 part two as a recorded limit (P1031).
 

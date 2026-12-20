@@ -22,8 +22,21 @@ export function createLivePlayer({ tree, agents, onActivity = () => {} }) {
 
   function addFile(path) {
     pendingRemovals.delete(path)
-    if (state.untrackedFiles?.delete(path)) for (const dir of ancestors(path)) state.untrackedDirs?.delete(dir)
-    if (state.files.has(path)) return
+    state.untrackedFiles?.delete(path)
+    if (state.untrackedDirs?.size > 0) {
+      for (const dir of ancestors(path)) {
+        if (dir !== '') state.untrackedDirs.delete(dir)
+      }
+    }
+    const existing = state.files.get(path)
+    if (existing) {
+      if (!existing.exists) {
+        existing.exists = true
+        state.missingFiles -= 1
+        state.fileVersion = (state.fileVersion ?? 0) + 1
+      }
+      return
+    }
     state.files.set(path, { path, exists: true, reads: 0, writes: 0, failed: false, yellow: false })
     for (const dir of ancestors(path)) if (!state.dirs.has(dir)) state.dirs.set(dir, { path: dir, opened: false })
   }
@@ -61,6 +74,15 @@ export function createLivePlayer({ tree, agents, onActivity = () => {} }) {
     const file = state.files.get(path)
     if (!file) return false
     state.files.delete(path)
+    if (state.untrackedFiles?.delete(path) && state.untrackedDirs instanceof Map) {
+      for (const dir of ancestors(path)) {
+        if (dir === '') continue
+        const count = state.untrackedDirs.get(dir)
+        if (count === undefined) continue
+        if (count <= 1) state.untrackedDirs.delete(dir)
+        else state.untrackedDirs.set(dir, count - 1)
+      }
+    }
     if (!file.exists) state.missingFiles -= 1
     for (const folder of ancestors(path)) if (folder !== '') folders.add(folder)
     state.fileVersion = (state.fileVersion ?? 0) + 1

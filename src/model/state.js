@@ -94,7 +94,8 @@ export function createState(tree, agents) {
     files,
     dirs,
     untrackedFiles: new Set(),
-    untrackedDirs: new Set(),
+    untrackedDirs: new Map(),
+    untrackedPruneBlocked: false,
     agents: roster,
     now: 0,
     recent: [],
@@ -189,44 +190,36 @@ function openCallPaths(state) {
   return held
 }
 
-function pruneUntrackedDirs(state, folders) {
-  if (folders.size === 0) return
+function dropUntrackedDirs(state, path) {
   const untrackedDirs = state.untrackedDirs
-  for (const path of state.untrackedFiles) {
-    let at = path.lastIndexOf('/')
-    while (at > 0) {
-      const folder = path.slice(0, at)
-      if (folders.delete(folder) && folders.size === 0) return
-      at = folder.lastIndexOf('/')
+  if (!(untrackedDirs instanceof Map) || untrackedDirs.size === 0) return
+  for (const dir of ancestors(path)) {
+    if (dir === '') continue
+    const count = untrackedDirs.get(dir)
+    if (count === undefined) continue
+    if (count <= 1) {
+      untrackedDirs.delete(dir)
+      state.dirs.delete(dir)
+    } else {
+      untrackedDirs.set(dir, count - 1)
     }
-  }
-  for (const path of state.files.keys()) {
-    let at = path.lastIndexOf('/')
-    while (at > 0) {
-      const folder = path.slice(0, at)
-      if (folders.delete(folder)) {
-        untrackedDirs.delete(folder)
-        if (folders.size === 0) return
-      }
-      at = folder.lastIndexOf('/')
-    }
-  }
-  for (const folder of folders) {
-    state.dirs.delete(folder)
-    untrackedDirs.delete(folder)
   }
 }
 
 function pruneUntracked(state) {
   const untracked = state.untrackedFiles
-  if (!(untracked instanceof Set) || untracked.size <= UNTRACKED_FILE_LIMIT) return
+  if (!(untracked instanceof Set)) return
+  if (untracked.size <= UNTRACKED_FILE_LIMIT) {
+    state.untrackedPruneBlocked = false
+    return
+  }
   const held = openCallPaths(state)
-  const folders = new Set()
-  for (const path of [...untracked]) {
+  for (const path of untracked) {
     if (untracked.size <= UNTRACKED_FILE_LIMIT) break
     const file = state.files.get(path)
     if (!file) {
       untracked.delete(path)
+      dropUntrackedDirs(state, path)
       continue
     }
     if (held.has(path)) continue
@@ -234,11 +227,9 @@ function pruneUntracked(state) {
     state.files.delete(path)
     if (!file.exists) state.missingFiles -= 1
     state.fileVersion = (state.fileVersion ?? 0) + 1
-    for (const dir of ancestors(path)) {
-      if (dir !== '' && state.untrackedDirs?.has(dir)) folders.add(dir)
-    }
+    dropUntrackedDirs(state, path)
   }
-  pruneUntrackedDirs(state, folders)
+  state.untrackedPruneBlocked = untracked.size > UNTRACKED_FILE_LIMIT
 }
 
 function ensureFile(state, path) {
@@ -253,10 +244,12 @@ function ensureFile(state, path) {
     ancestors(path).forEach((dir) => {
       if (!state.dirs.has(dir)) {
         state.dirs.set(dir, { path: dir, opened: false })
-        if (dir !== '' && state.untrackedDirs instanceof Set) state.untrackedDirs.add(dir)
+        if (dir !== '' && state.untrackedDirs instanceof Map) state.untrackedDirs.set(dir, 1)
+      } else if (dir !== '' && state.untrackedDirs instanceof Map && state.untrackedDirs.has(dir)) {
+        state.untrackedDirs.set(dir, state.untrackedDirs.get(dir) + 1)
       }
     })
-    pruneUntracked(state)
+    if (!state.untrackedPruneBlocked) pruneUntracked(state)
   } else if (state.untrackedFiles instanceof Set && state.untrackedFiles.has(path)) {
     state.untrackedFiles.delete(path)
     state.untrackedFiles.add(path)
@@ -438,7 +431,10 @@ export function apply(state, activity) {
         label: typeof activity.label === 'string' ? activity.label : '',
         touches,
       })
-      if (work.openCalls.size > CALL_LIMIT) work.openCalls.delete(work.openCalls.keys().next().value)
+      if (work.openCalls.size > CALL_LIMIT) {
+        work.openCalls.delete(work.openCalls.keys().next().value)
+        state.untrackedPruneBlocked = false
+      }
       if (selected) {
         Object.assign(agent, work)
         if (activity.keepFinished !== true) agent.status = 'working'

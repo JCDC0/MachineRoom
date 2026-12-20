@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { makeTree } from '../src/model/paths.js'
 import { CALL_LIMIT, RECENT_KEEP_MS, RECENT_LIMIT, UNTRACKED_FILE_LIMIT, apply, createState, freshRecent } from '../src/model/state.js'
 
@@ -169,6 +169,7 @@ describe('untracked touched files', () => {
     apply(state, call('hermes', 'touch-live-dir', [touch('shared-dir/temp.js')], 7))
     apply(state, endCall('hermes', 'touch-live-dir', 8))
     state.files.set('shared-dir/real.js', { path: 'shared-dir/real.js', exists: true, reads: 0, writes: 0, failed: false, yellow: false })
+    state.untrackedDirs.delete('shared-dir')
 
     for (let i = 0; i < UNTRACKED_FILE_LIMIT + 5; i += 1) {
       const time = 10 + i * 2
@@ -233,5 +234,77 @@ describe('untracked touched files', () => {
     expect(state.files.has('held-dir/one.js')).toBe(false)
     expect(state.files.has('held-dir/two.js')).toBe(true)
     expect(state.dirs.has('held-dir')).toBe(true)
+  })
+
+  it('drops empty untracked folders by count without scanning state.files and keeps nested and tree folders', () => {
+    const state = createState(tree, agents)
+    const keysSpy = vi.spyOn(state.files, 'keys')
+    apply(state, { type: 'run.start', agent: 'hermes', runId: 'r1', time: 0, order: 0 })
+
+    apply(state, call('hermes', 'n1', [touch('nest/a/one.js')], 1))
+    apply(state, endCall('hermes', 'n1', 2))
+    apply(state, call('hermes', 'n2', [touch('nest/b/two.js')], 3))
+    apply(state, endCall('hermes', 'n2', 4))
+    apply(state, call('hermes', 't1', [touch('src/extra.js')], 5))
+    apply(state, endCall('hermes', 't1', 6))
+
+    for (let i = 0; i < UNTRACKED_FILE_LIMIT + 3; i += 1) {
+      const time = 10 + i * 2
+      apply(state, call('hermes', `f${i}`, [touch(`only-${i}/item.js`)], time))
+      apply(state, endCall('hermes', `f${i}`, time + 1))
+    }
+
+    expect(state.files.has('nest/a/one.js')).toBe(false)
+    expect(state.dirs.has('nest/a')).toBe(false)
+    expect(state.files.has('nest/b/two.js')).toBe(false)
+    expect(state.dirs.has('nest/b')).toBe(false)
+    expect(state.dirs.has('nest')).toBe(false)
+    expect(state.files.has('src/extra.js')).toBe(false)
+    expect(state.files.has('src/a.js')).toBe(true)
+    expect(state.dirs.has('src')).toBe(true)
+    expect(state.dirs.has('only-0')).toBe(false)
+    expect(state.dirs.has('only-1')).toBe(false)
+    expect(state.dirs.has('only-2')).toBe(false)
+    expect(state.dirs.has('only-3')).toBe(true)
+    expect(state.dirs.has(`only-${UNTRACKED_FILE_LIMIT + 2}`)).toBe(true)
+    expect(keysSpy).not.toHaveBeenCalled()
+    keysSpy.mockRestore()
+  })
+
+  it('skips rescanning untracked files on each touch while held files exceed the cap until a call ends', () => {
+    const state = createState(tree, agents)
+    const iterSpy = vi.spyOn(state.untrackedFiles, Symbol.iterator)
+    const keysSpy = vi.spyOn(state.files, 'keys')
+    apply(state, { type: 'run.start', agent: 'hermes', runId: 'r1', time: 0, order: 0 })
+
+    const baseTouches = Array.from({ length: UNTRACKED_FILE_LIMIT }, (_, i) => touch(`held/f${i}.js`))
+    apply(state, call('hermes', 'base', baseTouches, 1))
+    expect(state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT)
+    expect(iterSpy).toHaveBeenCalledTimes(0)
+
+    apply(state, call('hermes', 'overflow-0', [touch('held-extra/f0.js')], 2))
+    expect(state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT + 1)
+    expect(iterSpy).toHaveBeenCalledTimes(1)
+
+    for (let i = 1; i <= 50; i += 1) {
+      apply(state, call('hermes', `burst-${i}`, [touch(`burst-${i}/item.js`)], 10 + i))
+    }
+    expect(state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT + 51)
+    expect(iterSpy).toHaveBeenCalledTimes(1)
+
+    apply(state, endCall('hermes', 'burst-1', 100))
+    expect(iterSpy).toHaveBeenCalledTimes(2)
+    expect(state.files.has('burst-1/item.js')).toBe(false)
+    expect(state.dirs.has('burst-1')).toBe(false)
+    expect(state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT + 50)
+
+    apply(state, call('hermes', 'after-end', [touch('after-end/item.js')], 101))
+    expect(iterSpy).toHaveBeenCalledTimes(2)
+
+    apply(state, { type: 'run.end', agent: 'hermes', runId: 'r1', time: 102, order: 102, ok: true })
+    expect(state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT)
+    expect(keysSpy).not.toHaveBeenCalled()
+    iterSpy.mockRestore()
+    keysSpy.mockRestore()
   })
 })
