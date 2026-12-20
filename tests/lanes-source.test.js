@@ -16,6 +16,19 @@ import { readFrames, startLaneBridge, waitFor } from './helpers/bridge.js'
 import { testGitEnv } from './helpers/gitEnv.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
+const fsSpy = vi.hoisted(() => ({ onRead: null }))
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    readFileSync: (...args) => {
+      if (typeof fsSpy.onRead === 'function') fsSpy.onRead(args[0])
+      return actual.readFileSync(...args)
+    },
+  }
+})
+
 vi.mock('../server/codex-rollout.js', async (importOriginal) => ({
   ...(await importOriginal()),
   findCodexRollout: vi.fn(() => 'rollout-missing.jsonl'),
@@ -971,36 +984,49 @@ describe('the V5 audit fixes in the lane source', () => {
   })
 
   it.each([
-    { miss: 'a deleted worktree', answer: false, backsOff: true },
-    { miss: 'a timed-out check', answer: null, backsOff: true },
-  ])('checks $miss again only as often as it should', async ({ answer, backsOff }) => {
+    { miss: 'a non-git folder', answer: false, retries: false },
+    { miss: 'a timed-out check', answer: null, retries: true },
+  ])('checks $miss again only as often as it should', async ({ answer, retries }) => {
     const base = tempDir()
     const runs = join(base, 'runs')
     const main = join(base, 'project')
     const worktree = join(base, 'worktree')
     mkdirSync(runs, { recursive: true })
     const log = 'opencode-gone-20261024-140001'
-    writeFileSync(join(runs, `${log}.meta.json`), JSON.stringify({ project: worktree }))
+    const metaPath = join(runs, `${log}.meta.json`)
+    writeFileSync(metaPath, JSON.stringify({ project: worktree }))
     writeFileSync(join(runs, `${log}.log`), `${toolLine(`${worktree}/src/a.js`)}\n`)
+    const frames = []
     let shift = 0
     let calls = 0
+    let metaReads = 0
+    fsSpy.onRead = (target) => {
+      if (resolve(String(target)).toLowerCase() === resolve(metaPath).toLowerCase()) metaReads += 1
+    }
+    cleanups.push(() => { fsSpy.onRead = null })
     const source = createLanesSource({
       folder: runs, projectRoot: main, repoRoot: main,
       lanes: lanesFor({ opencode: worktree }), scanMs: 10, pollMs: 10,
       now: () => Date.now() + shift,
       mainCheckoutOf: (folder) => folder === worktree ? (calls += 1, answer) : main,
       watchFolder: () => ({ on() {}, close() {} }),
+      onFrame: (frame) => frames.push(frame),
     })
     cleanups.push(() => source.stop())
     source.start()
     await waitFor(() => calls >= 1, { what: 'the first check' })
+    expect(metaReads).toBe(1)
     await new Promise((done) => setTimeout(done, 200))
-    if (backsOff) {
-      expect(calls).toBe(1)
-      shift = 60001
+    expect(calls).toBe(1)
+    shift = 60001
+    if (retries) {
       await waitFor(() => calls === 2, { what: 'the check a minute later' })
+      expect(metaReads).toBeGreaterThan(1)
     } else {
-      expect(calls).toBeGreaterThan(2)
+      await new Promise((done) => setTimeout(done, 100))
+      expect(calls).toBe(1)
+      expect(metaReads).toBe(1)
+      expect(frames).toHaveLength(0)
     }
   })
 

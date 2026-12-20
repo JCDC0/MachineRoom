@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Return `false` from `inRoomRepo` in `server/lanes-source.js` when a log's `meta.project` is not a git checkout, so it settles after one scan instead of rereading meta and retrying git every 60 s; keep `null` and the 60 s retry for timeouts (P1017, backend audit finding 7).
+
 - Check all 61 findings from the four December 2026 deep audits against `main` in `docs/agents/OPEN-FINDINGS-2026-12.md`: 60 fixed, 1 Low open (P1016).
 - Folder cards say `1 item` and `1 folder`, not `1 items` and `1 folders`.
 - Test Retry recovery and repeated failure for Subagents, Direct API and the team builder, and update `readError` instead of `actionError` when a team builder retry fails (P1015).
