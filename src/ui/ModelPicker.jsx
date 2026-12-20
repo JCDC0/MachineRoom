@@ -355,7 +355,7 @@ export default function ModelPicker({
   function togglePin(row) {
     if (!pinsReady || pinSavePending.current) return
     if (!pins.includes(row.id) && pins.length >= PIN_LIMIT) {
-      setPinError('At most 200 models can be pinned.')
+      setPinError('At most 200 models can be pinned. Unpin one first.')
       return
     }
     const previous = pins
@@ -370,7 +370,7 @@ export default function ModelPicker({
         .then(() => client.saveModelPins({ pins: next }))
         .catch(() => {
           setPins(previous)
-          setPinError('The pin could not be saved.')
+          setPinError('The pin could not be saved. Check the bridge or API key and try again.')
         })
         .finally(() => { pinSavePending.current = false })
     }
@@ -408,6 +408,7 @@ export default function ModelPicker({
   }
 
   const triggerText = shown ? shown.name : allowDefault && placeholder === 'Choose a model' ? defaultText : placeholder
+  const triggerAriaLabel = ariaLabel ? `${ariaLabel}: ${triggerText}` : triggerText
 
   return (
     <div
@@ -422,14 +423,14 @@ export default function ModelPicker({
       <div className="mr-model-row">
         {inline ? (
           <Chip id={id} ref={triggerRef} className="mr-picker-trigger hud-strip-model" label={label} value={triggerText}
-            aria-label={ariaLabel} aria-haspopup="dialog" open={open} title={triggerText} disabled={disabled}
+            aria-label={triggerAriaLabel} aria-haspopup="dialog" open={open} title={triggerText} disabled={disabled}
             onClick={() => (open ? close() : setOpen(true))} />
         ) : <button
           type="button"
           id={id}
           ref={triggerRef}
           className="mr-picker-trigger mono"
-          aria-label={ariaLabel}
+          aria-label={triggerAriaLabel}
           aria-haspopup="dialog"
           aria-expanded={open}
           title={triggerText}

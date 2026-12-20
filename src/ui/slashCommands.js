@@ -2,8 +2,8 @@ import { visibleChatText } from './orchestratorChat.js'
 
 const SLASH_COMMAND_LIMIT = 200
 const SLASH_DESCRIPTION_LIMIT = 160
-export const GRANT_USAGE = 'Use /grant LANES [SUBS] with whole numbers from 0, for example /grant 3 1.'
-export const REVOKE_USAGE = 'Use /revoke with no arguments.'
+export const GRANT_USAGE = 'Use /grant LANES [SUB_ORCHESTRATORS] with whole numbers from 0. Example: /grant 3 1.'
+export const REVOKE_USAGE = 'Use /revoke with nothing after it.'
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9:._-]*$/
 const SOURCES = new Set(['room', 'command', 'skill'])

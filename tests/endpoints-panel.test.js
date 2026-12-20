@@ -338,7 +338,7 @@ describe('EndpointsPanel', () => {
           })
         )
       })
-      const trigger = container.querySelector('button[aria-label="Models for OpenRouter Work"]')
+      const trigger = container.querySelector('button[aria-label="Models for OpenRouter Work: 1 model"]')
       expect(trigger).not.toBeNull()
       expect(trigger.textContent).toContain('1 model')
       await click(root, trigger)

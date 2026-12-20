@@ -4,7 +4,7 @@ const TOKENS_MAX = 10000000
 export const RULES_LIMIT = 2000
 const DEFAULT_AUTOCOMPACT_PERCENT = 80
 export const DEFAULT_COMPACT_RULES =
-  "Keep the owner's goals and standing rules in the owner's words, the decisions made and why, each lane run started with its branch and result, the files changed, what is unfinished or blocked, and the next steps. Leave out tool output, logs and work already merged and checked."
+  'Keep your goals, rules and decisions with their reasons. Include each lane run, its branch, result, changed files, blockers and next steps. Leave out logs, tool output and merged work.'
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -90,7 +90,7 @@ function compactsAtTokens(mode, value, window = null) {
 
 export function compactsAtLine(mode, value, window = null) {
   const tokens = compactsAtTokens(mode, value, window)
-  if (tokens === null) return parseNumber(value) !== null && mode === 'percent' ? "Waits for the model's context window" : ''
+  if (tokens === null) return parseNumber(value) !== null && mode === 'percent' ? 'Needs the model context size to compute tokens' : ''
   const size = contextWindowOf(window)
   return size === null ? `Compacts at ${tokens} tokens` : `Compacts at ${tokens} of ${size} tokens`
 }

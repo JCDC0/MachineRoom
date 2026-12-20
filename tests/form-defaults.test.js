@@ -173,7 +173,7 @@ describe('form defaults and row model names', () => {
       await mountTree(root, childClient)
       await chooseAction(root, rowByLabel(container, 'Orchestrator'), 'Add a lane under this…')
       const form = container.querySelector('.mr-family-child')
-      const trigger = form.querySelector('.mr-picker-trigger[aria-label="New agent model"]')
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('New agent model'))
       expect(trigger.textContent).toContain('Harness default')
 
       const label = form.querySelector('input[aria-label="New agent label"]')
@@ -195,7 +195,7 @@ describe('form defaults and row model names', () => {
       await mountTree(root, subClient)
       await chooseAction(root, rowByLabel(container, 'Coder'), 'Make sub from this lane…')
       const form = container.querySelector('.mr-family-sub-form')
-      const trigger = form.querySelector('.mr-picker-trigger[aria-label="Sub orchestrator model"]')
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Sub orchestrator model'))
       expect(trigger.textContent).toContain('Harness default')
 
       await act(async () => {
@@ -223,7 +223,7 @@ describe('form defaults and row model names', () => {
       await settle()
 
       const form = container.querySelector('.mr-team-form')
-      const trigger = form.querySelector('.mr-picker-trigger[aria-label="Model for the new sub orchestrators"]')
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
       expect(trigger.textContent).toContain('Harness default')
       expect(buttonWithText(form, 'Save')).not.toBeNull()
 
@@ -275,7 +275,7 @@ describe('form defaults and row model names', () => {
       expect(form.textContent).toContain('Choose a model for this harness.')
       expect(buttonWithText(form, 'Save')).toBeNull()
 
-      const trigger = form.querySelector('.mr-picker-trigger[aria-label="Model for the new sub orchestrators"]')
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
       expect(trigger.textContent).toContain('Choose a model')
       expect(buttonWithText(form, 'Save')).toBeNull()
 
@@ -291,7 +291,7 @@ describe('form defaults and row model names', () => {
       await mountTree(root, childClient)
       await chooseAction(root, rowByLabel(container, 'Orchestrator'), 'Add a lane under this…')
       const form = container.querySelector('.mr-family-child')
-      const trigger = form.querySelector('.mr-picker-trigger[aria-label="New agent model"]')
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('New agent model'))
 
       await click(root, trigger)
       await settle()
@@ -321,7 +321,7 @@ describe('form defaults and row model names', () => {
       await mountTree(root, subClient)
       await chooseAction(root, rowByLabel(container, 'Coder'), 'Make sub from this lane…')
       const form = container.querySelector('.mr-family-sub-form')
-      const trigger = form.querySelector('.mr-picker-trigger[aria-label="Sub orchestrator model"]')
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Sub orchestrator model'))
 
       await click(root, trigger)
       await settle()
@@ -353,7 +353,7 @@ describe('form defaults and row model names', () => {
       await settle()
 
       const form = container.querySelector('.mr-team-form')
-      const trigger = form.querySelector('.mr-picker-trigger[aria-label="Model for the new sub orchestrators"]')
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
       await click(root, trigger)
       await settle()
       const flash = form

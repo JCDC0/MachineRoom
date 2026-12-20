@@ -92,7 +92,7 @@ export default function AutocompactInput({ orchestrator = null, client = null, o
     if (saving) return
     if (typeof client?.setAutocompact !== 'function') {
       setConfirm(false)
-      setError('The bridge cannot change autocompact.')
+      setError('The bridge cannot change autocompact. Check that you are on a live bridge and try again.')
       return
     }
     setSaving(true)
@@ -106,7 +106,7 @@ export default function AutocompactInput({ orchestrator = null, client = null, o
       setSaved('Saved.')
       onSaved(answer)
     } catch (failure) {
-      setError(messageOf(failure, 'The bridge refused the change.'))
+      setError(messageOf(failure, 'The bridge refused the change. Check that you are on a live bridge and try again.'))
     } finally {
       setSaving(false)
     }
@@ -157,7 +157,6 @@ export default function AutocompactInput({ orchestrator = null, client = null, o
         max={mode === 'tokens' ? 10000000 : 100}
         step={mode === 'tokens' ? 1 : 'any'}
         value={value}
-        aria-label="Autocompact value"
         aria-invalid={Boolean(problem)}
         onChange={(event) => {
           dirtyRef.current.value = true
@@ -196,7 +195,7 @@ export default function AutocompactInput({ orchestrator = null, client = null, o
         </button>
         {saved && <span className="mr-autocompact-saved mono">{saved}</span>}
       </div>
-      {!canSave && <p className="mr-autocompact-note">The bridge cannot change autocompact.</p>}
+      {!canSave && <p className="mr-autocompact-note">The bridge cannot change autocompact. Check that you are on a live bridge and try again.</p>}
       {confirm && (
         <section className="mr-orch-confirm" aria-label="Save autocompact">
           <p className="mr-orch-confirm-text">{`Save autocompact for ${name}?`}</p>

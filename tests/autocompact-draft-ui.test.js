@@ -33,8 +33,10 @@ describe('the autocompact form under a poll', () => {
       await mount(root, FIRST)
 
       const rules = container.querySelector('textarea[aria-label="Compact rules"]')
-      const value = container.querySelector('input[aria-label="Autocompact value"]')
+      const value = container.querySelector('input.mr-autocompact-number')
       const on = container.querySelector('input[aria-label="Autocompact"]')
+      expect(container.querySelector(`label[for="${value.id}"]`)?.textContent).toBe('Compact at')
+      expect(value.getAttribute('aria-label')).toBeNull()
       expect(rules.value).toBe('Server rules')
       expect(value.value).toBe('160000')
 

@@ -209,7 +209,7 @@ describe('the lane conversation view', () => {
       await mount(root, { client, lane: 'opencode', laneName: 'OpenCode', onRecipientSend: () => {}, recipientOptions: [] })
       expect(requested).toEqual([{ lane: 'opencode' }])
       expect(container.textContent).toContain('No runs yet.')
-      expect(container.textContent).not.toContain('Nothing has been said yet.')
+      expect(container.textContent).not.toContain('Nothing said yet.')
       expect(container.textContent).not.toContain('has no run that can read')
       expect(container.querySelector('textarea').getAttribute('placeholder')).toBe('Start OpenCode with a message')
     })
@@ -419,7 +419,7 @@ describe('the lane conversation view', () => {
       expect(card.textContent).toContain(`Started: ${STARTED}`)
       expect(stopCalls).toEqual([])
 
-      await click(root, buttonWithText(card, 'Confirm'))
+      await click(root, buttonWithText(card, 'Stop'))
       await settle(15)
       expect(stopCalls).toEqual([{ lane: 'opencode', startedAt: STARTED, confirmed: true }])
       expect(buttonWithText(container, 'Stop')).toBeNull()
@@ -466,7 +466,7 @@ describe('the lane conversation view', () => {
         picker.dispatchEvent({ type: 'change', bubbles: true })
       })
       expect(container.textContent).not.toContain('Run B')
-      expect(container.textContent).toContain('Reading the conversation.')
+      expect(container.textContent).toContain('Loading conversation...')
     })
   })
 
@@ -516,7 +516,7 @@ describe('the lane conversation view', () => {
       })
       expect(container.textContent).not.toContain('Running A')
       expect(buttonWithText(container, 'Stop')).toBeNull()
-      expect(container.textContent).toContain('Reading the conversation.')
+      expect(container.textContent).toContain('Loading conversation...')
     })
   })
 
@@ -722,7 +722,7 @@ describe('the lane conversation view', () => {
         expect(sent()).toBeNull()
         await open('opencode')
         expect(sent()?.textContent ?? '').toContain(text)
-        expect(sent()?.textContent ?? '').toContain('Read by the runner')
+        expect(sent()?.textContent ?? '').toContain('Read by the agent')
       })
     }
   })

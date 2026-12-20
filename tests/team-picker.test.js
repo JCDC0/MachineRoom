@@ -133,7 +133,7 @@ describe('Build a team ModelPicker', () => {
 
       const picker = form.querySelector('.mr-picker')
       expect(picker).not.toBeNull()
-      const trigger = picker.querySelector('button.mr-picker-trigger[aria-label="Model for the new sub orchestrators"]')
+      const trigger = picker.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
       expect(trigger).not.toBeNull()
       expect(trigger.textContent).toContain('Harness default')
 
@@ -180,7 +180,7 @@ describe('Build a team ModelPicker', () => {
       await openTeamForm(root, container)
 
       const form = container.querySelector('.mr-team-form')
-      const trigger = form.querySelector('.mr-picker-trigger[aria-label="Model for the new sub orchestrators"]')
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
       expect(trigger).not.toBeNull()
       await click(root, trigger)
       await settle()
@@ -222,7 +222,7 @@ describe('Build a team ModelPicker', () => {
       await openTeamForm(root, container)
 
       const form = container.querySelector('.mr-team-form')
-      const trigger = form.querySelector('.mr-picker-trigger[aria-label="Model for the new sub orchestrators"]')
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
       expect(trigger).not.toBeNull()
       await click(root, trigger)
       await settle()
@@ -323,7 +323,7 @@ describe('Build a team ModelPicker', () => {
       })
       await settle()
 
-      const trigger = form.querySelector('.mr-picker-trigger[aria-label="Model for the new sub orchestrators"]')
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
       expect(trigger).not.toBeNull()
       expect(trigger.textContent).toContain('Claude Sonnet 4.6')
 

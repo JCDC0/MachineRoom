@@ -230,7 +230,7 @@ describe('AutocompactInput', () => {
 
   it('says when the bridge cannot change autocompact', () => {
     const html = renderToString(createElement(AutocompactInput, { orchestrator: answer, client: {} }))
-    expect(html).toContain('The bridge cannot change autocompact.')
+    expect(html).toContain('The bridge cannot change autocompact. Check that you are on a live bridge and try again.')
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Save<\/button>/)
   })
 })

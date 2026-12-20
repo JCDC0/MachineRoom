@@ -66,7 +66,7 @@ describe('the Team tab', () => {
 
       const empty = container.querySelector('.mr-orch-empty')
       expect(empty).not.toBeNull()
-      expect(empty.textContent).toBe('Could not read Frontend.')
+      expect(empty.textContent).toBe('Could not read Frontend. Try again or restart the bridge.')
       expect(empty.textContent).not.toBe('Nothing said yet.')
     })
   })

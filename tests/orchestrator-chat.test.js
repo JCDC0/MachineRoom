@@ -258,12 +258,11 @@ describe('orchestratorChat helpers', () => {
     const chat = normalizeChat({ state: 'idle', seats })
     expect(chat.seats).toMatchObject({ ring: 1, nextRing: null, depth: 2, grant: { lanes: 2, subs: 0 } })
     const grantLine = seatConfirmText({ kind: 'grant', lanes: 3, subs: 1 }, chat.seats, { id: 'neon', name: 'Neon' })
-    expect(grantLine).toContain('3 lanes turned on in ring 1 (2 of 4 seats free)')
+    expect(grantLine).toContain('Allow Neon to turn on up to 3 lanes in ring 1 (2 of 4 seats free)')
     expect(grantLine).toContain('0 subs (ring 1 is the last allowed ring at depth 2)')
-    expect(grantLine).toContain('AGY needs Bypass mode')
+    expect(grantLine).toContain('Antigravity needs Bypass mode')
     const revokeLine = seatConfirmText({ kind: 'revoke' }, chat.seats, { id: 'neon', name: 'Neon' })
-    expect(revokeLine).toContain('from 2 lanes and 0 subs to 0 lanes and 0 subs on ring 1 (2 of 4 seats free)')
-    expect(revokeLine).toContain('Agents already made stay as they are.')
+    expect(revokeLine).toBe("Remove Neon's agent seat grant? Existing agents stay active. This notifies Neon.")
   })
 
   it('finds an orchestrator in the agent list by key, name or role', () => {
@@ -640,7 +639,7 @@ describe('sendChatMessage', () => {
     }
     expect(await sendChatMessage(client, 'Build it.', 'frontend')).toEqual({
       ok: false,
-      error: 'The orchestrator is not connected.',
+      error: 'The orchestrator is not connected. Connect to a live bridge and try again.',
     })
     expect(calls).toEqual([])
   })
@@ -648,11 +647,11 @@ describe('sendChatMessage', () => {
   it('refuses a client with no send call at all', async () => {
     expect(await sendChatMessage(null, 'Build it.')).toEqual({
       ok: false,
-      error: 'The orchestrator is not connected.',
+      error: 'The orchestrator is not connected. Connect to a live bridge and try again.',
     })
     expect(await sendChatMessage({}, 'Build it.')).toEqual({
       ok: false,
-      error: 'The orchestrator is not connected.',
+      error: 'The orchestrator is not connected. Connect to a live bridge and try again.',
     })
   })
 
@@ -669,7 +668,7 @@ describe('sendChatMessage', () => {
     const silent = { sendOrchestrator: async () => Promise.reject('no') }
     expect(await sendChatMessage(silent, 'Build it.')).toEqual({
       ok: false,
-      error: 'Could not send the message.',
+      error: 'Could not send the message. Try again or restart the bridge.',
     })
   })
 
@@ -1174,7 +1173,7 @@ describe('talking to a lane and seeing agent messages', () => {
         text: o.textContent.trim(),
       }))
       expect(options).toEqual([
-        { value: 'orchestrator', text: 'Orchestrator' },
+        { value: 'orchestrator', text: 'Main' },
         { value: 'frontend', text: 'Frontend' },
         { value: 'opencode', text: 'OpenCode' },
         { value: 'claude', text: 'Claude' },
@@ -1807,7 +1806,7 @@ describe('OrchestratorChat panel', () => {
     )
     expect(html).toContain('class="mr-orch is-inline"')
     expect(html).not.toContain('id="hud-orchestrator-chat"')
-    expect(html).toContain('Ask the orchestrator anything')
+    expect(html).toContain('Ask Main anything')
     expect(html).toContain('class="mr-orch-form mr-composer-box"')
     expect(html).toContain('class="ui-chip mr-picker-trigger hud-strip-model"')
     expect(html).not.toContain('title="Refresh models"')
@@ -1913,7 +1912,7 @@ describe('OrchestratorChat panel', () => {
         root.render(chat('sub-frontend', [main, sub]))
       })
       expect(container.textContent).not.toContain('Old frontend line.')
-      expect(container.textContent).toContain('Reading the chat.')
+      expect(container.textContent).toContain('Loading chat...')
     })
   })
 
@@ -2337,7 +2336,7 @@ describe('OrchestratorChat panel', () => {
     expect(html).toContain('Header done.')
     expect(html).not.toContain('<textarea')
     expect(html).not.toContain('class="mr-orch-form')
-    expect(html).not.toContain('Ask the orchestrator anything')
+    expect(html).not.toContain('Ask Main anything')
   })
 
   it('renders nothing when closed', () => {
@@ -2396,7 +2395,7 @@ describe('Hud and Waiting with an orchestrator', () => {
       expect(html).toContain('class="hud-lower-main"')
       expect(html).toContain('class="hud-lower-crumb mono"')
       expect(html).toContain('class="mr-orch is-inline"')
-      expect(html).toContain('Ask the orchestrator anything')
+      expect(html).toContain('Ask Main anything')
       expect(html).toContain('class="ui-chip mr-picker-trigger hud-strip-model"')
       expect(html).toContain('class="hud-strip-compact"')
       expect(html).not.toContain('id="hud-orchestrator-chat"')

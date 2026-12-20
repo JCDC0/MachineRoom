@@ -232,11 +232,7 @@ export function seatConfirmText(command, seatInfo, { id = 'orchestrator', name =
   const ownText = ringConfirmLabel(ownRing, ring)
   const subText = nextRing !== null ? ringConfirmLabel(subRing, nextRing) : ''
   if (command?.kind === 'revoke') {
-    const current = info
-      ? `from ${pluralCount(info.grant.lanes, 'lane')} and ${pluralCount(info.grant.subs, 'sub')} to 0 lanes and 0 subs`
-      : 'to 0 lanes and 0 subs'
-    const ringLine = subText ? `${ownText} and ${subText}` : ownText
-    return `Revoke ${who}'s seat grant (${current} on ${ringLine})? Agents already made stay as they are. This posts a room notice to ${who}.`
+    return `Remove ${who}'s agent seat grant? Existing agents stay active. This notifies ${who}.`
   }
   const lanes = wholeCount(command?.lanes) ? command.lanes : 0
   const requestedSubs = wholeCount(command?.subs) ? command.subs : 0
@@ -247,9 +243,9 @@ export function seatConfirmText(command, seatInfo, { id = 'orchestrator', name =
       ? ` and 0 subs (ring ${ring} is the last allowed ring at depth ${info.depth})`
       : ' and 0 subs'
   const agyNote = info?.harness === 'agy' && info.mode && info.mode !== 'bypass'
-    ? ' AGY needs Bypass mode to use a seat grant.'
+    ? ' Antigravity needs Bypass mode to use a seat grant.'
     : ''
-  return `Grant ${who} up to ${pluralCount(lanes, 'lane')} turned on in ${ownText}${subPart}? This posts a room notice to ${who}.${agyNote}`
+  return `Allow ${who} to turn on up to ${pluralCount(lanes, 'lane')} in ${ownText}${subPart}? This notifies ${who}.${agyNote}`
 }
 
 export function normalizeChat(payload) {
@@ -840,12 +836,12 @@ function sendCall(client, text, id) {
 
 export async function sendChatMessage(client, text, id = 'orchestrator') {
   const call = sendCall(client, text, id)
-  if (!call) return { ok: false, error: 'The orchestrator is not connected.' }
+  if (!call) return { ok: false, error: 'The orchestrator is not connected. Connect to a live bridge and try again.' }
   try {
     await client[call.method](...call.args)
     return { ok: true }
   } catch (failure) {
-    return { ok: false, error: errorText(failure, 'Could not send the message.') }
+    return { ok: false, error: errorText(failure, 'Could not send the message. Try again or restart the bridge.') }
   }
 }
 

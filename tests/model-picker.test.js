@@ -436,7 +436,7 @@ describe('ModelPicker', () => {
       await act(async () => { rejectSave(new Error('Save failed')) })
       expect(container.querySelector('[aria-label="Pin GPT-5"]').getAttribute('aria-pressed')).toBe('false')
       expect(container.querySelector('[aria-label="Unpin Free Model"]').getAttribute('aria-pressed')).toBe('true')
-      expect(container.querySelector('[role="alert"]').textContent).toBe('The pin could not be saved.')
+      expect(container.querySelector('[role="alert"]').textContent).toBe('The pin could not be saved. Check the bridge or API key and try again.')
     })
   })
 

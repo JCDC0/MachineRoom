@@ -187,6 +187,7 @@ export default function OrchestratorChat({
   const logRef = useRef(null)
   const inputRef = useRef(null)
   const readChatRef = useRef(null)
+  const readTeamRef = useRef(null)
   const readListRef = useRef(null)
   const readCommandsRef = useRef(null)
   const chatTicketsRef = useRef({})
@@ -209,7 +210,7 @@ export default function OrchestratorChat({
   const chat = chats[selected] ?? normalizeChat(null)
   const loaded = Boolean(loadedIds[selected])
   const state = loaded ? chat.state : current?.state ?? chat.state
-  const status = teamSelected ? "Every orchestrator's messages" : state === 'working' ? 'Working' : state === 'paused' ? 'Paused' : 'Waiting for you'
+  const status = teamSelected ? 'Every orchestrator chat' : state === 'working' ? 'Working' : state === 'paused' ? 'Paused' : 'Waiting for you'
   const tone = teamSelected || state === 'idle' ? 'waiting' : statusTone(state)
   const count = charCount(draft)
   const slashQuery = slashOpen ? commandQuery(draft) : null
@@ -218,7 +219,7 @@ export default function OrchestratorChat({
   const slashNote = commandError
     ? commandError
     : commands.length === 0
-      ? 'Reading commands.'
+      ? 'Loading commands...'
       : slashItems.length === 0
         ? 'No commands found.'
         : ''
@@ -306,10 +307,11 @@ export default function OrchestratorChat({
     })),
     { id: TEAM_TAB, label: 'Team' },
   ]
+  const recipientName = selected === 'orchestrator' ? 'Main' : current?.name || selected
   const startText =
     selected === 'orchestrator'
       ? startConfirmText(project, harness, mode, modeList)
-      : `${current?.name || selected} runs on this project${startModeText(mode, modeList) || '.'} It plans for its lanes, works in its scope and reports to the main orchestrator.`
+      : `${current?.name || selected} works on this project${startModeText(mode, modeList) || '.'} It leads its assigned lanes and reports to Main.`
 
   useEffect(() => {
     if (!open) return undefined
@@ -335,7 +337,7 @@ export default function OrchestratorChat({
         setList(items.filter((entry) => entry && typeof entry === 'object' && typeof entry.id === 'string' && entry.id))
       } catch (failure) {
         if (stopped) return
-        setListError(errorText(failure, 'Could not read the orchestrator list.'))
+        setListError(errorText(failure, 'Could not read the orchestrator list. Try again or restart the bridge.'))
       }
     }
 
@@ -387,7 +389,7 @@ export default function OrchestratorChat({
     if (!open || teamSelected) return undefined
     if (typeof client?.orchestratorCommands !== 'function') {
       setCommands([])
-      setCommandError('Commands are not available here.')
+      setCommandError('Commands are not available here. Connect to a live bridge and try again.')
       return undefined
     }
     let stopped = false
@@ -401,7 +403,7 @@ export default function OrchestratorChat({
       } catch (failure) {
         if (stopped) return
         setCommands([])
-        setCommandError(errorText(failure, 'Commands are not available.'))
+        setCommandError(errorText(failure, 'Commands are not available. Try again or restart the bridge.'))
       }
     }
 
@@ -441,7 +443,7 @@ export default function OrchestratorChat({
       } catch (failure) {
         if (stopped || !newest()) return
         setLoadedIds((currentLoaded) => ({ ...currentLoaded, [id]: true }))
-        setReadError(errorText(failure, 'Could not read the orchestrator.'))
+        setReadError(errorText(failure, 'Could not read the orchestrator. Try again or restart the bridge.'))
       }
     }
 
@@ -507,16 +509,17 @@ export default function OrchestratorChat({
         setTeamFailed(failed)
         setReadError(
           failed.length > 0
-            ? `Could not read ${failed.map((id) => teamName(id)).join(', ')}.`
+            ? `Could not read ${failed.map((id) => teamName(id)).join(', ')}. Try again or restart the bridge.`
             : null
         )
       } catch (failure) {
         if (stopped || !newest()) return
         setTeamFailed([...ids])
-        setReadError(errorText(failure, 'Could not read the team.'))
+        setReadError(errorText(failure, 'Could not read the team. Try again or restart the bridge.'))
       }
     }
 
+    readTeamRef.current = readTeam
     readTeam()
     const timer = setInterval(readTeam, ORCH_REFRESH_MS)
     let unsubscribe = null
@@ -530,6 +533,7 @@ export default function OrchestratorChat({
       stopped = true
       clearInterval(timer)
       unsubscribe?.()
+      readTeamRef.current = null
     }
   }, [open, client, teamKey, teamSelected])
 
@@ -716,19 +720,19 @@ export default function OrchestratorChat({
 
   async function sendToLane(text, id) {
     if (!client || typeof client.sendOrchestrator !== 'function') {
-      return { ok: false, error: 'The orchestrator is not connected.' }
+      return { ok: false, error: 'The orchestrator is not connected. Connect to a live bridge and try again.' }
     }
     try {
       await client.sendOrchestrator(text, { id, worktree: separateWorktree })
       return { ok: true }
     } catch (failure) {
-      return { ok: false, error: errorText(failure, 'Could not send the message.') }
+      return { ok: false, error: errorText(failure, 'Could not send the message. Try again or restart the bridge.') }
     }
   }
 
   async function deliver(text, id = toRecipient) {
     if (!client) {
-      setError('The orchestrator is not connected.')
+      setError('The orchestrator is not connected. Connect to a live bridge and try again.')
       return
     }
     setSending(true)
@@ -768,7 +772,7 @@ export default function OrchestratorChat({
 
   async function branchMessage(line, index) {
     if (typeof client?.branchOrchestratorSession !== 'function') {
-      setError('The bridge cannot start a branch.')
+      setError('The bridge cannot start a branch. Update or restart the bridge.')
       return
     }
     if (sending) return
@@ -785,7 +789,7 @@ export default function OrchestratorChat({
       await readChatRef.current?.()
       await readListRef.current?.()
     } catch (failure) {
-      setError(errorText(failure, 'Could not branch the conversation.'))
+      setError(errorText(failure, 'Could not branch the conversation. Try again or restart the bridge.'))
     } finally {
       setSending(false)
     }
@@ -827,7 +831,7 @@ export default function OrchestratorChat({
 
   async function startConversation() {
     if (typeof client?.newOrchestratorSession !== 'function') {
-      setError('The bridge cannot start a new conversation.')
+      setError('The bridge cannot start a new conversation. Update or restart the bridge.')
       return
     }
     setSending(true)
@@ -840,7 +844,7 @@ export default function OrchestratorChat({
       await readChatRef.current?.()
       await readListRef.current?.()
     } catch (failure) {
-      setError(errorText(failure, 'Could not start a new conversation.'))
+      setError(errorText(failure, 'Could not start a new conversation. Try again or restart the bridge.'))
     } finally {
       setSending(false)
     }
@@ -848,7 +852,7 @@ export default function OrchestratorChat({
 
   async function sendSeatCommand(text) {
     if (!client) {
-      setError('The orchestrator is not connected.')
+      setError('The orchestrator is not connected. Connect to a live bridge and try again.')
       return
     }
     const version = selectionRef.current.version
@@ -925,7 +929,7 @@ export default function OrchestratorChat({
 
   async function compactConfirmed() {
     if (typeof client?.compactOrchestrator !== 'function') {
-      setError('The bridge cannot compact the conversation.')
+      setError('The bridge cannot compact the conversation. Update or restart the bridge.')
       return
     }
     setCompacting(true)
@@ -938,7 +942,7 @@ export default function OrchestratorChat({
       setSlashOpen(false)
       await readChatRef.current?.()
     } catch (failure) {
-      setError(errorText(failure, 'Could not compact the conversation.'))
+      setError(errorText(failure, 'Could not compact the conversation. Try again or restart the bridge.'))
     } finally {
       setCompacting(false)
     }
@@ -966,7 +970,7 @@ export default function OrchestratorChat({
     if (stopping) return
     const method = tree ? 'stopTree' : 'stopOrchestrator'
     if (!client || typeof client[method] !== 'function') {
-      setError('The orchestrator is not connected.')
+      setError('The orchestrator is not connected. Connect to a live bridge and try again.')
       return
     }
     const version = selectionRef.current.version
@@ -994,7 +998,7 @@ export default function OrchestratorChat({
       onOrchestratorChange()
     } catch (failure) {
       if (selectionRef.current.version === version) {
-        setError(errorText(failure, 'Could not stop the orchestrator.'))
+        setError(errorText(failure, 'Could not stop the orchestrator. Try again or restart the bridge.'))
       }
     } finally {
       setStopping(false)
@@ -1070,7 +1074,7 @@ export default function OrchestratorChat({
         setModels(answer)
       }
     }).catch((failure) => {
-      if (active) setModelsError(messageOf(failure, 'Models are not available.'))
+      if (active) setModelsError(messageOf(failure, 'Models are not available. Try again or restart the bridge.'))
     }).finally(() => {
       if (active) setModelsLoading(false)
     })
@@ -1080,7 +1084,7 @@ export default function OrchestratorChat({
   async function saveModel(value) {
     if (value === (modelSaved || model) || modelSaving) return
     if (typeof client?.setOrchestratorModel !== 'function') {
-      setModelError('The bridge cannot set a model.')
+      setModelError('The bridge cannot set a model. Update or restart the bridge.')
       return
     }
     const version = selectionRef.current.version
@@ -1092,7 +1096,7 @@ export default function OrchestratorChat({
       setModelSaved(value)
       onOrchestratorChange()
     } catch (failure) {
-      if (selectionRef.current.version === version) setModelError(messageOf(failure, 'The bridge refused the model.'))
+      if (selectionRef.current.version === version) setModelError(messageOf(failure, 'The bridge refused the model. Try again or restart the bridge.'))
     } finally {
       if (selectionRef.current.version === version) setModelSaving(false)
     }
@@ -1111,7 +1115,7 @@ export default function OrchestratorChat({
     setEffortOpen(false)
     if (value === shownEffort || effortSaving) return
     if (typeof client?.setOrchestratorEffort !== 'function') {
-      setEffortError('The bridge cannot set an effort.')
+      setEffortError('The bridge cannot set an effort. Update or restart the bridge.')
       return
     }
     const version = selectionRef.current.version
@@ -1127,7 +1131,7 @@ export default function OrchestratorChat({
       setEffortSaved(value)
       onOrchestratorChange()
     } catch (failure) {
-      if (selectionRef.current.version === version) setEffortError(messageOf(failure, 'The bridge refused the effort.'))
+      if (selectionRef.current.version === version) setEffortError(messageOf(failure, 'The bridge refused the effort. Try again or restart the bridge.'))
     } finally {
       if (selectionRef.current.version === version) setEffortSaving(false)
     }
@@ -1154,7 +1158,7 @@ export default function OrchestratorChat({
   async function saveMode(next) {
     if (!next || modeSaving) return
     if (typeof client?.setOrchestratorMode !== 'function') {
-      setModeError('The bridge cannot set a mode.')
+      setModeError('The bridge cannot set a mode. Update or restart the bridge.')
       return
     }
     setModeSaving(true)
@@ -1183,7 +1187,7 @@ export default function OrchestratorChat({
       noteModeSaved()
       onOrchestratorChange()
     } catch (failure) {
-      setModeError(messageOf(failure, 'The bridge refused the mode.'))
+      setModeError(messageOf(failure, 'The bridge refused the mode. Try again or restart the bridge.'))
     } finally {
       setModeSaving(false)
     }
@@ -1206,7 +1210,7 @@ export default function OrchestratorChat({
     if (typeof client?.answerApproval !== 'function') {
       setApprovalError((current) => ({
         ...current,
-        [approvalId]: 'The bridge cannot answer approvals.',
+        [approvalId]: 'The bridge cannot answer approvals. Update or restart the bridge.',
       }))
       return
     }
@@ -1228,7 +1232,7 @@ export default function OrchestratorChat({
     } catch (failure) {
       setApprovalError((current) => ({
         ...current,
-        [approvalId]: messageOf(failure, 'Could not answer the approval.'),
+        [approvalId]: messageOf(failure, 'Could not answer the approval. Try again or restart the bridge.'),
       }))
     } finally {
       setAnswering((current) => {
@@ -1328,7 +1332,7 @@ export default function OrchestratorChat({
       liveRuns={liveRuns} tick={tick} inline={inline} recipientOptions={availableLanes} recipients={subs}
       onRecipientChange={changeRecipient} onBack={() => setLaneChoice('')}
       onRecipientSend={(text) => sendToLane(text, lane.key)}
-      worktreeChoice={<Switch label="Worktree" checked={separateWorktree} onChange={(checked) => setSeparateWorktree(checked)} />} />
+      worktreeChoice={<Switch label="Separate worktree" checked={separateWorktree} onChange={(checked) => setSeparateWorktree(checked)} />} />
   }
 
   return (
@@ -1386,6 +1390,21 @@ export default function OrchestratorChat({
         <div className="mr-orch-error" role="alert">
           {problem ? <p>{problem}</p> : null}
           {listError ? <p>{listError}</p> : null}
+          {readError || listError ? (
+            <button
+              type="button"
+              className="mr-orch-line-action"
+              onClick={() => {
+                if (readError) {
+                  if (teamSelected) readTeamRef.current?.()
+                  else readChatRef.current?.()
+                }
+                if (listError) readListRef.current?.()
+              }}
+            >
+              Retry
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -1394,10 +1413,10 @@ export default function OrchestratorChat({
           {teamRows.length === 0 ? (
             <p className="mr-orch-empty">
               {teamFailed.length > 0
-                ? readError || 'Could not read the team.'
+                ? readError || 'Could not read the team. Try again or restart the bridge.'
                 : teamReady
                   ? 'Nothing said yet.'
-                  : 'Reading the team.'}
+                  : 'Loading team...'}
             </p>
           ) : (
             teamRows.map((line) => (
@@ -1425,7 +1444,7 @@ export default function OrchestratorChat({
           <div className="mr-orch-log" role="log" aria-live="polite" ref={logRef} onScroll={onLogScroll}>
             {lines.length === 0 ? (
               <p className="mr-orch-empty">
-                {loaded ? 'Tell the orchestrator what you want built.' : 'Reading the chat.'}
+                {loaded ? `Tell ${recipientName} what you want built.` : 'Loading chat...'}
               </p>
             ) : (
               lines.map((line, index) => {
@@ -1611,7 +1630,7 @@ export default function OrchestratorChat({
               <p className="mr-orch-confirm-text">
                 {compactKeep
                   ? `Compact the conversation and keep: ${compactKeep}`
-                  : 'Compact the conversation? The next turn starts a new session with the summary.'}
+                  : 'Compact the conversation? Next message starts from the summary.'}
               </p>
               <div className="mr-orch-confirm-actions">
                 <button
@@ -1737,8 +1756,8 @@ export default function OrchestratorChat({
               ref: inputRef,
               value: draft,
               maxLength: ORCH_MAX_CHARS,
-              placeholder: inline ? 'Ask the orchestrator anything' : 'What should be built?',
-              'aria-label': 'Message to the orchestrator',
+              placeholder: inline ? `Ask ${recipientName} anything` : `Ask ${recipientName} what should be built`,
+              'aria-label': inline ? `Ask ${recipientName} anything` : `Ask ${recipientName} what should be built`,
               onChange: onDraftChange,
               onKeyDown: handleKeyDown,
             }}
@@ -1755,7 +1774,7 @@ export default function OrchestratorChat({
                 <ModelPicker
                   key={selected}
                   inline
-                  ariaLabel={`Models for ${current?.name || 'the orchestrator'}`}
+                  ariaLabel={`Models for ${recipientName}`}
                   value={modelSaved || model}
                   choices={modelList}
                   client={client}
@@ -1769,15 +1788,15 @@ export default function OrchestratorChat({
                 />
                 {effortChoices.length > 0 && (
                   <Chip label="Effort" value={shownEffort} className="hud-strip-effort" open={effortOpen}
-                    aria-label={`Effort for ${current?.name || 'the orchestrator'}`} title={shownEffort} onClick={openEffort} />
+                    aria-label={`Effort for ${recipientName}: ${shownEffort}`} title={shownEffort} onClick={openEffort} />
                 )}
                 {canSetMode && (
                   <Chip label="Mode" value={shownMode} className="hud-strip-mode" open={modeOpen}
-                    aria-label={`Mode for ${current?.name || 'the orchestrator'}`} title={shownMode} onClick={toggleMode} />
+                    aria-label={`Mode for ${recipientName}: ${shownMode}`} title={shownMode} onClick={toggleMode} />
                 )}
                 <span className="hud-strip-compact">
                   <Menu label="Composer options" items={[
-                    { label: 'Compact…', onSelect: toggleCompact },
+                    { label: 'Compact...', onSelect: toggleCompact },
                     { label: 'Show agent messages', checked: showAgentMessages, onSelect: () => toggleAgentMessages() },
                   ]} />
                 </span>
@@ -1862,7 +1881,7 @@ export default function OrchestratorChat({
             {compactOpen ? (
               <div ref={compactRef} className="strip-pop is-compact">
                 <CompactCard
-                  name={current?.name || 'the orchestrator'}
+                  name={recipientName}
                   id={selected}
                   orchestrator={current}
                   client={client}
@@ -1876,7 +1895,7 @@ export default function OrchestratorChat({
         </>
       )}
 
-      {unavailable ? <p className="mr-orch-note mono">The orchestrator is not connected.</p> : null}
+      {unavailable ? <p className="mr-orch-note mono">The orchestrator is not connected. Connect to a live bridge and try again.</p> : null}
     </aside>
   )
 }

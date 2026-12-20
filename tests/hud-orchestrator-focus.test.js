@@ -180,13 +180,13 @@ describe('the ORCHESTRATOR control at 900 pixels and wider', () => {
       await openLane(dom, 'opencode')
       expectView('OpenCode')
       await click(root, band)
-      expect(dom.document.activeElement).toBe(container.querySelector('[aria-label="Message OpenCode"]'))
+      expect(dom.document.activeElement).toBe(container.querySelector('[aria-label="Start OpenCode with a message"]'))
       await chooseRecipient(container, 'orchestrator')
       expectView('Main')
       await chooseRecipient(container, 'claude')
       expectView('Claude')
       await click(root, band)
-      expect(dom.document.activeElement).toBe(container.querySelector('[aria-label="Message Claude"]'))
+      expect(dom.document.activeElement).toBe(container.querySelector('[aria-label="Start Claude with a message"]'))
       expect(scrolled).toBe(3)
     })
   })
@@ -217,7 +217,7 @@ describe('the ORCHESTRATOR control at 900 pixels and wider', () => {
       expect(band.textContent).toBe('OpenCode')
       band.focus()
       await click(root, band)
-      expect(dom.document.activeElement.getAttribute('aria-label')).toBe('Message OpenCode')
+      expect(dom.document.activeElement.getAttribute('aria-label')).toBe('Start OpenCode with a message')
     })
   })
 
@@ -241,7 +241,7 @@ describe('the ORCHESTRATOR control at 900 pixels and wider', () => {
       expect(dom.document.activeElement).toBe(input)
 
       await chooseRecipient(container, 'opencode')
-      const laneInput = container.querySelector('[aria-label="Message OpenCode"]')
+      const laneInput = container.querySelector('[aria-label="Start OpenCode with a message"]')
       expect(laneInput).not.toBeNull()
 
       button.focus()
@@ -252,7 +252,7 @@ describe('the ORCHESTRATOR control at 900 pixels and wider', () => {
       expect(dom.document.activeElement).toBe(button)
       await click(root, button)
       await settle(25)
-      expect(dom.document.activeElement).toBe(container.querySelector('[aria-label="Message OpenCode"]'))
+      expect(dom.document.activeElement).toBe(container.querySelector('[aria-label="Start OpenCode with a message"]'))
     })
   })
 
@@ -371,7 +371,7 @@ describe('chat recipients and colours', () => {
       lanes = []
       await publish('family')
       expect(container.querySelector('[aria-label="OpenCode conversation"]')).toBeNull()
-      expect(container.querySelector('.mr-orch-input').getAttribute('aria-label')).toBe('Message to the orchestrator')
+      expect(container.querySelector('.mr-orch-input').getAttribute('aria-label')).toBe('Ask Main anything')
       expect(options()).toEqual(['orchestrator', 'frontend'])
       lanes = LANES
       await publish('agents')
@@ -382,7 +382,7 @@ describe('chat recipients and colours', () => {
       lanes = []
       await publish('agents')
       expect(toMenu(container)).toBeNull()
-      expect(container.querySelector('[aria-label="Message OpenCode"]')).toBeNull()
+      expect(container.querySelector('[aria-label="Start OpenCode with a message"]')).toBeNull()
     })
   })
 

@@ -223,9 +223,9 @@ describe('FamilyTree rows', () => {
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
-      await click(root, container.querySelector('[aria-label="Model for Frontend"]'))
+      await click(root, container.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Frontend')))
       await click(root, container.querySelector('.mr-picker-pick[title="other"]'))
-      await click(root, container.querySelector('[aria-label="Model for Frontend"]'))
+      await click(root, container.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Frontend')))
       await click(root, container.querySelector('.mr-picker-pick[title="sonnet"]'))
       await type(root, container.querySelector('[aria-label="Effort for Frontend"]'), 'low')
       await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
@@ -270,7 +270,7 @@ describe('FamilyTree rows', () => {
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
-      await click(root, container.querySelector('[aria-label="Model for Frontend"]'))
+      await click(root, container.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Frontend')))
       await click(root, container.querySelector('.mr-picker-pick[title="Harness default"]'))
       await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
       harness = 'opencode'
@@ -294,7 +294,7 @@ describe('FamilyTree rows', () => {
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
-      await click(root, container.querySelector('[aria-label="Model for Frontend"]'))
+      await click(root, container.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Frontend')))
       await click(root, container.querySelector('.mr-picker-pick[title="Harness default"]'))
       await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
       await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
@@ -321,7 +321,7 @@ describe('FamilyTree rows', () => {
       expect(client.orchestrators).toHaveBeenCalledTimes(1)
       expect(row.querySelector('.mr-family-state').textContent).toBe('waiting')
       expect(row.textContent).toContain('Sonnet')
-      expect(row.querySelector('[aria-label="Model for Orchestrator"]').textContent).toContain('sonnet')
+      expect(row.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Orchestrator')).textContent).toContain('sonnet')
       expect(row.querySelector('[aria-label="Effort for Orchestrator"]').value).toBe('low')
       expect(row.textContent).not.toContain('Model opus')
     })
@@ -456,7 +456,7 @@ describe('FamilyTree rows', () => {
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
-      await click(root, container.querySelector('[aria-label="Model for Frontend"]'))
+      await click(root, container.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Frontend')))
       await click(root, container.querySelector('.mr-picker-pick[title="b"]'))
       await type(root, container.querySelector('[aria-label="Effort for Frontend"]'), 'low')
       await outsideSave('b')
@@ -488,7 +488,7 @@ describe('FamilyTree rows', () => {
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
-      await click(root, container.querySelector('[aria-label="Model for Frontend"]'))
+      await click(root, container.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Frontend')))
       await click(root, container.querySelector('.mr-picker-pick[title="b"]'))
       await type(root, container.querySelector('[aria-label="Effort for Frontend"]'), 'low')
       await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
@@ -496,7 +496,7 @@ describe('FamilyTree rows', () => {
       await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
       expect(client.setOrchestratorModel).not.toHaveBeenCalled()
       await outsideSave('c')
-      expect(container.querySelector('[aria-label="Model for Frontend"]').textContent).toContain('c')
+      expect(container.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Frontend')).textContent).toContain('c')
       await click(root, buttonWithText(rowByLabel(container, 'Frontend'), 'Save'))
       await click(root, buttonWithText(container.querySelector('.mr-side-confirm-card'), 'Save'))
       expect(client.setOrchestratorModel).not.toHaveBeenCalled()
@@ -544,7 +544,7 @@ describe('FamilyTree rows', () => {
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       await click(root, container.querySelector('[aria-label="Edit Frontend"]'))
-      await click(root, container.querySelector('button[aria-label="Model for Frontend"]'))
+      await click(root, container.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Frontend')))
       await click(root, container.querySelector('.mr-picker-pick[title="b"]'))
       for (const next of ['b', 'c']) {
         model = next
@@ -553,7 +553,7 @@ describe('FamilyTree rows', () => {
           await new Promise((resolve) => setTimeout(resolve, 120))
         })
       }
-      expect(container.querySelector('button[aria-label="Model for Frontend"]').textContent.toLowerCase()).toContain('b')
+      expect(container.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for Frontend')).textContent.toLowerCase()).toContain('b')
     })
   })
 
@@ -1369,7 +1369,7 @@ describe('FamilyTree rows', () => {
 
       expect(form.textContent).not.toContain('Key slot')
       expect(buttonWithText(form, 'Add key')).toBeNull()
-      const trigger = form.querySelector('button[aria-label="New agent model"]')
+      const trigger = form.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('New agent model'))
       expect(trigger).not.toBeNull()
       expect(trigger.textContent).toContain('flash')
       expect(trigger.textContent).not.toContain('OpenRouter')
