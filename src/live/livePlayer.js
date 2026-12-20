@@ -22,6 +22,7 @@ export function createLivePlayer({ tree, agents, onActivity = () => {} }) {
 
   function addFile(path) {
     pendingRemovals.delete(path)
+    if (state.untrackedFiles?.delete(path)) for (const dir of ancestors(path)) state.untrackedDirs?.delete(dir)
     if (state.files.has(path)) return
     state.files.set(path, { path, exists: true, reads: 0, writes: 0, failed: false, yellow: false })
     for (const dir of ancestors(path)) if (!state.dirs.has(dir)) state.dirs.set(dir, { path: dir, opened: false })

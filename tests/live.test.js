@@ -1150,6 +1150,16 @@ describe('live player', () => {
     expect(player.state.dirs.has('a')).toBe(true)
   })
 
+  it('keeps a touched file once the bridge reports it in the tree', () => {
+    const player = createLivePlayer({ tree: empty, agents: recording.agents })
+    player.state.untrackedFiles.add('a/b.js')
+    player.state.untrackedDirs.add('a')
+    player.state.files.set('a/b.js', { path: 'a/b.js', exists: true, reads: 0, writes: 1, failed: false, yellow: false })
+    player.addFiles(['a/b.js'])
+    expect(player.state.untrackedFiles.has('a/b.js')).toBe(false)
+    expect(player.state.untrackedDirs.has('a')).toBe(false)
+  })
+
   it('drops a removed file and the folder it emptied, but not the root', () => {
     const tree = makeTree({ root: 'project', files: ['src/a.js', 'src/b.js', 'top.js'], created: [] })
     const player = createLivePlayer({ tree, agents: recording.agents })
