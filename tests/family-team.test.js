@@ -1,4 +1,6 @@
+import { act, createElement } from 'react'
 import { describe, expect, it } from 'vitest'
+import FamilyTeam from '../src/ui/FamilyTeam.jsx'
 import {
   MAX_SUBS,
   TEAM_CODERS_MAX,
@@ -8,6 +10,7 @@ import {
   teamLanePool,
   teamPlan,
 } from '../src/ui/family.js'
+import { buttonWithText, click, settle, withDom } from './helpers/uiDom.js'
 
 const LANES = {
   lanes: [
@@ -242,6 +245,116 @@ describe('the team form defaults', () => {
       coders: 1,
       harness: '',
       model: '',
+    })
+  })
+})
+
+function makeTeamClient({ readLanes }) {
+  const calls = { lanes: 0, orchestrators: 0, harnesses: 0, models: 0 }
+  const client = {
+    lanes: async () => {
+      calls.lanes += 1
+      return readLanes()
+    },
+    orchestrators: async () => {
+      calls.orchestrators += 1
+      return [{ id: 'orchestrator', name: 'Orchestrator', ladder: { subs: [] } }]
+    },
+    harnesses: async () => {
+      calls.harnesses += 1
+      return HARNESSES
+    },
+    models: async () => {
+      calls.models += 1
+      return { models: [] }
+    },
+    setLadder: async () => ({ ok: true }),
+    setAgentLabel: async () => ({ ok: true }),
+  }
+  return { client, calls }
+}
+
+async function openTeamForm(root, container) {
+  await settle()
+  await click(root, container.querySelector('.mr-team').querySelector('.mr-side-head'))
+  await settle()
+}
+
+describe('the team builder Retry button', () => {
+  it('retries a failed read and shows the team preview once it succeeds', async () => {
+    let fail = true
+    const { client, calls } = makeTeamClient({
+      readLanes: () => {
+        if (fail) throw new Error('Could not read lanes.')
+        return LANES
+      },
+    })
+    await withDom(async ({ container, root }) => {
+      await act(async () => {
+        root.render(createElement(FamilyTeam, { client }))
+      })
+      await openTeamForm(root, container)
+
+      const form = container.querySelector('.mr-team-form')
+      const error = form.querySelector('.mr-side-note')
+      const retry = buttonWithText(form, 'Retry')
+      expect(error).not.toBeNull()
+      expect(error.textContent).toBe('Could not read lanes.')
+      expect(retry).not.toBeNull()
+      expect(retry.parentNode).toBe(error.parentNode)
+
+      fail = false
+      await click(root, retry)
+      await settle()
+
+      expect(calls.lanes).toBe(2)
+      expect(calls.models).toBe(2)
+      const preview = form.querySelector('.mr-team-preview')
+      expect(preview).not.toBeNull()
+      expect(preview.textContent).toContain('Team 1')
+      expect(preview.textContent).toContain('Alpha')
+      expect(form.querySelector('.mr-side-note')).toBeNull()
+      expect(buttonWithText(form, 'Retry')).toBeNull()
+      expect(container.querySelector('.mr-side-error')).toBeNull()
+    })
+  })
+
+  it('keeps the error and Retry button when a retry fails again', async () => {
+    let message = 'Could not read lanes.'
+    const { client, calls } = makeTeamClient({
+      readLanes: () => {
+        if (message) throw new Error(message)
+        return LANES
+      },
+    })
+    await withDom(async ({ container, root }) => {
+      await act(async () => {
+        root.render(createElement(FamilyTeam, { client }))
+      })
+      await openTeamForm(root, container)
+
+      const form = container.querySelector('.mr-team-form')
+      expect(form.querySelector('.mr-side-note').textContent).toBe('Could not read lanes.')
+      expect(buttonWithText(form, 'Retry')).not.toBeNull()
+
+      message = 'Still cannot read lanes.'
+      await click(root, buttonWithText(form, 'Retry'))
+      await settle()
+
+      expect(calls.lanes).toBe(2)
+      expect(form.querySelector('.mr-side-note').textContent).toBe('Still cannot read lanes.')
+      expect(buttonWithText(form, 'Retry')).not.toBeNull()
+      expect(container.querySelector('.mr-side-error')).toBeNull()
+
+      message = ''
+      await click(root, buttonWithText(form, 'Retry'))
+      await settle()
+
+      expect(calls.lanes).toBe(3)
+      expect(form.querySelector('.mr-team-preview').textContent).toContain('Alpha')
+      expect(form.querySelector('.mr-side-note')).toBeNull()
+      expect(buttonWithText(form, 'Retry')).toBeNull()
+      expect(container.querySelector('.mr-side-error')).toBeNull()
     })
   })
 })

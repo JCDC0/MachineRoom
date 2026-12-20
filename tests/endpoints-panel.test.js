@@ -391,6 +391,75 @@ describe('EndpointsPanel', () => {
       expect(saved).toEqual([{ ...endpoint, models: ['alpha', 'beta'], modelDetails: fresh, confirmed: true }])
     })
   })
+
+  it('retries a failed endpoint read and shows endpoints once it succeeds', async () => {
+    let calls = 0
+    let fail = true
+    const client = {
+      providers: async () => PROVIDERS,
+      endpoints: async () => {
+        calls += 1
+        if (fail) throw new Error('Could not read endpoints.')
+        return ENDPOINTS
+      },
+      keys: async () => [],
+    }
+    await withDom(async ({ container, root }) => {
+      await act(async () => {
+        root.render(createElement(EndpointsPanel, { client }))
+      })
+      await settle()
+
+      const error = container.querySelector('.endpoints-error')
+      const retry = buttonWithText(container, 'Retry')
+      expect(error).not.toBeNull()
+      expect(error.textContent).toBe('Could not read endpoints.')
+      expect(retry).not.toBeNull()
+      expect(retry.parentNode).toBe(error.parentNode)
+
+      fail = false
+      await click(root, retry)
+      await settle()
+
+      expect(calls).toBe(2)
+      expect(endpointRow(container, 'Local Ollama')).not.toBeNull()
+      expect(endpointRow(container, 'OpenRouter Work')).not.toBeNull()
+      expect(container.querySelector('.endpoints-error')).toBeNull()
+      expect(buttonWithText(container, 'Retry')).toBeNull()
+    })
+  })
+
+  it('keeps the error and Retry button when retrying the endpoint read fails again', async () => {
+    let calls = 0
+    let message = 'Could not read endpoints.'
+    const client = {
+      providers: async () => PROVIDERS,
+      endpoints: async () => {
+        calls += 1
+        throw new Error(message)
+      },
+      keys: async () => [],
+    }
+    await withDom(async ({ container, root }) => {
+      await act(async () => {
+        root.render(createElement(EndpointsPanel, { client }))
+      })
+      await settle()
+
+      expect(container.querySelector('.endpoints-error').textContent).toBe('Could not read endpoints.')
+      expect(buttonWithText(container, 'Retry')).not.toBeNull()
+
+      message = 'Still cannot read endpoints.'
+      await click(root, buttonWithText(container, 'Retry'))
+      await settle()
+
+      expect(calls).toBe(2)
+      expect(container.querySelector('.endpoints-error').textContent).toBe('Still cannot read endpoints.')
+      const retry = buttonWithText(container, 'Retry')
+      expect(retry).not.toBeNull()
+      expect(retry.getAttribute('disabled')).toBeNull()
+    })
+  })
 })
 
 describe('endpoint mock methods', () => {

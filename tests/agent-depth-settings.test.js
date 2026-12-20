@@ -579,4 +579,63 @@ describe('the Subagents section', () => {
       expect(container.textContent).toContain('Subagent depth')
     })
   })
+
+  it('retries a failed read and shows the depth once it succeeds', async () => {
+    const client = makeClient({ limit: 4, unlocked: true })
+    const read = client.agentDepth
+    let fail = true
+    client.agentDepth = async () => {
+      if (fail) {
+        client.calls.agentDepth += 1
+        throw new Error('Could not read subagent depth.')
+      }
+      return read()
+    }
+    await withDom(async ({ container, root }) => {
+      await mount(root, { client })
+
+      const error = container.querySelector('.mr-depth-state.is-error')
+      const retry = buttonWithText(container, 'Retry')
+      expect(error).not.toBeNull()
+      expect(error.textContent).toBe('Could not read subagent depth.')
+      expect(retry).not.toBeNull()
+      expect(retry.parentNode).toBe(error.parentNode)
+
+      fail = false
+      await click(root, retry)
+      await settle()
+
+      expect(client.calls.agentDepth).toBe(2)
+      expect(depthButtons(container)).toEqual(['1', '2', '3', '4'])
+      expect(container.querySelector('[aria-label="Subagent depth 4"]').getAttribute('aria-pressed')).toBe('true')
+      expect(buttonWithText(container, 'Lock')).not.toBeNull()
+      expect(container.querySelector('.mr-depth-state.is-error')).toBeNull()
+      expect(buttonWithText(container, 'Retry')).toBeNull()
+    })
+  })
+
+  it('keeps the error and Retry button when a retry fails again', async () => {
+    const client = makeClient()
+    let message = 'Could not read subagent depth.'
+    client.agentDepth = async () => {
+      client.calls.agentDepth += 1
+      throw new Error(message)
+    }
+    await withDom(async ({ container, root }) => {
+      await mount(root, { client })
+
+      expect(container.querySelector('.mr-depth-state.is-error').textContent).toBe('Could not read subagent depth.')
+      expect(buttonWithText(container, 'Retry')).not.toBeNull()
+
+      message = 'Still cannot read subagent depth.'
+      await click(root, buttonWithText(container, 'Retry'))
+      await settle()
+
+      expect(client.calls.agentDepth).toBe(2)
+      expect(container.querySelector('.mr-depth-state.is-error').textContent).toBe('Still cannot read subagent depth.')
+      const retry = buttonWithText(container, 'Retry')
+      expect(retry).not.toBeNull()
+      expect(retry.getAttribute('disabled')).toBeNull()
+    })
+  })
 })
