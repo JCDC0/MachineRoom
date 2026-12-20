@@ -195,10 +195,15 @@ export function createAcpParser(ctx) {
     const id = typeof update.toolCallId === 'string' ? update.toolCallId : ''
     if (!id) return
     const owner = childFor(update, sessionId, time)
-    let call = calls.get(id)
+    const callSession = owner ? owner.id : (sessionId ?? '')
+    const callKey = `${callSession}\u0000${id}`
+    const activityId = callSession && callSession !== parentSessionId && !id.startsWith(`${callSession}:`)
+      ? `${callSession}:${id}`
+      : id
+    let call = calls.get(callKey)
     if (!call) {
       call = {
-        id,
+        id: activityId,
         owner,
         started: false,
         ended: false,
@@ -212,7 +217,7 @@ export function createAcpParser(ctx) {
         touches: [],
         outsidePath: undefined,
       }
-      calls.set(id, call)
+      calls.set(callKey, call)
     }
     if (!call.owner && owner) call.owner = owner
     if (typeof update.name === 'string' && update.name) call.name = update.name

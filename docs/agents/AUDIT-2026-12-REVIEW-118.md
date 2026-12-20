@@ -22,4 +22,4 @@ The focused ACP test was started but did not finish in this sandbox and was stop
 
 ## Orchestrator's grading
 
-The three Mediums hold on main. `answerRequest` in `scripts/acp-run.mjs` falls back to any `allow` option, `allow_always` included, outside Bypass. The `acp` descriptor's `command` returns the raw program with `transport: 'acp'`, and the orchestrator spawns it with stdin ignored. P963 fixes Findings 2 and 3, and P964 fixes Finding 1. Finding 4 is recorded in `docs/agents/architecture/LIMITS.md`.
+The three Mediums hold on main. `answerRequest` in `scripts/acp-run.mjs` falls back to any `allow` option, `allow_always` included, outside Bypass. The `acp` descriptor's `command` returns the raw program with `transport: 'acp'`, and the orchestrator spawns it with stdin ignored. P963 fixes Findings 2 and 3, and P964 fixes Finding 1. Finding 4 was fixed by P1023: `src/harnesses/acp.js` keys calls by session (using child owner id when present) and tool call id, and prefixes emitted non-parent activity ids with `<session>:` when not already prefixed while keeping single-session parent ids unchanged.

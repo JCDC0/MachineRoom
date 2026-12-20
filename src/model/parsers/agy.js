@@ -38,11 +38,14 @@ function subagentList(output) {
   }
 }
 
+const ENDED_CONVERSATION_LIMIT = 200
+
 export function createAgyParser(ctx) {
   const out = []
   const started = new Set()
   const calls = new Map()
   const conversations = new Map()
+  const endedConversations = new Set()
   const pending = new Map()
   const parentKey = ctx.agentKey ?? 'agent'
   const childPrefix = ctx.runToken ? `${parentKey}~${ctx.runToken}` : parentKey
@@ -107,10 +110,22 @@ export function createAgyParser(ctx) {
     return { key: `${childPrefix}~${number}`, parent: owner.key ?? parentKey, owner, ended: false, spawned: false, name: '', label: '' }
   }
 
+  function retireEnded(conversation) {
+    if (!conversation) return
+    endedConversations.delete(conversation)
+    endedConversations.add(conversation)
+    while (endedConversations.size > ENDED_CONVERSATION_LIMIT) {
+      const oldest = endedConversations.values().next().value
+      endedConversations.delete(oldest)
+      if (conversations.get(oldest)?.ended) conversations.delete(oldest)
+    }
+  }
+
   function spawnChild(child, name, label, time) {
     if (child.spawned) return
     child.spawned = true
     child.ended = false
+    if (child.conversationId) endedConversations.delete(child.conversationId)
     child.name = shorten(name, 40)
     child.label = label
     out.push({ time, type: 'agent.spawn', agent: child.parent, child: child.key, name: child.name, label })
@@ -129,6 +144,7 @@ export function createAgyParser(ctx) {
   function endChild(child, time) {
     if (child.ended) return
     child.ended = true
+    if (child.conversationId) retireEnded(child.conversationId)
     out.push({ time, type: 'agent.end', agent: child.key, ok: true })
   }
 
@@ -151,6 +167,7 @@ export function createAgyParser(ctx) {
     const raw = typeof step.name === 'string' ? step.name.trim() : ''
     const name = raw || `subagent ${children + 1}`
     const child = newChild(parent)
+    child.conversationId = conversation
     spawnChild(child, name, `subagent: ${name}`, time)
     conversations.set(conversation, child)
     return child
@@ -174,7 +191,14 @@ export function createAgyParser(ctx) {
     const conversation = typeof match?.conversation_id === 'string' ? match.conversation_id : null
     if (conversation) {
       held.child.linked = true
+      if (held.child.conversationId && held.child.conversationId !== conversation) {
+        endedConversations.delete(held.child.conversationId)
+        if (conversations.get(held.child.conversationId) === held.child) conversations.delete(held.child.conversationId)
+      }
+      held.child.conversationId = conversation
       conversations.set(conversation, held.child)
+      if (held.child.ended) retireEnded(conversation)
+      else endedConversations.delete(conversation)
     }
   }
 
