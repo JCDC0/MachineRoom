@@ -559,7 +559,7 @@ describe('orchestrator messages follow Messages to a working agent', () => {
       folder,
       args: ['--transcript', transcript],
       env: {
-        OPENROUTER_API_KEY: 'test-key',
+        OPENROUTER_API_KEY: 'placeholder',
         MACHINEROOM_API_URL: server.url,
         MACHINEROOM_BRIDGE: server.url,
         MACHINEROOM_ORCHESTRATOR_TOKEN: 'orch-tok',
@@ -606,7 +606,7 @@ describe('orchestrator messages follow Messages to a working agent', () => {
     const result = await runMrAgent({
       folder,
       env: {
-        OPENROUTER_API_KEY: 'test-key',
+        OPENROUTER_API_KEY: 'placeholder',
         MACHINEROOM_API_URL: server.url,
         MACHINEROOM_BRIDGE: server.url,
         MACHINEROOM_ORCHESTRATOR_TOKEN: 'orch-tok',
