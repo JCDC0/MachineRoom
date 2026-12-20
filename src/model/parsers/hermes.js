@@ -117,6 +117,30 @@ function firstText(value, keys) {
   return ''
 }
 
+const DELEGATE_ID_KEYS = ['delegateId', 'delegationId', 'parentCallId', 'parent_call_id', 'parent_tool_use_id']
+const CHILD_ID_KEYS = ['child', 'childId', 'child_id', 'sessionId', 'session_id']
+
+function delegationIdOf(json) {
+  return firstText(json, DELEGATE_ID_KEYS)
+}
+
+function firstTask(tasks) {
+  let list = tasks
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list)
+    } catch {
+      return null
+    }
+  }
+  const item = Array.isArray(list) ? list[0] : list
+  return item && typeof item === 'object' ? item : null
+}
+
+function delegateChildId(json, tasks) {
+  return firstText(json, CHILD_ID_KEYS) || firstText(firstTask(tasks), CHILD_ID_KEYS)
+}
+
 function delegateGoal(tasks) {
   let list = tasks
   if (typeof list === 'string') {
@@ -134,6 +158,8 @@ export function createHermesParser(ctx) {
   const open = new Map()
   const children = new Map()
   const awaitingWorker = new Set()
+  const delegations = new Map()
+  const expectedChildren = new Map()
   const knownServers = seedServers(ctx)
   let counter = 0
   let spawned = 0
@@ -141,8 +167,24 @@ export function createHermesParser(ctx) {
   const parentKey = ctx.agentKey ?? 'agent'
   const childPrefix = ctx.runToken ? `${parentKey}~${ctx.runToken}` : parentKey
 
+  function withinDelegate(child, time) {
+    return Boolean(child) && time >= child.startedAt && (child.endedAt === null || time <= child.endedAt)
+  }
+
+  function dropAwaiting(child) {
+    awaitingWorker.delete(child)
+    if (child.delegateId && delegations.get(child.delegateId) === child) delegations.delete(child.delegateId)
+    if (child.childId && expectedChildren.get(child.childId) === child) expectedChildren.delete(child.childId)
+  }
+
   function pruneAwaiting(time) {
-    for (const child of awaitingWorker) if (child.endedAt !== null && time > child.endedAt) awaitingWorker.delete(child)
+    for (const child of awaitingWorker) if (child.endedAt !== null && time > child.endedAt) dropAwaiting(child)
+  }
+
+  function claimChild(marker, child) {
+    dropAwaiting(child)
+    children.set(marker, child)
+    return child
   }
 
   function childFor(json, time) {
@@ -151,11 +193,19 @@ export function createHermesParser(ctx) {
     const known = children.get(marker)
     if (known) return known
     pruneAwaiting(time)
-    for (const child of awaitingWorker) {
-      if (time < child.startedAt) continue
-      awaitingWorker.delete(child)
-      children.set(marker, child)
-      return child
+    const delegationId = delegationIdOf(json)
+    if (delegationId !== '') {
+      const bound = delegations.get(delegationId)
+      if (withinDelegate(bound, time) && (!bound.childId || bound.childId === marker)) {
+        return claimChild(marker, bound)
+      }
+    } else {
+      const expected = expectedChildren.get(marker)
+      if (withinDelegate(expected, time)) return claimChild(marker, expected)
+      for (const child of awaitingWorker) {
+        if (child.childId || !withinDelegate(child, time)) continue
+        return claimChild(marker, child)
+      }
     }
     const key = `${childPrefix}~${(spawned += 1)}`
     const child = { key, endedAt: null }
@@ -225,9 +275,13 @@ export function createHermesParser(ctx) {
     out.push(activity)
     if (name === 'delegate_task') {
       const key = `${childPrefix}~${(spawned += 1)}`
-      call.child = { key, startedAt: time, endedAt: null }
+      const delegateId = typeof json.id === 'string' ? json.id.trim() : ''
+      const childId = delegateChildId(json, args.tasks)
+      call.child = { key, delegateId, childId, startedAt: time, endedAt: null }
       pruneAwaiting(time)
       awaitingWorker.add(call.child)
+      if (delegateId !== '') delegations.set(delegateId, call.child)
+      if (childId !== '') expectedChildren.set(childId, call.child)
       out.push({ time, type: 'agent.spawn', agent: parentKey, child: key, name: shorten(goal || 'delegate', 40), label })
     }
   }

@@ -125,6 +125,80 @@ describe('the Hermes parser and its JSON call lines', () => {
     expect(state.agents.get(child).lines.map((entry) => entry.text)).toEqual(['read docs/notes.md'])
   })
 
+  it('keeps two delegates on their own children by delegation id when worker two emits first', () => {
+    const parser = createHermesParser({ ...ctx, agentKey: 'hermes' })
+    const start1 = parser.push(line({ hermes: 'call', id: 'd1', name: 'delegate_task', args: { tasks: [{ goal: 'First task' }] } }), 1000)
+    const start2 = parser.push(line({ hermes: 'call', id: 'd2', name: 'delegate_task', args: { tasks: [{ goal: 'Second task' }] } }), 1100)
+    const child1 = start1.find((activity) => activity.type === 'agent.spawn').child
+    const child2 = start2.find((activity) => activity.type === 'agent.spawn').child
+
+    const work2 = parser.push(line({ hermes: 'call', id: 'w2', name: 'read_file', agent: 'worker-2', delegateId: 'd2', args: { path: 'src/strings.js' } }), 1200)
+    const work1 = parser.push(line({ hermes: 'call', id: 'w1', name: 'read_file', agent: 'worker-1', delegateId: 'd1', args: { path: 'src/math.js' } }), 1300)
+    const work2Done = parser.push(line({ hermes: 'result', id: 'w2', ok: true }), 1400)
+    const work1Done = parser.push(line({ hermes: 'result', id: 'w1', ok: false }), 1500)
+    const end1 = parser.push(line({ hermes: 'result', id: 'd1', ok: true }), 2000)
+    const end2 = parser.push(line({ hermes: 'result', id: 'd2', ok: false }), 2100)
+
+    expect(work2).toMatchObject([{ type: 'tool.start', agent: child2, label: 'read src/strings.js' }])
+    expect(work1).toMatchObject([{ type: 'tool.start', agent: child1, label: 'read src/math.js' }])
+    expect(work2Done).toMatchObject([{ type: 'tool.end', agent: child2, ok: true }])
+    expect(work1Done).toMatchObject([{ type: 'tool.end', agent: child1, ok: false }])
+    expect(end1.filter((activity) => activity.type === 'agent.end')).toEqual([{ time: 2000, type: 'agent.end', agent: child1, ok: true }])
+    expect(end2.filter((activity) => activity.type === 'agent.end')).toEqual([{ time: 2100, type: 'agent.end', agent: child2, ok: false }])
+
+    const state = createState({ ...ctx, created: [] }, [{ key: 'hermes' }])
+    for (const activity of [...start1, ...start2, ...work2, ...work1, ...work2Done, ...work1Done, ...end1, ...end2]) {
+      apply(state, { agent: 'hermes', ...activity })
+    }
+    expect(state.agents.get(child1)).toMatchObject({ status: 'done', endedAt: 2000 })
+    expect(state.agents.get(child1).lines.map((entry) => entry.text)).toEqual(['read src/math.js', 'failed read src/math.js'])
+    expect(state.agents.get(child2)).toMatchObject({ status: 'error', endedAt: 2100 })
+    expect(state.agents.get(child2).lines.map((entry) => entry.text)).toEqual(['read src/strings.js'])
+  })
+
+  it('keeps two delegates on their own children by declared child id when worker two emits first', () => {
+    const parser = createHermesParser({ ...ctx, agentKey: 'hermes' })
+    const start1 = parser.push(line({ hermes: 'call', id: 'd1', name: 'delegate_task', args: { tasks: [{ goal: 'First task', childId: 'worker-1' }] } }), 1000)
+    const start2 = parser.push(line({ hermes: 'call', id: 'd2', name: 'delegate_task', args: { tasks: [{ goal: 'Second task', childId: 'worker-2' }] } }), 1100)
+    const child1 = start1.find((activity) => activity.type === 'agent.spawn').child
+    const child2 = start2.find((activity) => activity.type === 'agent.spawn').child
+
+    const work2 = parser.push(line({ hermes: 'call', id: 'w2', name: 'read_file', agent: 'worker-2', args: { path: 'src/strings.js' } }), 1200)
+    const work1 = parser.push(line({ hermes: 'call', id: 'w1', name: 'read_file', agent: 'worker-1', args: { path: 'src/math.js' } }), 1300)
+    const end1 = parser.push(line({ hermes: 'result', id: 'd1', ok: true }), 2000)
+    const end2 = parser.push(line({ hermes: 'result', id: 'd2', ok: false }), 2100)
+
+    expect(work2).toMatchObject([{ type: 'tool.start', agent: child2, label: 'read src/strings.js' }])
+    expect(work1).toMatchObject([{ type: 'tool.start', agent: child1, label: 'read src/math.js' }])
+    expect(end1.filter((activity) => activity.type === 'agent.end')).toEqual([{ time: 2000, type: 'agent.end', agent: child1, ok: true }])
+    expect(end2.filter((activity) => activity.type === 'agent.end')).toEqual([{ time: 2100, type: 'agent.end', agent: child2, ok: false }])
+  })
+
+  it('does not steal an active delegate slot for a worker carrying an unknown delegation id', () => {
+    const parser = createHermesParser({ ...ctx, agentKey: 'hermes' })
+    const start1 = parser.push(line({ hermes: 'call', id: 'd1', name: 'delegate_task', args: { tasks: [{ goal: 'First task' }] } }), 1000)
+    const child1 = start1.find((activity) => activity.type === 'agent.spawn').child
+    const other = parser.push(line({ hermes: 'call', id: 'w0', name: 'read_file', agent: 'worker-other', delegateId: 'd-missing', args: { path: 'docs/notes.md' } }), 1100)
+    const otherChild = other.find((activity) => activity.type === 'agent.spawn').child
+    const work1 = parser.push(line({ hermes: 'call', id: 'w1', name: 'read_file', agent: 'worker-1', delegateId: 'd1', args: { path: 'src/math.js' } }), 1200)
+
+    expect(otherChild).not.toBe(child1)
+    expect(work1).toMatchObject([{ type: 'tool.start', agent: child1, label: 'read src/math.js' }])
+  })
+
+  it('keeps order matching when neither delegate nor worker carries a join id', () => {
+    const parser = createHermesParser({ ...ctx, agentKey: 'hermes' })
+    const start1 = parser.push(line({ hermes: 'call', id: 'd1', name: 'delegate_task', args: { tasks: [{ goal: 'First' }] } }), 1000)
+    const start2 = parser.push(line({ hermes: 'call', id: 'd2', name: 'delegate_task', args: { tasks: [{ goal: 'Second' }] } }), 1100)
+    const child1 = start1.find((activity) => activity.type === 'agent.spawn').child
+    const child2 = start2.find((activity) => activity.type === 'agent.spawn').child
+    const first = parser.push(line({ hermes: 'call', id: 'w1', name: 'read_file', agent: 'a', args: { path: 'src/math.js' } }), 1200)
+    const second = parser.push(line({ hermes: 'call', id: 'w2', name: 'read_file', agent: 'b', args: { path: 'src/strings.js' } }), 1300)
+
+    expect(first).toMatchObject([{ type: 'tool.start', agent: child1 }])
+    expect(second).toMatchObject([{ type: 'tool.start', agent: child2 }])
+  })
+
   it('puts a child session calls on a child of its own', () => {
     const parser = createHermesParser({ ...ctx, agentKey: 'hermes' })
     const out = parser.push(line({ hermes: 'call', id: 'k1', name: 'read_file', args: { path: 'src/math.js' }, agent: 'sub-1', agentName: 'worker' }), 1000)

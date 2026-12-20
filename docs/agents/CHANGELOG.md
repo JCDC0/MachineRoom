@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Join Hermes worker calls to their `delegate_task` child by delegation id or declared child id when present, keeping arrival order only when no join id is carried (P1012, review 77 finding 10).
+
 - UI wording group 1 (owner-approved audit text): the follow badge reads `Following: NAME`, a failure row's accessible name carries its error text and age, and a missing bridge says `No Bridge URL is saved. Enter one and connect.`
 - Update onboarding, empty room, waiting, guide, launcher, setup, health notice and replay wording from the UI text audit while keeping `MachineRoom` as one word (P1005).
 - Update HUD, transport, dock and compact card wording and aria-labels from the UI text audit, including `Overview`, `Event Log`, `Projects & Chat`, `Help and shortcuts`, `Main`, `Separate worktree`, `Context not reported`, `this month`, `ago` on finished and failed ages, and next steps on errors (P1006).
