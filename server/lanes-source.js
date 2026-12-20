@@ -629,8 +629,14 @@ export function createLanesSource(options = {}) {
     if (!sameRepo.has(key)) {
       if (now() - (checkoutMisses.get(key) ?? -Infinity) < CHECKOUT_MISS_RETRY_MS) return null
       const checkout = checkoutOf(project)
-      if (!checkout) checkoutMisses.set(key, now())
-      if (!checkout) return null
+      if (checkout === false) {
+        checkoutMisses.delete(key)
+        return false
+      }
+      if (!checkout) {
+        checkoutMisses.set(key, now())
+        return null
+      }
       checkoutMisses.delete(key)
       if (sameRepo.size >= 1024) sameRepo.delete(sameRepo.keys().next().value)
       sameRepo.set(key, pathKey(checkout) === pathKey(roomCheckout))

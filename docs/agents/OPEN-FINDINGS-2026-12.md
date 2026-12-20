@@ -4,11 +4,11 @@ Checked against `main` at `d397d4cd` (version 0.1.463, P1016). No code or audit 
 
 | Audit | Findings | Fixed | Open | Cannot tell |
 | --- | ---: | ---: | ---: | ---: |
-| `AUDIT-2026-12-BACKEND.md` (P790) | 13 | 12 | 1 | 0 |
+| `AUDIT-2026-12-BACKEND.md` (P790) | 13 | 13 | 0 | 0 |
 | `AUDIT-2026-12-CORE-RUNNER.md` (P792) | 20 | 20 | 0 | 0 |
 | `AUDIT-2026-12-ENGINE-LEAKS.md` (P818) | 14 | 14 | 0 | 0 |
 | `AUDIT-2026-12-ENGINE-UI.md` (P791) | 14 | 14 | 0 | 0 |
-| Total | 61 | 60 | 1 | 0 |
+| Total | 61 | 61 | 0 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -20,7 +20,7 @@ Checked against `main` at `d397d4cd` (version 0.1.463, P1016). No code or audit 
 | 4 | Medium | `GET /api/control/runs` rereads live logs whole | fixed by P801 | `server/runs.js:1134-1212` caches byte offset and summary for growing logs; caveat: line 1163 (`!cached.cut`) falls back to reading from 0 once a run writes 50 or more distinct files (Review 116 Low Finding 3, listed in `LIMITS.md`). |
 | 5 | Medium | AGY holds outside conversations in memory | fixed by P798 | `server/agy-sessions.js:14, 16, 493-496, 559-598, 839` caps held `content` at 2,000 chars and marks a root `outside` after 20 paths with no majority, clearing `held`. |
 | 6 | Medium | Bad keys or labels file is wiped on next write | fixed by P801 | `server/family.js:82-97, 287-306, 363-369, 809-813, 893-902` strips a leading BOM and uses strict reads before writes; caveat: valid non-object JSON such as `[]` or `null` in labels still reads as `{}`. |
-| 7 | Low | Scans rerun git and meta reads forever | open | `server/lanes-source.js:197, 630-635, 843-847, 903`. P795 cached timeout nulls for 60 s and pruned deleted logs from `waitingMeta` (`:971-973`), but `inRoomRepo` still returns `null` instead of `false` when `checkoutOf` returns `false` for a non-git folder, so a live log with a non-git `meta.project` stays in `waitingMeta`, rereads its meta on every scan, and retries `git rev-parse` every 60 s. |
+| 7 | Low | Scans rerun git and meta reads forever | fixed by P795 and P1017 | `server/lanes-source.js:630-638, 843-853, 971-973`. P795 cached timeout nulls for 60 s and pruned deleted logs from `waitingMeta`. P1017 returns `false` from `inRoomRepo` when `checkoutOf` returns `false`, so a non-git `meta.project` settles after one scan without rereading meta or retrying git, while timeouts still return `null` and retry after 60 s. |
 | 8 | Low | Codex rollouts are searched on every call | fixed by P795 | `server/lanes-source.js:1348-1349` caches `run.rolloutFile` on the run. |
 | 9 | Low | Full reread of `runs.jsonl` can lose a record | fixed by P795 | `server/lanes-source.js:280-299` reads exact `stat.size` bytes through an fd on full reread. |
 | 10 | Low | Lower-case project path finds no Claude sessions | fixed by P798 | `server/claude-sessions.js:102-104, 165-166` compares project slugs case-insensitively on `win32`. |
@@ -93,9 +93,7 @@ Checked against `main` at `d397d4cd` (version 0.1.463, P1016). No code or audit 
 
 ## Open findings
 
-No Medium or High findings from these four audits remain open. One Low finding remains open:
-
-- **Low, `AUDIT-2026-12-BACKEND.md` Finding 7 (`server/lanes-source.js:197, 630-635, 843-847, 903`).** `inRoomRepo` returns `null` rather than `false` when `checkoutOf` returns `false` for a non-git folder, so a live log whose `meta.project` is not a git folder stays in `waitingMeta`, rereads its meta file on every scan, and retries `git rev-parse` every 60 s.
+No findings from these four audits remain open.
 
 ## Not verified
 
