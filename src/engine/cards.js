@@ -211,14 +211,16 @@ export function rowWindow(total, scrollTop, viewport, { rowHeight = ROW_H, overs
   }
 }
 
+const plural = (count, word) => `${count} ${count === 1 ? word : `${word}s`}`
+
 export function cardMetaText(view) {
   if (view.state === 'files') {
     const items = view.items.length + (Number(view.hiddenItems) || 0)
     const folders = Number(view.hiddenFolders) || 0
-    if (folders > 0) return `${items} items  ${folders} ${folders === 1 ? 'folder' : 'folders'}`
-    return `${items} items`
+    if (folders > 0) return `${plural(items, 'item')}  ${plural(folders, 'folder')}`
+    return plural(items, 'item')
   }
-  if (view.state === 'open') return `${view.folders.length + view.hiddenFolders} folders`
+  if (view.state === 'open') return plural(view.folders.length + view.hiddenFolders, 'folder')
   return ''
 }
 

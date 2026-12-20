@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Folder cards say `1 item` and `1 folder`, not `1 items` and `1 folders`.
 - Join Hermes worker calls to their `delegate_task` child by delegation id or declared child id when present, keeping arrival order only when no join id is carried (P1012, review 77 finding 10).
 - Record why P1013 stopped with no code change on review 77 finding 10: installed Hermes lets one `delegate_task` call spawn multiple children via `tasks=[...]` and omits delegation call ids from `sessions`.
 

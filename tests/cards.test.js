@@ -443,14 +443,15 @@ describe('the row window', () => {
 describe('card meta text', () => {
   it('counts the listed items and the unexpanded folders behind the card', () => {
     expect(cardMetaText({ state: 'files', items: [{}, {}], hiddenItems: 1, hiddenFolders: 2 })).toBe('3 items  2 folders')
-    expect(cardMetaText({ state: 'files', items: [{}], hiddenItems: 0, hiddenFolders: 1 })).toBe('1 items  1 folder')
+    expect(cardMetaText({ state: 'files', items: [{}], hiddenItems: 0, hiddenFolders: 1 })).toBe('1 item  1 folder')
     expect(cardMetaText({ state: 'files', items: [{}, {}], hiddenItems: 0, hiddenFolders: 0 })).toBe('2 items')
-    expect(cardMetaText({ state: 'files', items: [{}], hiddenFolders: 0 })).toBe('1 items')
+    expect(cardMetaText({ state: 'files', items: [{}], hiddenFolders: 0 })).toBe('1 item')
   })
 
   it('keeps the text of a folder card that is not listing files', () => {
     expect(cardMetaText({ state: 'closed' })).toBe('')
     expect(cardMetaText({ state: 'open', folders: [{}, {}], hiddenFolders: 3 })).toBe('5 folders')
+    expect(cardMetaText({ state: 'open', folders: [{}], hiddenFolders: 0 })).toBe('1 folder')
   })
 
   it('shows the file and folder counts on the card', () => {
