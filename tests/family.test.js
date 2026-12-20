@@ -26,7 +26,7 @@ import {
 } from '../server/family.js'
 import { readAgentsConfig } from '../server/agents-config.js'
 import { projectLanesFileFor } from '../server/active-lanes.js'
-import { createBridge } from '../server/index.js'
+import { PROJECT_SESSION_LIMIT, createBridge } from '../server/index.js'
 import { saveEndpoints } from '../server/endpoints.js'
 import { readSeats, seatCheck, seatsFileFor } from '../server/seats.js'
 import { createClient } from '../src/control/client.js'
@@ -1632,5 +1632,73 @@ describe('the chosen top and nested subs', () => {
     sessions.set('s1', { run: null })
     const quiet = (await request(`${url}/api/family`, { owner: false })).body
     expect(quiet.nodes[0]).toMatchObject({ id: 'session:claude-session', working: false })
+  })
+})
+
+describe('project session id limit', () => {
+  async function startSessionBridge() {
+    const proj = tempDir('mr-psl-')
+    const runsDir = tempDir('mr-psl-runs-')
+    mkdirSync(join(proj, 'docs', 'agents'), { recursive: true })
+    const lanesFile = join(proj, 'docs', 'agents', 'lanes.json')
+    writeFileSync(lanesFile, JSON.stringify(SAMPLE_LANES, null, 2))
+    let emit = null
+    const agent = { id: 'agent-claude-session', key: 'claude-session', name: 'Claude Code session' }
+    const bridge = createBridge({
+      port: 0,
+      projectRoot: proj,
+      runsFolder: runsDir,
+      lanesFile,
+      sessionsSource: {
+        readers: [(shared) => {
+          emit = shared.emit
+          return {
+            agent,
+            tick: () => {},
+            stop: () => {},
+          }
+        }],
+      },
+      env: {},
+    })
+    const { url } = await bridge.start()
+    cleanups.push(() => bridge.stop())
+    const remember = (session) => {
+      emit({
+        type: 'heartbeat.run.queued',
+        createdAt: '2026-12-20T00:00:00.000Z',
+        payload: { agentId: agent.id, runId: session, session },
+      })
+    }
+    const readIds = async () => (await request(`${url}/api/family`, { owner: false })).body.sessionIds['claude-session']
+    return { remember, readIds }
+  }
+
+  it('keeps at most PROJECT_SESSION_LIMIT ids per key and drops the oldest', async () => {
+    const { remember, readIds } = await startSessionBridge()
+    const total = PROJECT_SESSION_LIMIT + 5
+    for (let i = 0; i < total; i++) remember(`s-${i}`)
+
+    const ids = await readIds()
+    expect(ids).toHaveLength(PROJECT_SESSION_LIMIT)
+    for (let i = 0; i < 5; i++) expect(ids).not.toContain(`s-${i}`)
+    expect(ids).toContain('s-5')
+    expect(ids).toContain(`s-${total - 1}`)
+  })
+
+  it('keeps an id remembered again after many others', async () => {
+    const { remember, readIds } = await startSessionBridge()
+    remember('s-old')
+    for (let i = 0; i < 400; i++) remember(`m-${i}`)
+    remember('s-old')
+    for (let i = 400; i < 550; i++) remember(`m-${i}`)
+
+    const ids = await readIds()
+    expect(ids).toHaveLength(PROJECT_SESSION_LIMIT)
+    expect(ids).toContain('s-old')
+    expect(ids).not.toContain('m-0')
+    expect(ids).not.toContain('m-50')
+    expect(ids).toContain('m-51')
+    expect(ids).toContain('m-549')
   })
 })

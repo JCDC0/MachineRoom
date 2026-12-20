@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Bound `projectSessionIds` in `server/index.js` to `PROJECT_SESSION_LIMIT` (500) ids per session key, moving refreshed ids to the newest end and dropping the oldest (P1002).
 - The Codex session reader lists a folder again when its last listing came within two seconds of the folder's change, so a rollout added in the same clock tick is not missed (the Windows CI failure on `7e51799c`).
 - Close open runs, clear held lines and pending calls on late-skipped Antigravity conversations, and clear pending calls when a tree ends (P1001).
 - Fix Codex and Copilot live lane skip races, bounded retention, UUIDv7 and 1 MB header meta parsing, and unconditional env-home and config-exclusion tests (P1000).
