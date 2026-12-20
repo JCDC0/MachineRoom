@@ -26,9 +26,9 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-115.md` (P953) | 1 | 1 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-116.md` (P959) | 6 | 2 | 4 | 0 |
 | `AUDIT-2026-12-REVIEW-117.md` (P960) | 4 | 2 | 2 | 0 |
-| `AUDIT-2026-12-REVIEW-118.md` (P962) | 4 | 3 | 1 | 0 |
+| `AUDIT-2026-12-REVIEW-118.md` (P962) | 4 | 4 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-119.md` (P965) | 3 | 2 | 1 | 0 |
-| `AUDIT-2026-12-REVIEW-120.md` (P968) | 7 | 4 | 3 | 0 |
+| `AUDIT-2026-12-REVIEW-120.md` (P968) | 7 | 5 | 2 | 0 |
 | `AUDIT-2026-12-REVIEW-121.md` (P975) | 0 | 0 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-122.md` (P976) | 3 | 2 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-123.md` (P978) | 4 | 4 | 0 | 0 |
@@ -36,7 +36,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | `AUDIT-2026-12-REVIEW-125.md` (P980) | 2 | 1 | 1 | 0 |
 | `AUDIT-2026-12-REVIEW-126.md` (P989) | 2 | 2 | 0 | 0 |
 | `AUDIT-2026-12-REVIEW-127.md` (P999) | 6 | 6 | 0 | 0 |
-| Total | 148 | 127 | 21 | 0 |
+| Total | 148 | 129 | 19 | 0 |
 
 ## `AUDIT-2026-12-BACKEND.md` (P790)
 
@@ -272,7 +272,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | M1 | Medium | ACP orchestrator starts raw agent without ACP client | fixed by P964 | `server/orchestrator.js:2329-2334, 2379` wraps `cmd` with `acpRunCommand` and pipes `freshPrompt` on stdin. |
 | M2 | Medium | Restricted ACP permission can become a lasting approval | fixed by P963 | `scripts/acp-run.mjs:230-235` never selects `allow_always` outside `bypass` mode, picking `allow_once`, `reject_once` (P967) or `cancelled`. |
 | M3 | Medium | ACP call described in a later update loses its file touch | fixed by P963 | `src/harnesses/acp.js:218-237` tracks `call.kindKnown` and holds `startCall` until `ready` is true (refined by P966 for `in_progress`). |
-| L4 | Low | ACP calls with the same ID in two sessions collide | open | `src/harnesses/acp.js:195-215, 240-241` still key `calls` by `toolCallId` alone and emit `call.id`, while `scripts/acp-run.mjs:244-249` keys by session and tool ID (listed in `LIMITS.md:34`). |
+| L4 | Low | ACP calls with the same ID in two sessions collide | fixed by P1023 | `src/harnesses/acp.js` keys `calls` by session (or child owner id) and `toolCallId`, matching `scripts/acp-run.mjs`, and prefixes non-parent emitted activity ids with `<session>:` when not already prefixed while leaving parent single-session ids unchanged. |
 
 ## `AUDIT-2026-12-REVIEW-119.md` (P965)
 
@@ -292,7 +292,7 @@ Deep audits checked against `main` at `d397d4cd` (version 0.1.463, P1016; backen
 | M4 | Medium | Reset retains the previous first run | fixed by P972 | `src/model/pipeline.js:261` calls `firstRunByAgent.clear()` inside `reset()`. |
 | M5 | Medium | Expired run forgets earlier writes when it resumes | fixed by P972 | `src/model/pipeline.js:84, 92, 205` emits `expired: true` and tracks `expiredOpenRuns`; `src/model/state.js:407, 414-418, 433` preserves `workByRun` and `agent.runWrites` on expiry while clearing `openCalls`. |
 | L6 | Low | Touched files outside the tree can accumulate without a bound | open | `src/model/state.js:171-181` (`ensureFile`) still inserts every unknown touched file and its ancestor directories into `state.files` and `state.dirs` with no cap or pruning (listed in `LIMITS.md:36`). |
-| L7 | Low | AGY retains every child conversation for an open run | open | `src/model/parsers/agy.js:129-133, 154, 176`: `endChild` sets `child.ended = true` and emits `agent.end` without removing the entry from `conversations` (listed in `LIMITS.md:36`). |
+| L7 | Low | AGY retains every child conversation for an open run | fixed by P1023 | `src/model/parsers/agy.js` tracks ended child conversation ids in `endedConversations` and evicts the oldest once more than `ENDED_CONVERSATION_LIMIT` (200) have ended, keeping active and recent ended children resumable under their original keys. |
 
 ## `AUDIT-2026-12-REVIEW-121.md` (P975)
 
@@ -348,7 +348,7 @@ Note: Review 126's unnumbered "Known gaps left for P988" section was merged in P
 
 ## Open findings
 
-No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 21 findings remain open (2 Medium including 1 by design, 19 Low).
+No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 19 findings remain open (2 Medium including 1 by design, 17 Low).
 
 ### Medium
 
@@ -370,12 +370,10 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 13. **Review 116 #6 (Low):** `laneStartProblem` defaults `laneActive` to `true` and skips `recordsDir()` (`server/runs.js:1004-1020`). Direct callers omitting `isLaneActive` read raw `runsFolder` and default the lane active.
 14. **Review 117 #1 (Low):** OpenCode keeps every message and tool ID during a long active session (`server/opencode-sessions.js:378-383, 428-431, 499-501`). `sent` and `info.handled` are cleared only after the session closes and passes `retentionMs`.
 15. **Review 117 #2 (Low):** Hermes keeps ended sessions until the database row disappears (`server/hermes-sessions.js:439-448, 459-465`). `dropSession` runs only when the row vanishes or enters `skipped`.
-16. **Review 118 #4 (Low):** ACP calls with the same ID in two sessions collide (`src/harnesses/acp.js:195-215, 240-241`). `calls` is keyed by `toolCallId` alone instead of session and tool ID.
-17. **Review 119 #3 (Low):** Later replies in a cut batch drop to a bare mark (`scripts/mr-agent.mjs:1486-1510`). `boundNewInbox` gives the first overflowing reply the longest tail that fits, leaving later replies at `sender: [start cut]`.
-18. **Review 120 #6 (Low):** Touched files outside the tree can accumulate without a bound (`src/model/state.js:171-181`). `ensureFile` inserts every unknown touched file and its ancestor directories with no cap or pruning.
-19. **Review 120 #7 (Low):** AGY retains every child conversation for an open run (`src/model/parsers/agy.js:129-133, 154, 176`). `endChild` marks `child.ended = true` without deleting the entry from `conversations`.
-20. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
-21. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
+16. **Review 119 #3 (Low):** Later replies in a cut batch drop to a bare mark (`scripts/mr-agent.mjs:1486-1510`). `boundNewInbox` gives the first overflowing reply the longest tail that fits, leaving later replies at `sender: [start cut]`.
+17. **Review 120 #6 (Low):** Touched files outside the tree can accumulate without a bound (`src/model/state.js:171-181`). `ensureFile` inserts every unknown touched file and its ancestor directories with no cap or pruning.
+18. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
+19. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
 
 ## Not verified
 

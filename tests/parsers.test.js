@@ -1054,6 +1054,61 @@ describe('agy parser', () => {
     expect(state.agents.get(child)).toMatchObject({ status: 'done', endedAt: resumeAt + 100 })
   })
 
+  it('caps ended child conversations oldest first while keeping active and recent children resumable', () => {
+    const parser = createAgyParser({ ...ctx, agentKey: 'agy' })
+    const work = (conversation, index, path) => ({
+      event: 'step_update',
+      step_update: {
+        root_conversation_id: 'top',
+        conversation_id: conversation,
+        name: conversation,
+        step_index: index,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'read_file',
+        tool_info: { parameters: { Path: path } },
+      },
+    })
+    const idle = (conversation) => ({
+      event: 'step_update',
+      step_update: {
+        root_conversation_id: 'top',
+        conversation_id: 'top',
+        step_index: `end.${conversation}`,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'manage_subagents',
+        tool_info: { parameters: { Action: 'list' }, output: JSON.stringify([{ conversationId: conversation, state: 'idle' }]) },
+      },
+    })
+    const activeFirst = parser.push(lines(work('active', 1, 'src/math.js')), 100)
+    const activeKey = activeFirst.find((activity) => activity.type === 'agent.spawn').child
+    const keys = new Map()
+    for (let i = 0; i < 205; i += 1) {
+      const id = `child-${i}`
+      const started = parser.push(lines(work(id, 1, 'src/math.js')), 200 + i * 2)
+      keys.set(id, started.find((activity) => activity.type === 'agent.spawn').child)
+      parser.push(lines(idle(id)), 201 + i * 2)
+    }
+
+    const activeAgain = parser.push(lines(work('active', 2, 'src/strings.js')), 1000)
+    expect(activeAgain.some((activity) => activity.type === 'agent.spawn')).toBe(false)
+    expect(activeAgain.find((activity) => activity.type === 'tool.start').agent).toBe(activeKey)
+
+    const oldestKept = parser.push(lines(work('child-5', 2, 'src/strings.js')), 1100)
+    expect(oldestKept.find((activity) => activity.type === 'agent.spawn')).toMatchObject({ agent: 'agy', child: keys.get('child-5') })
+    expect(oldestKept.find((activity) => activity.type === 'tool.start').agent).toBe(keys.get('child-5'))
+
+    const newestEnded = parser.push(lines(work('child-204', 2, 'src/strings.js')), 1200)
+    expect(newestEnded.find((activity) => activity.type === 'agent.spawn')).toMatchObject({ agent: 'agy', child: keys.get('child-204') })
+    expect(newestEnded.find((activity) => activity.type === 'tool.start').agent).toBe(keys.get('child-204'))
+
+    const evicted = parser.push(lines(work('child-0', 2, 'src/strings.js')), 1300)
+    const evictedSpawn = evicted.find((activity) => activity.type === 'agent.spawn')
+    expect(evictedSpawn.child).not.toBe(keys.get('child-0'))
+    expect(evicted.find((activity) => activity.type === 'tool.start').agent).toBe(evictedSpawn.child)
+  })
+
   it('brings a retired child back in agents.js when it resumes work', () => {
     const context2d = {
       font: '', textAlign: '', textBaseline: '', fillStyle: '', strokeStyle: '', globalAlpha: 1,

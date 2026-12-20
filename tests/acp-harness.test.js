@@ -155,6 +155,49 @@ describe('acp harness', () => {
     expect(end.filter((activity) => activity.type === 'tool.start')).toEqual([])
   })
 
+  it('keeps overlapping calls with the same tool id separate across sessions', () => {
+    const parser = createAcpParser(ctx)
+    const text = [
+      line({ sessionUpdate: 'tool_call', toolCallId: 'same', kind: 'read', locations: [{ path: 'src/math.js' }] }, 'ses_parent'),
+      line({ sessionUpdate: 'tool_call', toolCallId: 'same', kind: 'read', locations: [{ path: 'test/strings.test.js' }] }, 'ses_child'),
+      line({ sessionUpdate: 'tool_call_update', toolCallId: 'same', status: 'failed' }, 'ses_child'),
+      line({ sessionUpdate: 'tool_call_update', toolCallId: 'same', status: 'completed' }, 'ses_parent'),
+    ].join('')
+    const activities = [...parser.push(text, 1000), ...parser.flush(2000)]
+    const starts = activities.filter((activity) => activity.type === 'tool.start')
+    const ends = activities.filter((activity) => activity.type === 'tool.end')
+    expect(starts).toHaveLength(2)
+    expect(starts[0]).toMatchObject({ id: 'same', tool: 'read', touches: [{ path: 'src/math.js', mode: 'read', kind: 'file' }] })
+    expect(starts[0].agent).toBeUndefined()
+    expect(starts[1]).toMatchObject({ id: 'ses_child:same', agent: 'opencode~1', tool: 'read', touches: [{ path: 'test/strings.test.js', mode: 'read', kind: 'file' }] })
+    expect(ends).toEqual([
+      { time: 1000, type: 'tool.end', id: 'ses_child:same', ok: false, agent: 'opencode~1' },
+      { time: 1000, type: 'tool.end', id: 'same', ok: true },
+    ])
+  })
+
+  it('keeps overlapping parent and child-meta calls with the same tool id separate', () => {
+    const parser = createAcpParser(ctx)
+    const meta = { 'opencode/child-session': { id: 'ses_meta_child', parentID: 'ses_parent', title: 'Child' } }
+    const text = [
+      line({ sessionUpdate: 'tool_call', toolCallId: 'same', kind: 'read', locations: [{ path: 'src/math.js' }] }, 'ses_parent'),
+      line({ sessionUpdate: 'tool_call', toolCallId: 'same', kind: 'read', locations: [{ path: 'test/strings.test.js' }], _meta: meta }, 'ses_parent'),
+      line({ sessionUpdate: 'tool_call_update', toolCallId: 'same', status: 'failed', _meta: meta }, 'ses_parent'),
+      line({ sessionUpdate: 'tool_call_update', toolCallId: 'same', status: 'completed' }, 'ses_parent'),
+    ].join('')
+    const activities = [...parser.push(text, 1000), ...parser.flush(2000)]
+    const starts = activities.filter((activity) => activity.type === 'tool.start')
+    const ends = activities.filter((activity) => activity.type === 'tool.end')
+    expect(starts).toHaveLength(2)
+    expect(starts[0]).toMatchObject({ id: 'same' })
+    expect(starts[0].agent).toBeUndefined()
+    expect(starts[1]).toMatchObject({ id: 'ses_meta_child:same', agent: 'opencode~1' })
+    expect(ends).toEqual([
+      { time: 1000, type: 'tool.end', id: 'ses_meta_child:same', ok: false, agent: 'opencode~1' },
+      { time: 1000, type: 'tool.end', id: 'same', ok: true },
+    ])
+  })
+
   it('maps every ACP tool kind and its locations', () => {
     const calls = [
       { toolCallId: 'k1', name: 'read', kind: 'read', locations: [{ path: 'C:/work/repo/src/a.js' }] },
