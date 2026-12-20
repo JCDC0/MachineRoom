@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Check all 87 numbered findings from December 2026 reviews 100 to 127 against `main` in `docs/agents/OPEN-FINDINGS-2026-12.md`: 63 fixed (58 by brief, 5 without a brief), 24 open (3 Medium including 1 by design, 21 Low) (P1018).
 - Return `false` from `inRoomRepo` in `server/lanes-source.js` when a log's `meta.project` is not a git checkout, so it settles after one scan instead of rereading meta and retrying git every 60 s; keep `null` and the 60 s retry for timeouts (P1017, backend audit finding 7).
 
 - Check all 61 findings from the four December 2026 deep audits against `main` in `docs/agents/OPEN-FINDINGS-2026-12.md`: 60 fixed, 1 Low open (P1016).
