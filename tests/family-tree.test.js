@@ -134,7 +134,7 @@ describe('the family tree order', () => {
     expect(tree.nodes).toHaveLength(2)
     expect(tree.rows.map((row) => row.id)).toEqual(['root', 'a'])
     expect(tree.nodes[0].label).toBe('Orchestrator')
-    expect(tree.nodes[1].label).toBe('Code agent')
+    expect(tree.nodes[1].label).toBe('Lane')
   })
 
   it('keeps the tree standing when the answer is empty or broken', () => {
@@ -421,7 +421,7 @@ describe('turning a lane into a sub orchestrator', () => {
       `There are at most ${MAX_SUBS} sub orchestrators.`
     )
     expect(convertPlan(ladder, { id: '', label: 'Editor' }, 'opencode-2').problem).toBe(
-      'The lane has no name.'
+      'The lane has no name. Reload the agents list and try again.'
     )
   })
 })
@@ -463,7 +463,7 @@ describe('the requests', () => {
     ])
     expect(rows.map((row) => row.id)).toEqual(['p1', 'p2'])
     expect(rows[0]).toMatchObject({ from: 'orchestrator', label: 'Writer', reason: 'More hands' })
-    expect(rows[1].label).toBe('Code agent')
+    expect(rows[1].label).toBe('Lane')
   })
 })
 

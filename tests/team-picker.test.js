@@ -129,11 +129,11 @@ describe('Build a team ModelPicker', () => {
       await openTeamForm(root, container)
 
       const form = container.querySelector('.mr-team-form')
-      expect(form.querySelector('select[aria-label="Model for the new sub orchestrators"]')).toBeNull()
+      expect(form.querySelector('select[aria-label="Model"]')).toBeNull()
 
       const picker = form.querySelector('.mr-picker')
       expect(picker).not.toBeNull()
-      const trigger = picker.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
+      const trigger = picker.querySelectorAll('button.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model'))
       expect(trigger).not.toBeNull()
       expect(trigger.textContent).toContain('Harness default')
 
@@ -180,7 +180,7 @@ describe('Build a team ModelPicker', () => {
       await openTeamForm(root, container)
 
       const form = container.querySelector('.mr-team-form')
-      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model'))
       expect(trigger).not.toBeNull()
       await click(root, trigger)
       await settle()
@@ -222,7 +222,7 @@ describe('Build a team ModelPicker', () => {
       await openTeamForm(root, container)
 
       const form = container.querySelector('.mr-team-form')
-      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model'))
       expect(trigger).not.toBeNull()
       await click(root, trigger)
       await settle()
@@ -233,7 +233,7 @@ describe('Build a team ModelPicker', () => {
       expect(option).not.toBeNull()
       await click(root, option)
 
-      const countSelect = form.querySelector('select[aria-label="Orchestrators under the main"]')
+      const countSelect = form.querySelector('select[aria-label="Sub orchestrators"]')
       await act(async () => {
         countSelect.value = '2'
         countSelect.dispatchEvent({ type: 'change', bubbles: true, cancelable: true })
@@ -316,14 +316,14 @@ describe('Build a team ModelPicker', () => {
       await openTeamForm(root, container)
 
       const form = container.querySelector('.mr-team-form')
-      const harnessSelect = form.querySelector('select[aria-label="Harness for the new sub orchestrators"]')
+      const harnessSelect = form.querySelector('select[aria-label="Harness"]')
       await act(async () => {
         harnessSelect.value = 'claude'
         harnessSelect.dispatchEvent({ type: 'change', bubbles: true, cancelable: true })
       })
       await settle()
 
-      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model for the new sub orchestrators'))
+      const trigger = form.querySelectorAll('.mr-picker-trigger').find((el) => el.getAttribute('aria-label')?.startsWith('Model'))
       expect(trigger).not.toBeNull()
       expect(trigger.textContent).toContain('Claude Sonnet 4.6')
 

@@ -187,7 +187,7 @@ async function mount(root, client) {
 async function openSubForm(root, container, laneLabel = 'OpenCode') {
   const row = rowByLabel(container, laneLabel)
   await click(root, row.querySelector('[aria-haspopup="menu"]'))
-  await click(root, buttonWithText(row.ownerDocument.body.querySelector('[role="menu"]'), 'Make sub from this lane…'))
+  await click(root, buttonWithText(row.ownerDocument.body.querySelector('[role="menu"]'), 'Make sub from this lane...'))
   return container.querySelector('.mr-family-sub-form')
 }
 

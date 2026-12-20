@@ -177,7 +177,7 @@ describe('the team plan', () => {
     }
     for (const coders of [0, TEAM_CODERS_MAX + 1, 1.5, 'two']) {
       expect(teamPlan({ lanes: LANES, ladder: { subs: [] }, orchestrators: 1, coders }).problem).toBe(
-        `Choose 1 to ${TEAM_CODERS_MAX} coders for each orchestrator.`
+        `Choose 1 to ${TEAM_CODERS_MAX} lanes per sub orchestrator.`
       )
     }
   })

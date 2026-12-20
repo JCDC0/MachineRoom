@@ -167,7 +167,7 @@ describe('FamilyTree ladder changes', () => {
       })
       await settle()
 
-      await chooseAction(root, rowByLabel(container, 'Frontend'), 'Delete…')
+      await chooseAction(root, rowByLabel(container, 'Frontend'), 'Remove...')
       const card = container.querySelector('.mr-side-confirm-card')
       expect(card.textContent).toContain('Remove "Frontend"?')
 
@@ -295,7 +295,7 @@ describe('Sub form harnesses from orchestrators', () => {
       await act(async () => {
         container.querySelector('.mr-side-head').click()
       })
-      const harnessSelect = container.querySelector('select[aria-label="Harness for the new sub orchestrators"]')
+      const harnessSelect = container.querySelector('select[aria-label="Harness"]')
       const keys = harnessSelect.querySelectorAll('option').map((option) => option.value ?? option.getAttribute('value'))
       expect(keys).toEqual(['opencode', 'claude', 'codex', 'agy'])
 

@@ -7,6 +7,7 @@
 - Update HUD, transport, dock and compact card wording and aria-labels from the UI text audit, including `Overview`, `Event Log`, `Projects & Chat`, `Help and shortcuts`, `Main`, `Separate worktree`, `Context not reported`, `this month`, `ago` on finished and failed ages, and next steps on errors (P1006).
 - Update orchestrator chat, lane conversation, composer, autocompact, model picker and slash command wording, Retry controls, next steps on errors and aria-labels from the UI text audit (P1007).
 - Update sidebar, repository, inspector and assistant wording, Retry controls, next steps on errors and aria-labels from the UI text audit (P1008).
+- Update Agents tree and team builder wording, Retry controls, next steps on errors and aria-labels from the UI text audit (P1009).
 
 - Orchestrators follow `Messages to a working agent`: interrupt cuts and resumes the same session (native via `GET /api/orchestrator/inbox` and saved transcript), CLI orchestrators stop at the next tool result, compaction turns are never cut, waiting `ask` approvals are denied first, and interrupts are capped at 3 per turn chain (P725).
 - Distrust folder and meta file stamps read within two seconds (or unreadable) via `server/folder-stamp.js` in the Claude, Antigravity, Hermes, Codex and Copilot session readers (P1003).

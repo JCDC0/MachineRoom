@@ -178,7 +178,7 @@ export function changeSub(ladder, sub) {
 export function setSubScope(ladder, id, { scope, restricted } = {}) {
   const subs = ladderSubs(ladder)
   if (!subs.some((sub) => sub.id === id)) {
-    return { problem: 'This sub orchestrator is not in the ladder.', subs, scope: [], restricted: false }
+    return { problem: 'This sub orchestrator is not in the team.', subs, scope: [], restricted: false }
   }
   const nextScope = subScope(scope)
   const nextRestricted = restricted === true

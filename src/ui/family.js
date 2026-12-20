@@ -13,7 +13,7 @@ export const MAX_SUBS = 5
 
 const KINDS = new Set(['orchestrator', 'sub', 'lane', 'session'])
 const SESSION_TOP_KEYS = new Set(SESSION_HARNESSES.map((harness) => harness.sessionKey))
-const DEFAULT_LABEL = { session: 'Session', orchestrator: 'Orchestrator', sub: 'Sub orchestrator', lane: 'Code agent' }
+const DEFAULT_LABEL = { session: 'Session', orchestrator: 'Orchestrator', sub: 'Sub orchestrator', lane: 'Lane' }
 
 export function labelProblem(value) {
   const text = cleanText(value)
@@ -474,7 +474,7 @@ export function childFormProblem(draft, { harnesses = null, models = null, direc
   const offered = childHarnesses(harnesses, models)
   const harness = offered.find((row) => row.key === cleanText(draft?.harness, 40))
   if (!harness) return 'Choose a harness.'
-  if (!harnessReady(harness)) return 'That harness is not on this computer.'
+  if (!harnessReady(harness)) return 'Install this harness or pick another in Settings > Harnesses.'
   const choices =
     harness.key === DIRECT_HARNESS && Array.isArray(directModels)
       ? modelRows(directModels)
@@ -582,7 +582,7 @@ export function convertPlan(ladder, node, childKey = '', laneKeys = []) {
   const label = cleanText(node?.label, AGENT_NAME_MAX) || id || 'Sub orchestrator'
   const child = cleanText(childKey, 80)
   const empty = { problem: '', ladder: { subs }, sub: null, inactive: [] }
-  if (!id) return { ...empty, problem: 'The lane has no name.' }
+  if (!id) return { ...empty, problem: 'The lane has no name. Reload the agents list and try again.' }
   if (subs.length >= MAX_SUBS) {
     return { ...empty, problem: `There are at most ${MAX_SUBS} sub orchestrators.` }
   }
@@ -674,7 +674,7 @@ export function teamPlan({
   }
   const each = Number(coders)
   if (!Number.isInteger(each) || each < 1 || each > TEAM_CODERS_MAX) {
-    return { ...unchanged, problem: `Choose 1 to ${TEAM_CODERS_MAX} coders for each orchestrator.` }
+    return { ...unchanged, problem: `Choose 1 to ${TEAM_CODERS_MAX} lanes per sub orchestrator.` }
   }
   if (existing.length + count > MAX_SUBS) {
     return { ...unchanged, problem: `There are at most ${MAX_SUBS} sub orchestrators.` }

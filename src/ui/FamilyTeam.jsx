@@ -17,7 +17,7 @@ import { withHarnessModels, withModelRows } from './modelRefresh.js'
 import { cleanText } from './sidebar.js'
 
 function messageOf(error) {
-  return error instanceof Error && error.message ? error.message : 'The bridge refused the change.'
+  return error instanceof Error && error.message ? error.message : 'The bridge refused the change. Check the bridge and try again.'
 }
 
 function countLine(count, one, many) {
@@ -94,7 +94,7 @@ function FamilyTeam({ client = null }) {
     }
   }, [client])
 
-  async function refresh() {
+  async function refresh(includeModels = false) {
     const jobs = []
     if (typeof client?.harnesses === 'function') {
       jobs.push(Promise.resolve(client.harnesses()).then((answer) => {
@@ -118,9 +118,17 @@ function FamilyTeam({ client = null }) {
         })
       )
     }
+    if (includeModels && typeof client?.models === 'function') {
+      jobs.push(
+        Promise.resolve(client.models()).then((answer) => {
+          if (answer) setModels(answer)
+        })
+      )
+    }
     const results = await Promise.allSettled(jobs)
     const failed = results.find((result) => result.status === 'rejected')
     if (failed) setActionError(messageOf(failed.reason))
+    else if (includeModels) setReadError('')
   }
 
   useEffect(() => {
@@ -203,7 +211,7 @@ function FamilyTeam({ client = null }) {
 
   const formProblem = !ready
     ? ''
-    : plan?.problem || harnessProblem() || (canTeam ? '' : 'This bridge cannot build a team.')
+    : plan?.problem || harnessProblem() || (canTeam ? '' : 'This bridge cannot build a team. Update the bridge and try again.')
 
   function chooseHarness(key) {
     const harness = offered.find((row) => row.key === key)
@@ -240,7 +248,7 @@ function FamilyTeam({ client = null }) {
 
   async function readLadder() {
     if (typeof client?.orchestrators !== 'function') {
-      throw new Error('This bridge cannot read the ladder.')
+      throw new Error('This bridge cannot read the team. Update the bridge and try again.')
     }
     return ladderFromOrchestrators(await client.orchestrators())
   }
@@ -273,7 +281,7 @@ function FamilyTeam({ client = null }) {
       return
     }
     if (!canTeam) {
-      setActionError('This bridge cannot build a team.')
+      setActionError('This bridge cannot build a team. Update the bridge and try again.')
       return
     }
     ask({
@@ -312,7 +320,7 @@ function FamilyTeam({ client = null }) {
           <div className="mr-team-preview-row" key={team.id}>
             <span className="mr-team-preview-name">{team.name}</span>
             <span className="mr-team-preview-lanes mono">
-              {team.laneNames.length > 0 ? team.laneNames.join(', ') : 'No lanes yet'}
+              {team.laneNames.length > 0 ? team.laneNames.join(', ') : 'No lanes'}
             </span>
           </div>
         ))}
@@ -342,13 +350,20 @@ function FamilyTeam({ client = null }) {
             askSave()
           }}
         >
-          {readError ? <p className="mr-side-note">{readError}</p> : null}
+          {readError ? (
+            <>
+              <p className="mr-side-note">{readError}</p>
+              <button type="button" className="mr-side-action" onClick={() => refresh(true)}>
+                Retry
+              </button>
+            </>
+          ) : null}
           <div className="mr-team-counts">
             <label className="mr-side-field">
-              <span className="mr-side-field-label mono">Orchestrators</span>
+              <span className="mr-side-field-label mono">Sub orchestrators</span>
               <select
                 className="mr-side-select mono"
-                aria-label="Orchestrators under the main"
+                aria-label="Sub orchestrators"
                 value={draft.orchestrators}
                 onChange={(event) =>
                   setDraft({ ...draft, orchestrators: Number(event.target.value) })
@@ -362,10 +377,10 @@ function FamilyTeam({ client = null }) {
               </select>
             </label>
             <label className="mr-side-field">
-              <span className="mr-side-field-label mono">Coders each</span>
+              <span className="mr-side-field-label mono">Lanes per sub</span>
               <select
                 className="mr-side-select mono"
-                aria-label="Coders for each orchestrator"
+                aria-label="Lanes per sub"
                 value={draft.coders}
                 onChange={(event) => setDraft({ ...draft, coders: Number(event.target.value) })}
               >
@@ -382,7 +397,7 @@ function FamilyTeam({ client = null }) {
               <span className="mr-side-field-label mono">Harness</span>
               <select
                 className="mr-side-select mono"
-                aria-label="Harness for the new sub orchestrators"
+                aria-label="Harness"
                 value={draft.harness}
                 onChange={(event) => chooseHarness(event.target.value)}
               >
@@ -404,7 +419,7 @@ function FamilyTeam({ client = null }) {
           {selected ? (
             <ModelPicker
               label="Model"
-              ariaLabel="Model for the new sub orchestrators"
+              ariaLabel="Model"
               value={draft.model}
               choices={live.choices}
               client={client}

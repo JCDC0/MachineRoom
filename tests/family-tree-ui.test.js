@@ -571,7 +571,7 @@ describe('FamilyTree rows', () => {
           await new Promise((resolve) => setTimeout(resolve, 120))
         })
         if (delayed) await act(async () => { rejectFamily(new Error('roster failed')) })
-        expect(container.querySelector('.mr-family-body').textContent).toContain('Could not read the agents list.')
+        expect(container.querySelector('.mr-family-body').textContent).toContain('Could not read the agents list. Check the bridge and try again.')
         client.family = async () => FAMILY
         await act(async () => {
           listeners.forEach((fn) => fn({ topic: 'family' }))
@@ -695,7 +695,7 @@ describe('FamilyTree rows', () => {
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       const notes = container.querySelector('.mr-family-body').querySelectorAll('.mr-side-note')
-      expect(notes.map((note) => note.textContent)).toEqual(['Could not read the agents list.'])
+      expect(notes.map((note) => note.textContent)).toEqual(['Could not read the agents list. Check the bridge and try again.'])
       expect(notes[0].getAttribute('title')).toBe('The lane file is missing.')
       expect(container.querySelector('.mr-side-count')).toBeNull()
       expect(container.querySelector('.mr-side-error')).toBeNull()
@@ -716,7 +716,7 @@ describe('FamilyTree rows', () => {
       client.lanes = () => { throw new Error('not found') }
       await act(async () => { notify(); await new Promise((resolve) => setTimeout(resolve, 120)) })
       const body = container.querySelector('.mr-family-body')
-      expect(body.querySelector('.mr-side-note').textContent).toBe('Could not read the lanes.')
+      expect(body.querySelector('.mr-side-note').textContent).toBe('Could not read the lanes. Check the bridge and try again.')
       expect(container.querySelector('.mr-side-error')).toBeNull()
       expect(container.querySelector('.mr-side-count').textContent).toBe('1 of 5 working')
       client.lanes = readLanes
@@ -1111,7 +1111,7 @@ describe('FamilyTree rows', () => {
       await click(root, rowByLabel(container, 'OpenCode').querySelector('.mr-family-open'))
       const editor = container.querySelector('.mr-family-editor')
       expect(buttonWithText(editor, 'Save')).toBeNull()
-      expect(editor.textContent).toContain('Edit this agent in lanes.json.')
+      expect(editor.textContent).toContain('Edit this lane in lanes.json.')
     })
   })
 
@@ -1191,7 +1191,7 @@ describe('FamilyTree rows', () => {
       expect(container.querySelector('.mr-family-selection')).toBeNull()
       expect(dom.document.activeElement).toBe(header.querySelector('[aria-haspopup="menu"]'))
 
-      await chooseAction(root, header, 'Add sub orchestrator…')
+      await chooseAction(root, header, 'Add sub orchestrator...')
       await click(root, laneSwitch(container, 'Claude'))
       await click(root, buttonWithText(container, 'Done'))
       expect(container.querySelector('.mr-family-selection')).toBeNull()
@@ -1209,7 +1209,7 @@ describe('FamilyTree rows', () => {
         await click(root, laneSwitch(container, label))
       }
       expect(container.textContent).toContain('2 selected')
-      await chooseAction(root, rowByLabel(container, 'Claude'), 'Make sub from this lane…')
+      await chooseAction(root, rowByLabel(container, 'Claude'), 'Make sub from this lane...')
       expect(container.textContent).toContain('3 selected')
       expect(container.querySelector('.mr-family-sub-form')).not.toBeNull()
     })
@@ -1248,7 +1248,7 @@ describe('FamilyTree rows', () => {
       await mount(root, client, { project: '/work/machine-room' })
       await click(root, container.querySelector('.mr-family-more-head'))
       expect(rowByLabel(container, 'OpenCode 2').querySelector('[aria-haspopup="menu"]')).not.toBeNull()
-      await chooseAction(root, rowByLabel(container, 'OpenCode'), 'Delete…')
+      await chooseAction(root, rowByLabel(container, 'OpenCode'), 'Remove...')
       const card = container.querySelector('.mr-side-confirm-card')
       expect(card.textContent).toContain(
         'Remove OpenCode from machine-room? It stays in your other projects.'
@@ -1264,7 +1264,7 @@ describe('FamilyTree rows', () => {
     await client.createLane({ name: 'Writer', harness: 'opencode', model: 'opencode-go/deepseek-v4.1-flash', confirmed: true })
     await withDom(async ({ container, root }) => {
       await mount(root, client, { project: '/work/machine-room' })
-      await chooseAction(root, rowByLabel(container, 'Writer'), 'Delete…')
+      await chooseAction(root, rowByLabel(container, 'Writer'), 'Remove...')
       const card = container.querySelector('.mr-side-confirm-card')
       expect(card.textContent).toContain(
         'Hide Writer in machine-room? It stays in your other projects.'
@@ -1280,7 +1280,7 @@ describe('FamilyTree rows', () => {
     await withDom(async ({ container, root }) => {
       await mount(root, client)
       const sub = rowByLabel(container, 'Frontend')
-      await chooseAction(root, sub, 'Add a lane under this…')
+      await chooseAction(root, sub, 'Add a lane under this...')
       const form = sub.querySelector('.mr-family-child')
       await type(root, form.querySelector('[aria-label="New agent label"]'), 'Writer')
       await act(async () => {
@@ -1295,7 +1295,7 @@ describe('FamilyTree rows', () => {
     const { client, calls } = makeClient()
     await withDom(async ({ container, root }) => {
       await mount(root, client)
-      await chooseAction(root, rowByLabel(container, 'Frontend'), 'Delete…')
+      await chooseAction(root, rowByLabel(container, 'Frontend'), 'Remove...')
       const card = container.querySelector('.mr-side-confirm-card')
       expect(card.textContent).toContain('Remove "Frontend"? Its agents return to the orchestrator.')
       await click(root, buttonWithText(card, 'Remove'))
@@ -1457,7 +1457,7 @@ describe('FamilyTeams', () => {
       await mountTeams(root, client, container, false)
       expect(container.querySelector('button[aria-expanded="false"]')).not.toBeNull()
       expect(container.querySelector('[role="alert"]').textContent).toBe('Teams could not load.')
-      expect(container.querySelector('input[aria-label="Team name"]')).toBeNull()
+      expect(container.querySelector('.mr-teams-form')?.querySelector('input') ?? null).toBeNull()
     })
   })
 
@@ -1468,9 +1468,9 @@ describe('FamilyTeams', () => {
       let head = container.querySelector('button[aria-expanded="false"]')
       expect(head.querySelector('.mr-side-head-title').textContent).toBe('Teams')
       expect(head.querySelector('.mr-side-count').textContent).toBe('2')
-      expect(container.querySelector('input[aria-label="Team name"]')).toBeNull()
+      expect(container.querySelector('.mr-teams-form')?.querySelector('input') ?? null).toBeNull()
       await click(root, head)
-      expect(container.querySelector('input[aria-label="Team name"]')).not.toBeNull()
+      expect(container.querySelector('.mr-teams-form')?.querySelector('input') ?? null).not.toBeNull()
       expect(dom.window.localStorage.getItem('machineroom:teams-open')).toBe('true')
       await act(async () => root.render(null))
       await mountTeams(root, client, container, false)
@@ -1491,7 +1491,7 @@ describe('FamilyTeams', () => {
       await settle()
       const parts = container.querySelector('.mr-side-agents').children
       expect([...parts].map((part) => part.className)).toEqual(['mr-family', 'mr-teams', 'mr-team'])
-      await chooseAction(root, container.querySelector('.mr-family-header'), 'Build a team…')
+      await chooseAction(root, container.querySelector('.mr-family-header'), 'Build a team...')
       expect(container.querySelector('.mr-team-form')).not.toBeNull()
     })
   })
@@ -1506,7 +1506,7 @@ describe('FamilyTeams', () => {
       await click(root, buttonWithText(container, 'Apply'))
       const card = container.querySelector('.mr-side-confirm-card')
       expect(card.textContent).toContain(
-        "Apply Weekend to machine-room? Its lanes, labels and sub orchestrators replace this project's."
+        "Apply Weekend to machine-room? Its lanes, labels and sub orchestrators replace the current setup."
       )
       await click(root, buttonWithText(card, 'Apply'))
 
@@ -1521,7 +1521,7 @@ describe('FamilyTeams', () => {
     const { client, calls } = makeTeamClient()
     await withDom(async ({ container, root }) => {
       await mountTeams(root, client, container)
-      const input = container.querySelector('input[aria-label="Team name"]')
+      const input = container.querySelector('.mr-teams-form').querySelector('input')
       await type(root, input, 'Night')
       await act(async () => {
         container.querySelector('.mr-teams-form').dispatchEvent({
@@ -1982,7 +1982,7 @@ describe('FamilyTree made by and full rings', () => {
     }
     await withDom(async ({ container, root }) => {
       await mount(root, client)
-      await chooseAction(root, rowByLabel(container, 'Frontend'), 'Add a lane under this…')
+      await chooseAction(root, rowByLabel(container, 'Frontend'), 'Add a lane under this...')
       const form = rowByLabel(container, 'Frontend').querySelector('.mr-family-child')
       await type(root, form.querySelector('input[aria-label="New agent label"]'), 'Writer')
       await act(async () => {
@@ -2036,7 +2036,7 @@ describe('FamilyTree made by and full rings', () => {
     }
     await withDom(async ({ container, root }) => {
       await mount(root, client)
-      await chooseAction(root, rowByLabel(container, 'Frontend'), 'Add a lane under this…')
+      await chooseAction(root, rowByLabel(container, 'Frontend'), 'Add a lane under this...')
       const form = rowByLabel(container, 'Frontend').querySelector('.mr-family-child')
       await type(root, form.querySelector('input[aria-label="New agent label"]'), 'Writer')
       await act(async () => {
