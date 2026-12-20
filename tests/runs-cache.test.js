@@ -305,4 +305,60 @@ describe('live touched cache', () => {
     expect(answer.body.running[0].touched).toEqual(['src/c.js'])
     expect(summarize.mock.calls.at(-1)[0].log).toBe(writeLine('src/c.js', 'w3'))
   })
+
+  it('keeps the capped partial list without rereading from byte 0 after 50 files', async () => {
+    const base = tempDir('mr-touched-cut-')
+    const project = join(base, 'project')
+    const runs = join(base, 'runs')
+    const release = join(base, 'release')
+    mkdirSync(project, { recursive: true })
+    mkdirSync(runs, { recursive: true })
+    const lanesFile = join(base, 'lanes.json')
+    writeFileSync(lanesFile, JSON.stringify({ opencode: { name: 'OpenCode', cli: { harness: 'opencode', bin: 'opencode', model: 'm' } } }))
+    writeActiveLanes(activeLanesFileFor(project, runs), ['opencode'])
+    const first51 = Array.from({ length: 51 }, (_, index) => `src/f${String(index + 1).padStart(2, '0')}.js`)
+    vi.stubEnv('HOLD_SPEC', JSON.stringify({ logName: 'opencode-cut', logContent: first51.map((file, index) => writeLine(file, `w${index + 1}`)).join(''), release }))
+    cleanups.push(() => vi.unstubAllEnvs())
+    const summarize = vi.fn(summarizeRun)
+    let answer = null
+    const api = createRunsApi({
+      resolveOwner: fakeResolveOwner,
+      projectRoot: project,
+      briefsDir: base,
+      lanesFile,
+      runsFolder: runs,
+      runnerCommand: { file: process.execPath, args: [writeHoldRunner(base)] },
+      activeLanes: { isChosen: () => true, isLaneActive: () => true, isLaneHidden: () => false },
+      summarize,
+      sendJson: (_req, _res, status, body) => {
+        answer = { status, body }
+      },
+      readJsonBody: async () => ({ lane: 'opencode', task: 'Work.', allowDirty: true, confirmed: true }),
+    })
+    cleanups.push(() => {
+      writeFileSync(release, 'done')
+      api.stopAll()
+    })
+    const get = () => api.handle({ method: 'GET', headers: {} }, {}, new URL('http://127.0.0.1/api/control/runs'))
+    await api.handle({ method: 'POST', headers: fakeOwnerHeaders }, {}, new URL('http://127.0.0.1/api/control/runs'))
+    await waitFor(async () => {
+      await get()
+      return Array.isArray(answer?.body?.running?.[0]?.touched)
+    }, { what: 'capped touched answer' })
+    expect(answer.body.running[0].touched).toEqual(first51.slice(0, 50))
+    expect(answer.body.running[0].touchedPartial).toBe(true)
+
+    const callsBefore = summarize.mock.calls.length
+    const log = join(runs, 'opencode-cut.log')
+    appendFileSync(log, writeLine('src/f52.js', 'w52'))
+    await get()
+    expect(answer.body.running[0].touched).toEqual(first51.slice(0, 50))
+    expect(answer.body.running[0].touchedPartial).toBe(true)
+    expect(summarize.mock.calls.length).toBe(callsBefore)
+
+    writeFileSync(log, writeLine('src/reset.js', 'wr'))
+    await get()
+    expect(answer.body.running[0].touched).toEqual(['src/reset.js'])
+    expect(answer.body.running[0].touchedPartial).toBeUndefined()
+  })
 })

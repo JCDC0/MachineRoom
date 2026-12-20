@@ -1,5 +1,7 @@
+import { join, resolve } from 'node:path'
 import { EFFORTS } from '../src/control/agents.js'
 import { readLaneCosts } from './lane-costs.js'
+import { runsFolder as defaultRunsFolder } from './lanes-source.js'
 import { LANE_TASK_REFUSAL, laneAgentList, laneLiveRuns } from './lane-tasks.js'
 import { MODELS } from './models.js'
 
@@ -173,8 +175,9 @@ export function mapCosts(costs) {
 }
 
 export function createControlApi(options) {
-  const { sendJson, readJsonBody } = options
+  const { sendJson, readJsonBody, runsFolder = '' } = options
   const lanes = typeof options.lanes === 'function' ? options.lanes : () => null
+  const costsFile = () => join(runsFolder ? resolve(runsFolder) : defaultRunsFolder(), 'runs.jsonl')
 
   function laneNow() {
     try {
@@ -187,9 +190,9 @@ export function createControlApi(options) {
 
   function laneCosts(agents = laneAgentList(lanes)) {
     try {
-      return readLaneCosts({ agents })
+      return readLaneCosts({ agents, file: costsFile() })
     } catch {
-      return readLaneCosts({ agents: [] })
+      return readLaneCosts({ agents: [], file: costsFile() })
     }
   }
 

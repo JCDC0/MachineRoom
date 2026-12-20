@@ -4,6 +4,7 @@
 
 - Cap untracked touched files outside the current tree at 2,000 oldest first in `src/model/state.js` (keeping tree files, files held by open calls, and non-empty folders) and split spare room evenly across cut replies in `boundNewInbox` in `scripts/mr-agent.mjs` (P1024, review 120 finding 6 and review 119 finding 3).
 
+- Reuse the capped 50-file partial touched list in `touchedForLog`, pass the configured runs folder to `createControlApi` and include `lanesSource.folder` for `createRunsApi`, reject `task` mixed with `briefs` on `POST /api/control/runs`, and make `laneStartProblem` use `recordsDir()` and saved active lanes when helpers are omitted (P1025, review 116 findings 3 to 6).
 - Key ACP parser calls by session and tool id (keeping single-session parent ids unchanged and prefixing non-parent ids with `<session>:`) and cap retained ended AGY child conversations at 200 oldest first while keeping active and recent ended children resumable (P1023, review 118 finding 4 and review 120 finding 7).
 - Bound OpenCode message `handled` and tool `sent` caches at 200 entries (pruning timestamps below `info.since` and tracking `evictedSeq` at the current timestamp), and retire idle Hermes sessions and children past `retentionMs` (default 60 minutes) into a 200-entry `retired` map with message id and time floors so resumed sessions emit only new messages (P1022, review 117 findings 1 and 2).
 

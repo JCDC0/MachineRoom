@@ -470,7 +470,7 @@ describe('run routes', () => {
     })
   }
 
-  async function startRunsBridge({ script = TINY_RUNNER, project = true, runsDir = tempDir() } = {}) {
+  async function startRunsBridge({ script = TINY_RUNNER, project = true, runsDir = process.env.MACHINEROOM_RUNS || tempDir() } = {}) {
     const dir = tempDir()
     if (project) writeRunsProject(dir)
     const runnerPath = join(tempDir(), 'tiny-runner.mjs')

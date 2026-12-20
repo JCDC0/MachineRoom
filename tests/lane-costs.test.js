@@ -514,6 +514,57 @@ describe('the lane costs routes', () => {
     expect(byKey.get('opencode')).toBe(60)
     expect(byKey.get('opencode2')).toBe(12)
   })
+
+  it('reads costs, agents and runs from lanesSource.folder when MACHINEROOM_RUNS is unset', async () => {
+    const defaultBase = tempDir('mr-lane-costs-default-')
+    const defaultRuns = join(defaultBase, 'machineroom-runs')
+    const project = tempDir('mr-lane-costs-project-')
+    const customRuns = tempDir('mr-lane-costs-custom-')
+    const previousTemp = process.env.TEMP
+    const previousRuns = process.env.MACHINEROOM_RUNS
+    const previousLanesDir = process.env.MACHINEROOM_LANES_DIR
+    process.env.TEMP = defaultBase
+    delete process.env.MACHINEROOM_RUNS
+    process.env.MACHINEROOM_LANES_DIR = fileURLToPath(new URL('../docs/agents', import.meta.url))
+    cleanups.push(() => {
+      if (previousTemp === undefined) delete process.env.TEMP
+      else process.env.TEMP = previousTemp
+      if (previousRuns === undefined) delete process.env.MACHINEROOM_RUNS
+      else process.env.MACHINEROOM_RUNS = previousRuns
+      if (previousLanesDir === undefined) delete process.env.MACHINEROOM_LANES_DIR
+      else process.env.MACHINEROOM_LANES_DIR = previousLanesDir
+    })
+    const startedAt = new Date().toISOString()
+    writeRuns(join(defaultRuns, 'runs.jsonl'), [
+      record('opencode', startedAt, 9.99, { project: defaultBase }),
+    ])
+    writeActiveLanes(activeLanesFileFor(project, customRuns), Object.keys(LANES))
+    writeRuns(join(customRuns, 'runs.jsonl'), [
+      record('opencode', startedAt, 0.42, { project }),
+    ])
+    const bridge = createBridge({
+      projectRoot: project,
+      port: 0,
+      env: {},
+      lanesSource: { folder: customRuns, lanes: LANES, repoRoot: project, quietMs: 60000, pollMs: 20 },
+    })
+    cleanups.push(() => bridge.stop())
+    const { url } = await bridge.start()
+
+    const costs = await fetch(`${url}/api/control/costs`)
+    expect(costs.status).toBe(200)
+    expect((await costs.json()).summary.spendCents).toBe(42)
+
+    const agents = await fetch(`${url}/api/control/agents`)
+    expect(agents.status).toBe(200)
+    const list = await agents.json()
+    expect(list.find((agent) => agent.key === 'opencode')?.spentMonthlyCents).toBe(42)
+
+    const runsRes = await fetch(`${url}/api/control/runs`)
+    expect(runsRes.status).toBe(200)
+    const runsBody = await runsRes.json()
+    expect(runsBody.recent.map((row) => row.startedAt)).toEqual([startedAt])
+  })
 })
 
 describe('the board in lane mode', () => {
