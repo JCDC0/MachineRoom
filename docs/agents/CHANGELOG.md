@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Key ACP parser calls by session and tool id (keeping single-session parent ids unchanged and prefixing non-parent ids with `<session>:`) and cap retained ended AGY child conversations at 200 oldest first while keeping active and recent ended children resumable (P1023, review 118 finding 4 and review 120 finding 7).
+- Bound OpenCode message `handled` and tool `sent` caches at 200 entries (pruning timestamps below `info.since` and tracking `evictedSeq` at the current timestamp), and retire idle Hermes sessions and children past `retentionMs` (default 60 minutes) into a 200-entry `retired` map with message id and time floors so resumed sessions emit only new messages (P1022, review 117 findings 1 and 2).
 
 - Detect replaced transcript files by `dev`, `ino` and birthtime (where usable) in `server/claude-sessions.js` and `server/agy-sessions.js`, and confine Claude child transcript paths with `realpathSync.native` to the session's `subagents` folder (P1021, review 117 findings 3 and 4).
 

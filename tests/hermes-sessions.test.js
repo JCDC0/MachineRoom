@@ -101,13 +101,14 @@ function touchSession(dbPath, id, at, endedAt = null) {
   })
 }
 
-function startReader({ dbPath, projectRoot, runsFolder, clock = { value: 5000 }, quietMs = 30000, statFile }) {
+function startReader({ dbPath, projectRoot, runsFolder, clock = { value: 5000 }, quietMs = 30000, retentionMs, statFile }) {
   const frames = []
   const reader = createHermesSessionsReader({
     projectRoot,
     runsFolder,
     dbPath,
     quietMs,
+    retentionMs,
     statFile,
     now: () => clock.value,
     emit: (frame) => frames.push(frame),
@@ -767,5 +768,125 @@ describe('the Hermes session reader', () => {
     const nodeCall = activities.find((activity) => activity.type === 'tool.start' && activity.id === 'c2')
     expect(nodeCall).toMatchObject({ tool: 'mcp', label: 'mcp node_repl js' })
     expect(callPlace(nodeCall)).toEqual({ kind: 'mcp', server: 'node_repl' })
+  })
+
+  it('retires an idle session past retention and resumes from its last message id without replay', () => {
+    const { projectRoot, runsFolder, dbPath } = setup()
+    const clock = { value: 5000 }
+    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder, clock })
+    reader.tick()
+
+    addSession(dbPath, { id: 'ses-1', cwd: projectRoot, startedAt: 6000, endedAt: 6100 })
+    addMessage(dbPath, { sessionId: 'ses-1', role: 'assistant', calls: [call('read_file', { path: 'old.js' }, 'c1')], timestamp: 6001 })
+    addMessage(dbPath, { sessionId: 'ses-1', role: 'tool', content: 'ok', toolCallId: 'c1', toolName: 'read_file', timestamp: 6002 })
+    reader.tick()
+    expect(reader.sessions().has('ses-1')).toBe(true)
+    const before = lines(frames).length
+    expect(before).toBe(2)
+
+    clock.value += 60 * 60 * 1000
+    reader.tick()
+    expect(reader.sessions().has('ses-1')).toBe(false)
+    expect(reader.retired().has('ses-1')).toBe(true)
+
+    reader.tick()
+    expect(reader.sessions().has('ses-1')).toBe(false)
+    expect(lines(frames)).toHaveLength(before)
+
+    const resumedAt = clock.value + 1000
+    touchSession(dbPath, 'ses-1', resumedAt, null)
+    addMessage(dbPath, { sessionId: 'ses-1', role: 'assistant', calls: [call('read_file', { path: 'new.js' }, 'c2')], timestamp: resumedAt })
+    reader.tick()
+
+    expect(reader.sessions().has('ses-1')).toBe(true)
+    expect(reader.retired().has('ses-1')).toBe(false)
+    expect(lines(frames).slice(before)).toEqual([
+      { hermes: 'call', id: 'c2', name: 'read_file', args: { path: 'new.js' } },
+    ])
+  })
+
+  it('caps retired sessions at 200 and does not replay an evicted session when it stays idle or resumes', () => {
+    const { projectRoot, runsFolder, dbPath } = setup()
+    const clock = { value: 5000 }
+    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder, clock, retentionMs: 10000 })
+    reader.tick()
+
+    withDb(dbPath, (db) => {
+      const addSess = db.prepare(
+        'INSERT INTO sessions (id, source, model, parent_session_id, started_at, ended_at, cwd, git_repo_root, last_activity_at, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      const addMsg = db.prepare(
+        'INSERT INTO messages (session_id, role, content, tool_calls, tool_call_id, tool_name, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      db.exec('BEGIN')
+      for (let i = 1; i <= 205; i += 1) {
+        const id = `ses-${i}`
+        const stamp = new Date(6000 + i).toISOString()
+        addSess.run(id, 'cli', 'm', null, stamp, stamp, projectRoot, '', stamp, '')
+        addMsg.run(id, 'assistant', '', JSON.stringify([call('read_file', { path: `f${i}.js` }, `c-${i}`)]), null, null, 6000 + i)
+        addMsg.run(id, 'tool', 'ok', null, `c-${i}`, 'read_file', 6000 + i)
+      }
+      db.exec('COMMIT')
+    })
+    reader.tick()
+    expect(reader.sessions().size).toBe(205)
+    const before = lines(frames).length
+    expect(before).toBe(410)
+
+    clock.value += 10000
+    reader.tick()
+    expect(reader.sessions().size).toBe(0)
+    expect(reader.retired().size).toBe(200)
+    expect(reader.retired().has('ses-1')).toBe(false)
+    expect(reader.retired().has('ses-205')).toBe(true)
+
+    reader.tick()
+    expect(reader.sessions().size).toBe(0)
+    expect(lines(frames)).toHaveLength(before)
+
+    const resumedAt = clock.value + 1000
+    touchSession(dbPath, 'ses-1', resumedAt, null)
+    addMessage(dbPath, { sessionId: 'ses-1', role: 'assistant', calls: [call('read_file', { path: 'resumed.js' }, 'c-resumed')], timestamp: resumedAt })
+    reader.tick()
+
+    expect(reader.sessions().has('ses-1')).toBe(true)
+    expect(lines(frames).slice(before)).toEqual([
+      { hermes: 'call', id: 'c-resumed', name: 'read_file', args: { path: 'resumed.js' } },
+    ])
+  })
+
+  it('retires idle child sessions while their root stays open and resumes them without replay', () => {
+    const { projectRoot, runsFolder, dbPath } = setup()
+    const clock = { value: 5000 }
+    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder, clock, retentionMs: 10000 })
+    reader.tick()
+
+    addSession(dbPath, { id: 'ses-root', cwd: projectRoot, startedAt: 6000 })
+    addSession(dbPath, { id: 'sub-old', parent: 'ses-root', source: 'subagent', title: 'worker-old', startedAt: 6000 })
+    addMessage(dbPath, { sessionId: 'sub-old', role: 'assistant', calls: [call('read_file', { path: 'a.js' }, 'old-call')], timestamp: 6001 })
+    addMessage(dbPath, { sessionId: 'sub-old', role: 'tool', content: 'ok', toolCallId: 'old-call', toolName: 'read_file', timestamp: 6002 })
+    reader.tick()
+    expect(reader.sessions().has('sub-old')).toBe(true)
+
+    clock.value += 5000
+    addMessage(dbPath, { sessionId: 'ses-root', role: 'assistant', calls: [call('read_file', { path: 'r1.js' }, 'root-1')], timestamp: clock.value })
+    reader.tick()
+
+    clock.value += 5000
+    reader.tick()
+    expect(reader.sessions().has('ses-root')).toBe(true)
+    expect(reader.sessions().has('sub-old')).toBe(false)
+    expect(reader.retired().has('sub-old')).toBe(true)
+
+    const before = lines(frames).length
+    const resumedAt = clock.value + 1000
+    touchSession(dbPath, 'sub-old', resumedAt, null)
+    addMessage(dbPath, { sessionId: 'sub-old', role: 'assistant', calls: [call('read_file', { path: 'b.js' }, 'new-call')], timestamp: resumedAt })
+    reader.tick()
+
+    expect(reader.sessions().has('sub-old')).toBe(true)
+    expect(lines(frames).slice(before)).toEqual([
+      { hermes: 'call', id: 'new-call', name: 'read_file', args: { path: 'b.js' }, agent: 'sub-old', agentName: 'worker-old' },
+    ])
   })
 })

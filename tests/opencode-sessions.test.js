@@ -999,3 +999,163 @@ it('publishes verified roots after a delayed prime and later scans', () => {
   reader.tick()
   expect(reader.verifiedSessionIds()).toEqual(new Set(['old', 'new']))
 })
+
+describe('OpenCode reader deduplication bounds', () => {
+  it('prunes handled entries from earlier timestamps while keeping updates at the current timestamp', () => {
+    const { dir, dbPath } = makeDatabase()
+    const projectRoot = join(dir, 'project')
+    const clock = { value: 5000 }
+    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder: join(dir, 'runs'), clock })
+    reader.tick()
+    addSession(dbPath, { id: 'ses-long', directory: projectRoot, time: 2000 })
+    addMessage(dbPath, { id: 'm-user', sessionId: 'ses-long', type: 'user', seq: 1, time: 2000 })
+
+    withDb(dbPath, (db) => {
+      const stmt = db.prepare(
+        'INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      db.exec('BEGIN')
+      for (let i = 1; i <= 250; i += 1) {
+        const time = 2000 + i
+        stmt.run(
+          `m-${i}`,
+          'ses-long',
+          'assistant',
+          1 + i,
+          time,
+          time,
+          JSON.stringify({ content: [toolItem({ id: `call-${i}`, name: 'read', input: { path: `f${i}.js` } })] })
+        )
+      }
+      db.exec('COMMIT')
+    })
+    reader.tick()
+
+    expect(logFrames(frames)).toHaveLength(250)
+    expect(reader.sessions().get('ses-long').handled.size).toBe(1)
+    expect(reader.sent().get('ses-long').size).toBe(200)
+
+    const before = logFrames(frames).length
+    addMessage(dbPath, {
+      id: 'm-same-ts',
+      sessionId: 'ses-long',
+      type: 'assistant',
+      seq: 252,
+      time: 2250,
+      data: { content: [toolItem({ id: 'call-same-ts', name: 'read', input: { path: 'same.js' } })] },
+    })
+    reader.tick()
+
+    expect(logFrames(frames).slice(before).map((f) => chunkOf(f).part.id)).toEqual(['call-same-ts'])
+    expect(reader.sessions().get('ses-long').handled.size).toBe(2)
+
+    const beforeUpdate = frames.length
+    updateMessage(dbPath, 'm-250', 2251, {
+      content: [
+        toolItem({ id: 'call-250', name: 'read', input: { path: 'f250.js' } }),
+        toolItem({ id: 'call-250b', name: 'edit', input: { path: 'f250.js' } }),
+      ],
+    })
+    reader.tick()
+
+    expect(logFrames(frames).map((f) => chunkOf(f).part.id).slice(-1)).toEqual(['call-250b'])
+    expect(frames.length).toBe(beforeUpdate + 1)
+    expect(reader.sessions().get('ses-long').handled.size).toBe(1)
+    expect(reader.sent().get('ses-long').size).toBe(200)
+  })
+
+  it('bounds handled and sent at the same timestamp without losing or replaying messages', () => {
+    const { dir, dbPath } = makeDatabase()
+    const projectRoot = join(dir, 'project')
+    const clock = { value: 5000 }
+    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder: join(dir, 'runs'), clock })
+    reader.tick()
+    addSession(dbPath, { id: 'ses-burst', directory: projectRoot, time: 2000 })
+    addMessage(dbPath, { id: 'm-user', sessionId: 'ses-burst', type: 'user', seq: 1, time: 2000 })
+
+    withDb(dbPath, (db) => {
+      const stmt = db.prepare(
+        'INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      db.exec('BEGIN')
+      for (let i = 1; i <= 250; i += 1) {
+        stmt.run(
+          `m-${i}`,
+          'ses-burst',
+          'assistant',
+          1 + i,
+          2000,
+          2000,
+          JSON.stringify({ content: [toolItem({ id: `call-${i}`, name: 'read', input: { path: `b${i}.js` } })] })
+        )
+      }
+      db.exec('COMMIT')
+    })
+    reader.tick()
+
+    expect(logFrames(frames)).toHaveLength(250)
+    expect(reader.sessions().get('ses-burst').handled.size).toBe(200)
+    expect(reader.sent().get('ses-burst').size).toBe(200)
+
+    reader.tick()
+    expect(logFrames(frames)).toHaveLength(250)
+
+    addMessage(dbPath, {
+      id: 'm-251',
+      sessionId: 'ses-burst',
+      type: 'assistant',
+      seq: 252,
+      time: 2000,
+      data: { content: [toolItem({ id: 'call-251', name: 'read', input: { path: 'b251.js' } })] },
+    })
+    reader.tick()
+
+    expect(logFrames(frames)).toHaveLength(251)
+    expect(chunkOf(logFrames(frames).at(-1)).part.id).toBe('call-251')
+    expect(reader.sessions().get('ses-burst').handled.size).toBe(200)
+    expect(reader.sent().get('ses-burst').size).toBe(200)
+
+    reader.tick()
+    expect(logFrames(frames)).toHaveLength(251)
+  })
+
+  it('bounds handled during prime over an existing database without replaying old messages', () => {
+    const { dir, dbPath } = makeDatabase()
+    const projectRoot = join(dir, 'project')
+    addSession(dbPath, { id: 'ses-pre', directory: projectRoot, time: 2000 })
+    withDb(dbPath, (db) => {
+      const stmt = db.prepare(
+        'INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      db.exec('BEGIN')
+      for (let i = 1; i <= 250; i += 1) {
+        stmt.run(
+          `m-${i}`,
+          'ses-pre',
+          'assistant',
+          i,
+          2000,
+          2000,
+          JSON.stringify({ content: [toolItem({ id: `old-${i}`, name: 'read', input: { path: `p${i}.js` } })] })
+        )
+      }
+      db.exec('COMMIT')
+    })
+
+    const { reader, frames } = startReader({ dbPath, projectRoot, runsFolder: join(dir, 'runs') })
+    reader.tick()
+    expect(frames).toEqual([])
+    expect(reader.sessions().get('ses-pre').handled.size).toBe(200)
+
+    addMessage(dbPath, {
+      id: 'm-new',
+      sessionId: 'ses-pre',
+      type: 'assistant',
+      seq: 251,
+      time: 2000,
+      data: { content: [toolItem({ id: 'new-251', name: 'read', input: { path: 'new.js' } })] },
+    })
+    reader.tick()
+    expect(logFrames(frames).map((f) => chunkOf(f).part.id)).toEqual(['new-251'])
+  })
+})
