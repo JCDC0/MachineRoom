@@ -348,7 +348,7 @@ Note: Review 126's unnumbered "Known gaps left for P988" section was merged in P
 
 ## Open findings
 
-No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 23 findings remain open (2 Medium including 1 by design, 21 Low).
+No findings from the four December 2026 deep audits remain open. Across reviews 100 to 127, 21 findings remain open (2 Medium including 1 by design, 19 Low).
 
 ### Medium
 
@@ -370,14 +370,12 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 13. **Review 116 #6 (Low):** `laneStartProblem` defaults `laneActive` to `true` and skips `recordsDir()` (`server/runs.js:1004-1020`). Direct callers omitting `isLaneActive` read raw `runsFolder` and default the lane active.
 14. **Review 117 #1 (Low):** OpenCode keeps every message and tool ID during a long active session (`server/opencode-sessions.js:378-383, 428-431, 499-501`). `sent` and `info.handled` are cleared only after the session closes and passes `retentionMs`.
 15. **Review 117 #2 (Low):** Hermes keeps ended sessions until the database row disappears (`server/hermes-sessions.js:439-448, 459-465`). `dropSession` runs only when the row vanishes or enters `skipped`.
-16. **Review 117 #3 (Low):** Replacement or fast truncation can skip transcript data (`server/claude-sessions.js:304`, `server/agy-sessions.js:739`). Both readers reset only when `size < stream.offset`.
-17. **Review 117 #4 (Low):** Symlink escape half of Claude child ID finding (`server/claude-sessions.js:304, 381`). Agent IDs are validated at line `377` (`1f50b11b`), but the resolved child path is not confined with realpath.
-18. **Review 118 #4 (Low):** ACP calls with the same ID in two sessions collide (`src/harnesses/acp.js:195-215, 240-241`). `calls` is keyed by `toolCallId` alone instead of session and tool ID.
-19. **Review 119 #3 (Low):** Later replies in a cut batch drop to a bare mark (`scripts/mr-agent.mjs:1486-1510`). `boundNewInbox` gives the first overflowing reply the longest tail that fits, leaving later replies at `sender: [start cut]`.
-20. **Review 120 #6 (Low):** Touched files outside the tree can accumulate without a bound (`src/model/state.js:171-181`). `ensureFile` inserts every unknown touched file and its ancestor directories with no cap or pruning.
-21. **Review 120 #7 (Low):** AGY retains every child conversation for an open run (`src/model/parsers/agy.js:129-133, 154, 176`). `endChild` marks `child.ended = true` without deleting the entry from `conversations`.
-22. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
-23. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
+16. **Review 118 #4 (Low):** ACP calls with the same ID in two sessions collide (`src/harnesses/acp.js:195-215, 240-241`). `calls` is keyed by `toolCallId` alone instead of session and tool ID.
+17. **Review 119 #3 (Low):** Later replies in a cut batch drop to a bare mark (`scripts/mr-agent.mjs:1486-1510`). `boundNewInbox` gives the first overflowing reply the longest tail that fits, leaving later replies at `sender: [start cut]`.
+18. **Review 120 #6 (Low):** Touched files outside the tree can accumulate without a bound (`src/model/state.js:171-181`). `ensureFile` inserts every unknown touched file and its ancestor directories with no cap or pruning.
+19. **Review 120 #7 (Low):** AGY retains every child conversation for an open run (`src/model/parsers/agy.js:129-133, 154, 176`). `endChild` marks `child.ended = true` without deleting the entry from `conversations`.
+20. **Review 122 #3 (Low):** Hidden room keeps making periodic and notice-driven requests (`src/Stage.jsx:975, 1017, 1052, 1090, 1144, 1241`, `src/ui/OrchestratorChat.jsx:346, 452, 524`, `src/ui/useBridgeHealth.js:39`). Timers do not check `visibilityState` or `document.hidden`.
+21. **Review 125 #1 (Low, Medium in review):** Completed project run in the MachineRoom checkout loses its conversation (`server/runs.js:2405-2409`). `matchesRoom` returns `false` whenever `raw !== ''` and `thisRepo` is true, excluding project and queue records from both the run list and conversation route.
 
 ## Not verified
 
