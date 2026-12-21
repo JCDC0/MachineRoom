@@ -79,7 +79,7 @@ MachineRoom is built by coding agents under the owner's direction, and the room 
 
 - [Claude Code](https://claude.com/claude-code) as the orchestrator and a coder.
 - [Codex](https://openai.com/codex) with GPT-6.2 Sol and GPT-6.1 Terra as coders and reviewers.
-- [Antigravity](https://antigravity.google) with Gemini 4 Hydrogen as a coder, and Gemini 4 Neon as the orchestrator in earlier rounds.
+- [Antigravity](https://antigravity.google) with Gemini Helium as a coder, and Gemini 4 Neon as the orchestrator in earlier rounds.
 - The native DeepSeek lane (`scripts/mr-agent.mjs`) over OpenRouter.
 - [OpenCode](https://opencode.ai) and [Hermes Agent](https://github.com/NousResearch/hermes-agent) in earlier rounds.
 
