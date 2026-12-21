@@ -962,6 +962,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       },
       { what: 'starter orchestrator refusal wake' }
     )
+    await waitFor(() => rig.orchestratorCalls.length >= 1, { what: 'the starter orchestrator turn' })
     await new Promise((done) => setTimeout(done, 150))
 
     const rows = readRecords(rig.runs).filter((row) => row.lane === 'opencode')
