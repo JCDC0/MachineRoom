@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refuse to continue a primary interrupt when `stopRunningItem` finds a shared backup (`sharedBackup` or `sharedBackupAfter`): record the backup as stopped instead of interrupted, write no interrupt file, start no continuation, notify the lane head to send the reply again, record review 129 findings 2 and 3 in `docs/agents/architecture/LIMITS.md`, and mark findings 1 to 5 in `docs/agents/AUDIT-2026-12-REVIEW-129.md` (P1045, review 129 finding 1).
+
 - Add a Lane results section to `MetersPanel` after Lane spend, reading `client.outcomes()` on open and on `runs` notices only (never `costs` or a timer), reusing the exported `outcome*` formatters from `src/briefs/run.js` via `outcomeRowText` in `src/ui/panels/format.js` (P1040).
 
 - Fix the bridge and runner docs drift from docs audit 16 in `LIVE.md`, `COMMANDS.md`, `LIMITS.md`, and the `server/` and `scripts/` lines of `CODE.md`, and record each finding's status in `AUDIT-2026-12-DOCS-16.md` (P1038).

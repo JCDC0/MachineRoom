@@ -1907,6 +1907,8 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       return result.ok ? endedResult() : result
     }
     const sharedBackupAfter = sharedBackupForStop(targetLane, wantedStart, primaryBefore)
+    const handedOffBackup = item?.interrupting ? (sharedBackupAfter || sharedBackup) : null
+    const backupInterrupted = Boolean(item?.interrupting && !handedOffBackup)
     const attemptLog = result.attempt?.log ? join(recordsDir(), result.attempt.log) : ''
     const logPath = attemptLog && runLogInside(attemptLog, recordsDir()) && existsSync(attemptLog)
       ? attemptLog
@@ -1937,15 +1939,25 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       return endedResult()
     }
     if (logPath && (!item || targetLane !== item.entry.lane)) {
-      recordStoppedBackup(targetLane, logPath, item?.interrupting)
+      recordStoppedBackup(targetLane, logPath, backupInterrupted)
     }
-    if (sharedBackup) recordStoppedBackup(sharedBackup.lane, sharedBackup.log, item?.interrupting)
+    if (sharedBackup) recordStoppedBackup(sharedBackup.lane, sharedBackup.log, backupInterrupted)
     if (sharedBackupAfter && (sharedBackupAfter.lane !== sharedBackup?.lane || sharedBackupAfter.log !== sharedBackup?.log)) {
-      recordStoppedBackup(sharedBackupAfter.lane, sharedBackupAfter.log, item?.interrupting)
+      recordStoppedBackup(sharedBackupAfter.lane, sharedBackupAfter.log, backupInterrupted)
     }
     if (item) {
       item.stopPending = false
       if (result.attempt || enteredKill || item.exitCode) recordRefusal(item, item.exitCode || 1)
+    }
+    if (handedOffBackup) {
+      return {
+        ...result,
+        ok: false,
+        status: 409,
+        error: `${targetLane} had handed its run to its backup lane ${handedOffBackup.lane}. No continuation was started. Send the reply again.`,
+        logPath: '',
+        handedOff: true,
+      }
     }
     return { ...result, logPath }
   }
@@ -2241,6 +2253,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         if (stopResult.ok && runName) break
         item.stopping = false
         item.interrupting = false
+        if (stopResult.handedOff && stopResult.error) notifyLaneHead(lane, stopResult.error)
         if (item.closed) {
           dropTicket(item.ticket)
           return false
