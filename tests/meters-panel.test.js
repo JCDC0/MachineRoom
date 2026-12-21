@@ -134,4 +134,10 @@ describe('MetersPanel', () => {
     expect(html).not.toContain('Backups')
     expect(html).not.toContain('Paperclip')
   })
+
+  it('places the Lane results section after Lane spend', () => {
+    const html = renderPanel()
+    expect(html).toContain('Lane results')
+    expect(html.indexOf('Lane results')).toBeGreaterThan(html.indexOf('Lane spend'))
+  })
 })

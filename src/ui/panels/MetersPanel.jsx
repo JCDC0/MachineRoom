@@ -1,13 +1,14 @@
 import { formatCount } from '../agentStrip.js'
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { visibleText } from '../../model/paths.js'
 import { costLabels } from '../../engine/board.js'
-import { clampPercent, formatCents, listOf, meterTone, percentOf, textOf } from './format.js'
-import { subscribeToNotices } from './notices.js'
+import { clampPercent, formatCents, listOf, meterTone, outcomeRowText, percentOf, textOf } from './format.js'
+import { latestOnly, subscribeToNotices } from './notices.js'
 
 export const CostsModeContext = createContext('live')
 
 export const METERS_UNAVAILABLE = 'Cost needs a newer bridge. Update the bridge and restart MachineRoom.'
+export const OUTCOMES_UNAVAILABLE = 'Lane results need a newer bridge. Update the bridge and restart MachineRoom.'
 
 function tokenCount(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
@@ -63,6 +64,12 @@ export default function MetersPanel({ client, initialCosts = null }) {
   const [loadError, setLoadError] = useState(null)
   const [refreshError, setRefreshError] = useState(null)
   const canRead = typeof client?.costs === 'function'
+  const canReadOutcomes = typeof client?.outcomes === 'function'
+  const [outcomes, setOutcomes] = useState(null)
+  const [outcomesLoading, setOutcomesLoading] = useState(() => canReadOutcomes)
+  const [outcomesError, setOutcomesError] = useState(null)
+  const outcomesOrderRef = useRef(null)
+  if (!outcomesOrderRef.current) outcomesOrderRef.current = latestOnly()
   const hasCosts = costs != null
 
   async function loadData({ isInitial = false } = {}) {
@@ -85,10 +92,51 @@ export default function MetersPanel({ client, initialCosts = null }) {
     }
   }
 
+  async function loadOutcomes({ isInitial = false } = {}) {
+    if (!canReadOutcomes) return
+    const isLatest = outcomesOrderRef.current()
+    if (isInitial) {
+      setOutcomesLoading(true)
+      setOutcomesError(null)
+    }
+    try {
+      const data = await client.outcomes()
+      if (!isLatest()) return
+      setOutcomes(listOf(data))
+      setOutcomesError(null)
+    } catch (err) {
+      if (!isLatest()) return
+      setOutcomes(null)
+      setOutcomesError(
+        err?.status === 404
+          ? OUTCOMES_UNAVAILABLE
+          : (err?.message || 'Could not load lane results. Check the bridge and try again.')
+      )
+    } finally {
+      if (isInitial && isLatest()) {
+        setOutcomesLoading(false)
+      }
+    }
+  }
+
   useEffect(() => {
     if (!canRead) return
     loadData({ isInitial: true })
   }, [client])
+
+  useEffect(() => {
+    if (!canReadOutcomes) {
+      outcomesOrderRef.current()
+      setOutcomes(null)
+      setOutcomesError(null)
+      setOutcomesLoading(false)
+      return undefined
+    }
+    loadOutcomes({ isInitial: true })
+    return () => {
+      outcomesOrderRef.current()
+    }
+  }, [client, canReadOutcomes])
 
   useEffect(() => {
     return subscribeToNotices(client, ['costs'], () => {
@@ -96,8 +144,16 @@ export default function MetersPanel({ client, initialCosts = null }) {
     })
   }, [client])
 
+  useEffect(() => {
+    if (!canReadOutcomes) return undefined
+    return subscribeToNotices(client, ['runs'], () => {
+      loadOutcomes()
+    })
+  }, [client, canReadOutcomes])
+
   const summary = costs?.summary ?? null
   const byAgent = listOf(costs?.byAgent)
+  const outcomeRows = listOf(outcomes)
   const quotaRows = listOf(costs?.quota)
   const companySpend = Number.isFinite(summary?.spendCents) ? summary.spendCents : 0
   const companyBudget = Number.isFinite(summary?.budgetCents) ? summary.budgetCents : 0
@@ -193,6 +249,36 @@ export default function MetersPanel({ client, initialCosts = null }) {
             <div className="meter-label-dim mono">
               Spend comes from the lane run records. Budgets are not set here.
             </div>
+          </section>
+
+          <section className="meters-section" aria-label="Lane results">
+            <h4 className="meters-section-title">Lane results</h4>
+            {!canReadOutcomes ? (
+              <div className="meter-label-dim mono">{OUTCOMES_UNAVAILABLE}</div>
+            ) : outcomesLoading ? (
+              <div className="meter-label-dim mono">Loading lane results...</div>
+            ) : outcomesError ? (
+              <div className="meter-label-dim mono">{outcomesError}</div>
+            ) : outcomeRows.length === 0 ? (
+              <div className="meter-label-dim mono">No runs yet.</div>
+            ) : (
+              <div className="meters-agents-list">
+                {outcomeRows.map((row, index) => {
+                  const text = outcomeRowText(row)
+                  const label = [visibleText(text.lane), visibleText(text.model)].filter(Boolean).join(' · ')
+                  return (
+                    <div key={`${text.lane}-${text.model}-${index}`} className="meter-agent-row">
+                      <div className="meter-agent-head">
+                        <span className="meter-agent-name">{label}</span>
+                        <span className="mono">{text.cost}</span>
+                      </div>
+                      <div className="meter-label-dim mono">{text.summary}</div>
+                      <div className="meter-label-dim mono">{text.details}</div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </section>
 
           {quotaRows.length > 0 && (

@@ -318,6 +318,7 @@ tests/            vitest; tests/helpers/bridge.js starts a bridge on port 0 over
   mcp-server.test.js                server/mcp.js: mcp.json registry reading, validation normalization and trailing newline writes
   mcp-settings.test.js              src/ui/McpSettings.jsx, Settings.jsx: MCP server/tool display, quoted arg parsing and save confirm
   merge-lane.test.js                scripts/merge-lane.mjs: parseMergeArgs subcommand/flag validation and insertUnreleasedLine
+  meters-outcomes.test.js           src/ui/panels/format.js, MetersPanel.jsx, src/briefs/run.js: outcomeRowText formatting, Lane results rows, runs notice reloads and missing/failed fallbacks
   meters-panel.test.js              src/ui/panels/MetersPanel.jsx: live vs sample labels, month/token totals, zero rows and removed lanes
   model-context-window.test.js      server/model-list.js, orchestrator.js: resolveContextWindow precedence across lane, endpoints and default
   model-picker.test.js              src/ui/ModelPicker.jsx: formatting context/prices/dates, search, six sort orders and pins first
