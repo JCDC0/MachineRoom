@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix weak tests from test audit 4 in `tests/lane-costs.test.js`, `tests/run-failover.test.js`, `tests/stage-family-top.test.js`, `tests/lane-interrupt.test.js` and `tests/state-focus.test.js`, and record each finding status in `docs/agents/AUDIT-2026-12-TESTS-4.md` (P1043).
+
 - Fix the bridge and runner docs drift from docs audit 16 in `LIVE.md`, `COMMANDS.md`, `LIMITS.md`, and the `server/` and `scripts/` lines of `CODE.md`, and record each finding's status in `AUDIT-2026-12-DOCS-16.md` (P1038).
 
 - Fix the 25 docs drift findings from `docs/agents/AUDIT-2026-12-DOCS-17.md` in `ROOM.md`, `ACTIVITIES.md`, `ARCHITECTURE.md`, `CODE.md` (`src/` and `tests/` lines only) and `README.md`, and mark each finding fixed with its code check (P1039).
