@@ -333,6 +333,7 @@
   },
   "agyopus": {
     "name": "agyopus",
+    "retired": true,
     "harness": "agy",
     "model": "Claude Opus 5.5 (Medium)",
     "cli": {
