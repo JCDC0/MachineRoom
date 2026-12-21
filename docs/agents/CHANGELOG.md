@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix the bridge and runner docs drift from docs audit 16 in `LIVE.md`, `COMMANDS.md`, `LIMITS.md`, and the `server/` and `scripts/` lines of `CODE.md`, and record each finding's status in `AUDIT-2026-12-DOCS-16.md` (P1038).
+
 - Mark reported untracked files as existing (lowering `missingFiles` and bumping `fileVersion`) in `src/live/livePlayer.js`, track per-folder untracked counts and skip repeated empty `pruneUntracked` passes in `ensureFile` in `src/model/state.js`, and record Hermes `retiredFloorTime` and OpenCode `evictedSeq` and `sent` bounds in `docs/agents/architecture/LIMITS.md` (P1034, review 128 findings 2 to 5).
 - Recheck `sharedBackupForStop` after `runStopCommand` returns in `stopRunningItem` in `server/runs.js` (keeping the pre-stop primary lock snapshot when the primary lock was removed) so a shared backup that started while a primary stop ran gets one stopped row and completion wake while keeping P1031's shutdown guard intact (P1032, review 109 finding 4).
 
