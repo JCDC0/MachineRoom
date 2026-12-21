@@ -244,26 +244,26 @@ export function formatStats(stats) {
   return [...rows.map(statsLine), statsLine(stats.total)]
 }
 
-function outcomePercent(value) {
+export function outcomePercent(value) {
   return typeof value === 'number' && Number.isFinite(value) ? `${Math.round(value * 100)}%` : '-'
 }
 
-function outcomeFixes(value) {
+export function outcomeFixes(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
   return String(Math.round(value * 10) / 10)
 }
 
-function outcomeCost(value) {
+export function outcomeCost(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'not reported'
   return `$${value.toFixed(2)} a merge`
 }
 
-function outcomeRepairs(value) {
+export function outcomeRepairs(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '?'
   return String(Math.round(value))
 }
 
-function outcomeWait(value) {
+export function outcomeWait(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '?'
   return `${Math.round(value * 10) / 10} min`
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a Lane results section to `MetersPanel` after Lane spend, reading `client.outcomes()` on open and on `runs` notices only (never `costs` or a timer), reusing the exported `outcome*` formatters from `src/briefs/run.js` via `outcomeRowText` in `src/ui/panels/format.js` (P1040).
+
 - Fix the bridge and runner docs drift from docs audit 16 in `LIVE.md`, `COMMANDS.md`, `LIMITS.md`, and the `server/` and `scripts/` lines of `CODE.md`, and record each finding's status in `AUDIT-2026-12-DOCS-16.md` (P1038).
 
 - Fix the 25 docs drift findings from `docs/agents/AUDIT-2026-12-DOCS-17.md` in `ROOM.md`, `ACTIVITIES.md`, `ARCHITECTURE.md`, `CODE.md` (`src/` and `tests/` lines only) and `README.md`, and mark each finding fixed with its code check (P1039).

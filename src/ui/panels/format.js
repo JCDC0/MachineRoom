@@ -1,3 +1,5 @@
+import { outcomeCost, outcomeFixes, outcomePercent, outcomeRepairs, outcomeWait } from '../../briefs/run.js'
+
 export function formatCents(cents) {
   if (cents == null || !Number.isFinite(Number(cents))) return '$0.00'
   const rounded = Math.round(Number(cents))
@@ -66,4 +68,32 @@ const STATUS_LABELS = {
 export function statusLabel(status) {
   if (!status) return ''
   return Object.hasOwn(STATUS_LABELS, status) ? STATUS_LABELS[status] : String(status).replace(/_/g, ' ')
+}
+
+export function outcomeRowText(row) {
+  const item = row && typeof row === 'object' ? row : {}
+  const count = (value) => (Number.isInteger(value) && value >= 0 ? value : 0)
+  const lane = textOf(item.lane) || 'Lane'
+  const model = textOf(item.model) || 'model unknown'
+  const runs = count(item.runs)
+  const merged = count(item.merged)
+  const rejected = count(item.rejected)
+  const pending = count(item.pending)
+  const ungraded = count(item.ungraded)
+  const decided = merged + rejected
+  const runsText = runs === 1 ? '1 run' : `${runs} runs`
+  const rate = outcomePercent(decided === 0 ? null : item.mergeRate)
+  const summaryParts = [
+    runsText,
+    `${merged} of ${decided} merged (${rate})`,
+  ]
+  if (ungraded > 0) summaryParts.push(`${ungraded} not graded`)
+  if (pending > 0) summaryParts.push(`${pending} pending`)
+  return {
+    lane,
+    model,
+    cost: outcomeCost(item.costPerMerge),
+    summary: summaryParts.join(', '),
+    details: `fixes ${outcomeFixes(item.averageFixes)}, repair runs ${outcomeRepairs(item.repairRuns)}, review wait ${outcomeWait(item.reviewWaitMinutes)}`,
+  }
 }
