@@ -270,9 +270,8 @@ export default function MetersPanel({ client, initialCosts = null }) {
                     <div key={`${text.lane}-${text.model}-${index}`} className="meter-agent-row">
                       <div className="meter-agent-head">
                         <span className="meter-agent-name">{label}</span>
-                        <span className="mono">{text.cost}</span>
                       </div>
-                      <div className="meter-label-dim mono">{text.summary}</div>
+                      <div className="meter-label-dim mono">{`${text.summary}, cost ${text.cost}`}</div>
                       <div className="meter-label-dim mono">{text.details}</div>
                     </div>
                   )
