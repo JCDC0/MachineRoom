@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add a Lane results section to `MetersPanel` after Lane spend, reading `client.outcomes()` on open and on `runs` notices only (never `costs` or a timer), reusing the exported `outcome*` formatters from `src/briefs/run.js` via `outcomeRowText` in `src/ui/panels/format.js` (P1040).
+- Fix weak tests from test audit 4 in `tests/lane-costs.test.js`, `tests/run-failover.test.js`, `tests/stage-family-top.test.js`, `tests/lane-interrupt.test.js` and `tests/state-focus.test.js`, and record each finding status in `docs/agents/AUDIT-2026-12-TESTS-4.md` (P1043).
 
 - Fix the bridge and runner docs drift from docs audit 16 in `LIVE.md`, `COMMANDS.md`, `LIMITS.md`, and the `server/` and `scripts/` lines of `CODE.md`, and record each finding's status in `AUDIT-2026-12-DOCS-16.md` (P1038).
 

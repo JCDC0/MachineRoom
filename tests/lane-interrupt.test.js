@@ -47,7 +47,9 @@ vi.mock('node:fs', async (importOriginal) => {
   return {
     ...actual,
     readFileSync: (...args) => {
-      if (typeof fsHooks.onReadLock === 'function' && typeof args[0] === 'string' && args[0].endsWith('opencode.lock')) return fsHooks.onReadLock()
+      if (typeof fsHooks.onReadLock === 'function' && typeof args[0] === 'string' && args[0].endsWith('opencode.lock')) {
+        return fsHooks.onReadLock(() => actual.readFileSync(...args))
+      }
       const result = actual.readFileSync(...args)
       if (typeof fsHooks.onReadRunsFile === 'function' && typeof args[0] === 'string' && args[0].endsWith('runs.jsonl')) {
         fsHooks.onReadRunsFile(args[0], actual.appendFileSync)
@@ -725,24 +727,24 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
 
   it('writes no record and answers that the bridge stopped when shutdown happens during the close wait', async () => {
     let rig
+    let stopClosed = false
     let bridgeStopPromise = null
-    const realSetTimeout = globalThis.setTimeout
-    let timeoutSpy = null
     rig = await makeRetryRig({
-      stopOptions: () => ({
+      stopOptions: ({ child }) => ({
         kill: () => {
-          timeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn, delay, ...args) => {
-            if (!bridgeStopPromise && delay === 50) {
-              timeoutSpy.mockRestore()
-              timeoutSpy = null
-              bridgeStopPromise = Promise.resolve().then(() => rig.bridge.stop())
-            }
-            return realSetTimeout(fn, delay, ...args)
+          child.once('close', () => {
+            stopClosed = true
           })
           return true
         },
       }),
     })
+    fsHooks.onReadLock = (readReal) => {
+      if (stopClosed && !bridgeStopPromise) {
+        bridgeStopPromise = Promise.resolve().then(() => rig.bridge.stop())
+      }
+      return readReal()
+    }
     try {
       const stopped = await pagePost(rig.url, '/api/control/runs/stop', {
         lane: 'opencode', startedAt: rig.run.startedAt, confirmed: true,
@@ -753,7 +755,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       expect(stopped.body).toEqual({ error: 'The bridge stopped.' })
       expect(readRecords(rig.runs)).toEqual([])
     } finally {
-      timeoutSpy?.mockRestore()
+      fsHooks.onReadLock = null
       await bridgeStopPromise
     }
   })
@@ -1926,7 +1928,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
         to: 'lane:opencode', text: `Continue task 1 for ${index}.`,
       })
       expect(firstReply.status).toBe(202)
-      const continuation = await waitFor(() => rig.launches[1], { timeoutMs: 3000, what: 'the queue continuation' })
+      const continuation = await waitFor(() => rig.launches[1], { what: 'the queue continuation' })
       const taskStart = new Date(Date.parse(continuation.startedAt) + 1000).toISOString()
       const taskName = `opencode-queue-task-${index}`
       const taskLog = join(rig.runs, `${taskName}.log`)

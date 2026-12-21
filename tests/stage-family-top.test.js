@@ -218,6 +218,7 @@ describe('the top options Stage hands the room from the family answer', () => {
     const live = { simulated: true, frames: [], speed: 1 }
 
     await withDom(async ({ root }) => {
+      vi.useFakeTimers()
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
       try {
         await act(async () => {
@@ -225,22 +226,30 @@ describe('the top options Stage hands the room from the family answer', () => {
             mode: 'live',
             data: { agents: [], tree, activities: [], live },
           }))
+          await vi.advanceTimersByTimeAsync(0)
         })
-        await settle(20)
+        expect(fake.family).not.toHaveBeenCalled()
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(60000)
+        })
         expect(fake.family).not.toHaveBeenCalled()
 
         fake.emit({ topic: 'family' })
-        await settle(160)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(200)
+        })
         expect(fake.family).not.toHaveBeenCalled()
 
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
         await act(async () => {
           document.dispatchEvent({ type: 'visibilitychange' })
+          await vi.advanceTimersByTimeAsync(0)
         })
-        await settle(20)
         expect(fake.family).toHaveBeenCalledTimes(1)
       } finally {
         delete document.hidden
+        vi.useRealTimers()
       }
     })
   })

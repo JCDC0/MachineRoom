@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createBridge } from '../server/index.js'
 import { activeLanesFileFor, writeActiveLanes } from '../server/active-lanes.js'
 import { cachedRunRecords, laneCosts, readLaneCosts } from '../server/lane-costs.js'
+import { runsFolder as defaultRunsFolder } from '../server/lanes-source.js'
 import { chooseRoute } from '../src/policy/route.js'
 import { boardLines } from '../src/engine/board.js'
 import { costBoard } from '../src/model/costs.js'
@@ -517,23 +518,29 @@ describe('the lane costs routes', () => {
 
   it('reads costs, agents and runs from lanesSource.folder when MACHINEROOM_RUNS is unset', async () => {
     const defaultBase = tempDir('mr-lane-costs-default-')
-    const defaultRuns = join(defaultBase, 'machineroom-runs')
     const project = tempDir('mr-lane-costs-project-')
     const customRuns = tempDir('mr-lane-costs-custom-')
-    const previousTemp = process.env.TEMP
-    const previousRuns = process.env.MACHINEROOM_RUNS
-    const previousLanesDir = process.env.MACHINEROOM_LANES_DIR
+    const saved = {
+      TEMP: process.env.TEMP,
+      LOCALAPPDATA: process.env.LOCALAPPDATA,
+      XDG_STATE_HOME: process.env.XDG_STATE_HOME,
+      HOME: process.env.HOME,
+      MACHINEROOM_RUNS: process.env.MACHINEROOM_RUNS,
+      MACHINEROOM_LANES_DIR: process.env.MACHINEROOM_LANES_DIR,
+    }
     process.env.TEMP = defaultBase
+    process.env.LOCALAPPDATA = join(defaultBase, 'local')
+    process.env.XDG_STATE_HOME = join(defaultBase, 'state')
+    process.env.HOME = join(defaultBase, 'home')
     delete process.env.MACHINEROOM_RUNS
     process.env.MACHINEROOM_LANES_DIR = fileURLToPath(new URL('../docs/agents', import.meta.url))
     cleanups.push(() => {
-      if (previousTemp === undefined) delete process.env.TEMP
-      else process.env.TEMP = previousTemp
-      if (previousRuns === undefined) delete process.env.MACHINEROOM_RUNS
-      else process.env.MACHINEROOM_RUNS = previousRuns
-      if (previousLanesDir === undefined) delete process.env.MACHINEROOM_LANES_DIR
-      else process.env.MACHINEROOM_LANES_DIR = previousLanesDir
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
     })
+    const defaultRuns = defaultRunsFolder()
     const startedAt = new Date().toISOString()
     writeRuns(join(defaultRuns, 'runs.jsonl'), [
       record('opencode', startedAt, 9.99, { project: defaultBase }),

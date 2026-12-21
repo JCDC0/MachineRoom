@@ -8,46 +8,55 @@ Read-only audit of every test added or changed between `7708a892` and `3722d2ab`
    - Code: `scripts/run-lane.mjs:2237-2249, 2322-2327`
    - Why: With the P1026 change undone, `claimBackupTicket` returns `false`, which the caller ignores, so the backup still starts and every assertion passes. It only guards against a future regression when no bridge is set.
    - Fix: Label it as a regression guard rather than a test for the refusal change, or rely on `tests/run-failover.test.js:155` to verify the refusal path.
+   - Status: Fixed (P1043). Renamed to `regression guard: still starts the backup when there is no bridge`.
 
 2. **Skipped on unprivileged Windows:** `tests/claude-sessions.test.js:340` (`skips a child file symlink pointing outside the session subagents folder`)
    - Code: `server/claude-sessions.js:104-113, 424`
    - Why: Calls `context.skip()` at `:353` when `symlinkSync` throws. On Windows without Developer Mode or administrator rights, file symlinks throw `EPERM`, so the test does not run and cannot catch undoing `confinedPath` on `childPath`.
    - Fix: Test the confinement helper with an injected `realpath` function so the file-symlink escape runs on every platform without OS symlink privileges.
+   - Status: Not changed (P1043). Left as is because the Windows CI runner can make symlinks.
 
 3. **Decoy folder ignored on Windows and Linux/macOS:** `tests/lane-costs.test.js:518` (`reads costs, agents and runs from lanesSource.folder when MACHINEROOM_RUNS is unset`)
    - Code: `server/lanes-source.js:49-59`, `server/index.js:794, 825`, `server/control.js:180`
    - Why: Sets `process.env.TEMP = defaultBase` (`:526`) and deletes `MACHINEROOM_RUNS` (`:527`), without clearing `LOCALAPPDATA` (Windows) or `XDG_STATE_HOME` / `HOME` (Linux/macOS). `defaultRunsFolder` only falls back to `TEMP` when those variables are unset, so the decoy `9.99` record written to `defaultRuns` (`:538-540`) is never read. With the fix undone, `costsFile()` reads the machine's real default `runs.jsonl` instead of the isolated decoy.
    - Fix: Also clear or override `LOCALAPPDATA`, `XDG_STATE_HOME`, and `HOME` for the test (restoring them in cleanup), and write the decoy record into the resolved default folder.
+   - Status: Fixed (P1043). Overrode and restored `TEMP`, `LOCALAPPDATA`, `XDG_STATE_HOME`, and `HOME`, and wrote the decoy record into `defaultRunsFolder()`. Bite check with `server/index.js:794, 825` undone failed with `expected 999 to be 42`.
 
 4. **Hardcoded credential literal:** `tests/run-failover.test.js:188` and `tests/run-failover.test.js:618`
    - Code: `scripts/run-lane.mjs:2234-2249`, `src/briefs/audit.js:12`
    - Why: Both lines assign `'00112233445566778899aabbccddeeff'` as a single string literal to `MACHINEROOM_LANE_TICKET` instead of building it from pieces. `src/briefs/audit.js:12` matches `MACHINEROOM_LANE_TICKET` in `maskKeys` (though `scanLine` in `history-audit` does not run `LANE_TICKET`).
    - Fix: Build the fake ticket from pieces in a shared constant (for example `'0011' + '2233' + '4455' + '6677' + '8899' + 'aabb' + 'ccdd' + 'eeff'`).
+   - Status: Fixed (P1043). Built `FAKE_LANE_TICKET` from 4-character pieces in one shared constant and reused it in both tests.
 
 5. **Untested timer claim and flaky real sleeps:** `tests/stage-family-top.test.js:213` (`reads the family once when a hidden room is shown again, and not on timers or notices while hidden`)
    - Code: `src/Stage.jsx:1016-1017`
    - Why: The test title claims timers while hidden are skipped, but it uses real `settle(20)` and `settle(160)` (`:229, 233, 240`) with no `vi.useFakeTimers()`, so it never advances past the 60000 ms poll interval. On a slow Windows runner, `settle(20)` can fail before the fetch runs and `settle(160)` can pass before a debounced notice fires. It also checks only `fake.family`, not the other five `pollWhileVisible` effects in `src/Stage.jsx:975, 1050, 1087, 1140, 1236`.
    - Fix: Use `vi.useFakeTimers()`, advance past `60000` ms while hidden to exercise the timer, and replace `settle(...)` with `vi.advanceTimersByTimeAsync(...)`.
+   - Status: Fixed for `fake.family` (P1043). Uses `vi.useFakeTimers()`, advances `60000` ms while hidden with no read, emits a notice while hidden and advances `200` ms with no read, then shows the page and sees one read. Bite check replacing `pollWhileVisible` at `src/Stage.jsx:1016` with `setInterval` failed after advancing `60000` ms (`1` call instead of `0`). The other five `pollWhileVisible` effects remain untested by this family-only test.
 
 6. **Brittle `setTimeout` spy on a magic delay:** `tests/lane-interrupt.test.js:726` (`writes no record and answers that the bridge stopped when shutdown happens during the close wait`)
    - Code: `server/runs.js:56, 1701-1711, 1920-1934`
    - Why: Spies on `globalThis.setTimeout` and triggers `rig.bridge.stop()` when `delay === 50` (`:735`). If `STOP_SETTLE_MS` changes from `50` or another 50 ms timer runs between `kill()` and `waitForItemClose`, the hook triggers on the wrong call or never fires.
    - Fix: Trigger `rig.bridge.stop()` from an explicit test seam or callback instead of intercepting `delay === 50` on `globalThis.setTimeout`.
+   - Status: Fixed (P1043). Removed the `globalThis.setTimeout` spy on `delay === 50` and triggered `rig.bridge.stop()` on a microtask from the existing `fsHooks.onReadLock` seam once the stop child emits `close` (after the first `stopped` check and before `waitForItemClose`). Bite check with `server/runs.js:1932-1934` removed failed with one written record instead of `[]`.
 
 7. **Tight 3-second wait can flake on slow Windows:** `tests/lane-interrupt.test.js:1922` (`records continues and interruptedBy only on the continued queue task when stopped`)
    - Code: `tests/lane-interrupt.test.js:1929`
    - Why: Passes `timeoutMs: 3000` to `waitFor(() => rig.launches[1], ...)` instead of the default `SPAWN_WAIT_MS` (30000 ms) from `tests/helpers/bridge.js:77`. On a loaded Windows runner, the queue continuation can take longer than 3 seconds.
    - Fix: Remove `timeoutMs: 3000` or wrap it with `slowMs(...)`.
+   - Status: Fixed (P1043). Removed `timeoutMs: 3000` so `waitFor` uses the default `SPAWN_WAIT_MS`.
 
 8. **Internal spy on `state.files.keys`:** `tests/state-focus.test.js:239` (`drops empty untracked folders by count without scanning state.files and keeps nested and tree folders`)
    - Code: `src/model/state.js:193-207`
    - Why: Asserts `expect(keysSpy).not.toHaveBeenCalled()` (`:241, 270`) on `state.files.keys`. That checks one Map method instead of observable behavior: a full scan using `for (const [k] of state.files)` or `state.files.forEach(...)` would still pass.
    - Fix: Keep the folder/file assertions as behavior checks, and if guarding against a scan, spy on `keys`, `values`, `entries`, `forEach`, and `Symbol.iterator` together or note it as a white-box check.
+   - Status: Fixed (P1043). Kept the behavior assertions, marked the test name `(white-box)`, spied on `keys`, `values`, `entries`, `forEach`, and `Symbol.iterator` on `state.files`, and restored spies in `finally`.
 
 9. **Internal iteration spy on `state.untrackedFiles` and `state.files`:** `tests/state-focus.test.js:274` (`skips rescanning untracked files on each touch while held files exceed the cap until a call ends`)
    - Code: `src/model/state.js:232, 252, 436`
    - Why: Asserts exact call counts on `vi.spyOn(state.untrackedFiles, Symbol.iterator)` (`:276, 283, 287, 292, 296, 302`) and `vi.spyOn(state.files, 'keys')` (`:277, 306`). That couples the test to `for..of` iteration instead of observable behavior: switching to `.forEach()` would fail the test while still skipping rescans, or pass even while rescanning on every touch.
    - Fix: Expose an explicit test counter for prune scans or spy on `.forEach` alongside `Symbol.iterator`, and document the assertion as a white-box invariant.
+   - Status: Fixed (P1043). Kept the behavior assertions, marked the test name `(white-box)`, spied on `keys`, `values`, `entries`, `forEach`, and `Symbol.iterator` on both `state.untrackedFiles` and `state.files`, and restored spies in `finally`.
 
 ## Audit by test
 

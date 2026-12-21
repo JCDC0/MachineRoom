@@ -15,6 +15,7 @@ const RUN_LANE_SCRIPT = fileURLToPath(new URL('../scripts/run-lane.mjs', import.
 const RECORDINGS = join(REPO_ROOT, 'public', 'recordings')
 const BRIEF = { id: 'P260X', title: 'A failover run', text: 'Do it.\n\nFiles: note.txt\n' }
 const FAILOVER_BRANCH = `${branchFor(BRIEF)}-on-agy`
+const FAKE_LANE_TICKET = ['0011', '2233', '4455', '6677', '8899', 'aabb', 'ccdd', 'eeff'].join('')
 const GIT_IDENTITY = {
   GIT_AUTHOR_NAME: 'MachineRoom Test',
   GIT_AUTHOR_EMAIL: 'test@example.invalid',
@@ -185,7 +186,7 @@ describe('a lane that hits its quota hands its run to a backup lane', { timeout:
         opencode: { name: 'Fail lane', worktree: first, fallback: 'agy', cli: { harness: 'opencode', bin: process.execPath, model: 'fake/fail', commits: 'runner' } },
         agy: { name: 'Backup lane', worktree: backup, cli: { harness: 'opencode', bin: process.execPath, model: 'fake/ok', commits: 'runner' } },
       }
-      process.env.MACHINEROOM_LANE_TICKET = '00112233445566778899aabbccddeeff'
+      process.env.MACHINEROOM_LANE_TICKET = FAKE_LANE_TICKET
       process.env.MACHINEROOM_BRIDGE = bridgeUrl
       const { result, logs } = await runFailover({ laneKey: 'opencode', lane: lanes.opencode, lanes, runs })
       expect(result.code, logs.join('\n')).toBe(1)
@@ -208,7 +209,7 @@ describe('a lane that hits its quota hands its run to a backup lane', { timeout:
     }
   })
 
-  it('still starts the backup when there is no bridge', async () => {
+  it('regression guard: still starts the backup when there is no bridge', async () => {
     const base = makeTempDir('machine-room-failover-no-bridge-')
     const savedTicket = process.env.MACHINEROOM_LANE_TICKET
     const savedBridge = process.env.MACHINEROOM_BRIDGE
@@ -615,7 +616,7 @@ describe('a lane that hits its quota hands its run to a backup lane', { timeout:
       const result = await runLane(['opencode', '--project', project, '--queue', queueFile], {
         MACHINEROOM_RUNS: runs,
         MACHINEROOM_LANES_FILE: lanesFile,
-        MACHINEROOM_LANE_TICKET: '00112233445566778899aabbccddeeff',
+        MACHINEROOM_LANE_TICKET: FAKE_LANE_TICKET,
         MACHINEROOM_BRIDGE: `http://127.0.0.1:${server.address().port}`,
       })
       expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(1)
