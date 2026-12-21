@@ -331,6 +331,35 @@
       "Your shell may start in the owner's own checkout, not in your worktree. Begin every shell command with cd /c/GitHub/MachineRoom/.worktrees/agy3 && and never write or run anything in the owner's checkout."
     ]
   },
+  "agyopus": {
+    "name": "agyopus",
+    "harness": "agy",
+    "model": "Claude Opus 5.5 (Medium)",
+    "cli": {
+      "harness": "agy",
+      "bin": "%LOCALAPPDATA%\\agy\\bin\\agy.exe",
+      "model": "claude-opus-5-5-medium"
+    },
+    "worktree": "C:\\GitHub\\MachineRoom\\.worktrees\\agyopus",
+    "role": "You suggest features and review: read the code and docs, then write only the one document your brief names. You do not change code, tests or config.",
+    "forbidden": [
+      "src/**",
+      "server/**",
+      "scripts/**",
+      "bin/**",
+      "tests/**",
+      "config/**",
+      "public/**",
+      "package.json",
+      "package-lock.json"
+    ],
+    "notes": [
+      "A short-lived lane on Antigravity's Claude pool (the owner, 2026-12-21). That pool runs out fast, so it gets light read-only briefs only: feature suggestions, design notes and reviews. Run on Claude Opus 5.5 (Medium) only.",
+      "You cannot judge a design by eye here. When a brief asks for a check by eye, say in your report that it is left to the orchestrator.",
+      "Other AGY lanes run at the same time, each in its own C:\\GitHub\\MachineRoom\\.worktrees\\agyN worktree. Touch only the file your brief names.",
+      "Your shell may start in the owner's own checkout, not in your worktree. Begin every shell command with cd /c/GitHub/MachineRoom/.worktrees/agyopus && and never write or run anything in the owner's checkout."
+    ]
+  },
   "claude": {
     "name": "Claude Code",
     "harness": "Claude Code",
