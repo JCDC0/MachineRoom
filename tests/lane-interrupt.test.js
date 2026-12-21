@@ -582,6 +582,68 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     await waitFor(() => sub.answer().messages.some((message) => message.text.startsWith(completion)), { what: 'the sub completion wake' })
   })
 
+  it.each(['before stop', 'during stop'])('refuses to continue a primary interrupt when a shared backup starts %s', async (timing) => {
+    const backupName = 'backup-project-20261206-120000'
+    let rig
+    let backupMeta = null
+    let backupLog = ''
+    const writeUnclaimedBackup = () => {
+      const startedAt = new Date(Date.parse(rig.run.startedAt) + 30000).toISOString()
+      backupLog = join(rig.runs, `${backupName}.log`)
+      backupMeta = {
+        lane: 'backup', briefs: [], project: rig.project, startedAt, startedBy: 'frontend',
+        branch: 'work-on-backup', model: 'fake/backup', failoverFrom: { lane: 'opencode', startedAt: rig.run.startedAt },
+      }
+      gitIn(rig.project, ['switch', '-c', 'work-on-backup'])
+      writeFileSync(join(rig.runs, `${backupName}.meta.json`), JSON.stringify(backupMeta))
+      writeFileSync(backupLog, '{"type":"text","part":{"type":"text","text":"Backup is working."}}\n')
+      writeFileSync(join(rig.runs, 'backup.lock'), JSON.stringify({
+        pid: rig.run.pid, projectRun: true, startedAt, log: basename(backupLog),
+      }))
+    }
+    rig = await makeRetryRig({
+      extraLanes: FAILOVER_LANES,
+      starter: 'frontend',
+      ladder: { subs: [{ id: 'frontend', name: 'Frontend', harness: 'claude', model: 'sonnet', lanes: ['opencode', 'backup'], scope: ['src/**'], setBy: 'owner' }] },
+      orchestratorHarnessAvailable: () => true,
+      orchestratorSpawn: () => {
+        const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() })
+        queueMicrotask(() => {
+          child.emit('spawn')
+          child.stdout.end(`${JSON.stringify({ type: 'result', subtype: 'success', result: 'NO_REPORT' })}\n`)
+          child.emit('close', 0)
+        })
+        return child
+      },
+    })
+    rig.saveFirst()
+    if (timing === 'before stop') writeUnclaimedBackup()
+    else rig.onStop(writeUnclaimedBackup)
+
+    const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
+      to: 'lane:opencode', text: 'Continue on the primary.', startedAt: rig.run.startedAt,
+    })
+    expect(sent.status).toBe(202)
+    await waitFor(() => rig.stopCount() === 1 && readRecords(rig.runs).some((record) => record.lane === 'backup'), { what: 'the stopped backup record' })
+    const sub = rig.bridge.orchestrators().find('frontend')
+    const completion = `Run ${backupName} on lane backup ended: failed.`
+    const refusal = 'opencode had handed its run to its backup lane backup.'
+    await waitFor(() => {
+      const messages = sub.answer().messages
+      return messages.some((message) => message.text.startsWith(completion)) &&
+        messages.some((message) => message.from === 'room' && message.text.includes(refusal) && message.text.includes('Send the reply again.'))
+    }, { what: 'the refusal note and sub completion wake' })
+
+    const records = readRecords(rig.runs).filter((record) => record.lane === 'backup')
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      ...backupMeta, log: backupLog, killed: true, exitCode: 1, note: 'stopped by the owner',
+    })
+    expect(rig.launches).toHaveLength(1)
+    expect(interruptFiles(rig.runs)).toEqual([])
+    expect(gitIn(rig.project, ['branch', '--show-current'])).toBe('work-on-backup')
+  })
+
   it('routes a reply to the primary into the live backup without stopping the primary', async () => {
     const rig = await makeRetryRig({ extraLanes: FAILOVER_LANES })
     rig.saveFirst()

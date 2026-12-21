@@ -8,6 +8,7 @@ Read-only review of `git diff 141e116d 3722d2ab -- src server scripts`: P1034 (`
 ## Findings
 
 1. **Medium: When P1032 catches a backup during an `interruptLane` stop, it records the backup as `interrupted` while still returning the primary log so `interruptLane` continues on the primary.**
+   Status: fixed by P1045.
    `server/runs.js:1909`, `server/runs.js:1943-1945`, `server/runs.js:2235-2240`, `server/runs.js:2261-2271`, `scripts/run-lane.mjs:2317`.
    Concrete failing sequence:
    1. Primary lane `opencode` runs a project task on branch `work`.
@@ -20,6 +21,7 @@ Read-only review of `git diff 141e116d 3722d2ab -- src server scripts`: P1034 (`
    Fix: when `sharedBackupAfter` (or `sharedBackup`) matches a backup on an interrupt, return that backup's log and lane or refuse the stale primary continuation instead of recording `backup` as `interrupted` and continuing `primary.log` on `backup`'s branch.
 
 2. **Medium: `stopRunningItem` can still miss a late backup when `primaryBefore` was empty before the lock existed, when `stopLane` fails cleanup after killing the runner, or when a backup starts between `sharedBackupAfter` and `killTree(item.child)`.**
+   Status: recorded as a known limit in `docs/agents/architecture/LIMITS.md` (P1045).
    `server/runs.js:1880-1881`, `server/runs.js:1905-1909`, `server/runs.js:1920-1923`, `scripts/run-lane.mjs:505`.
    Concrete failing sequences:
    1. Early stop before the lock exists: `stopRunningItem` reads `primaryBefore` at line 1880 before `run-lane.mjs` writes `opencode.lock`, so `primaryBefore.pid` is `null`. While `runStopCommand` runs, the runner writes `opencode.lock`, fails over to `backup`, and `stopLane` kills the runner and removes `opencode.lock`. At line 1909 both `current` and `primaryBefore` are empty, so `sharedBackupForStop` returns `null` and misses the backup row and completion wake.
@@ -28,6 +30,7 @@ Read-only review of `git diff 141e116d 3722d2ab -- src server scripts`: P1034 (`
    Fix: identify and report any shared backup from `stopLane` at the kill boundary (using the lock state the stop actually killed), and recheck before/after the `killTree(item.child)` fallback when the runner was still alive at line 1909.
 
 3. **Low: `sharedBackupForStop` falls back to stale `knownPrimary` after `opencode.lock` is removed or replaced, without checking process creation time or an upper time bound.**
+   Status: recorded as a known limit in `docs/agents/architecture/LIMITS.md` (P1045).
    `server/runs.js:1857-1875`, `server/runs.js:1880`, `server/runs.js:1909`, `server/runs.js:1943-1945`, `scripts/run-lane.mjs:560`.
    Concrete failing sequence:
    1. `stopRunningItem` snapshots `primaryBefore` with `{ pid: P, startedAt: T1 }` at line 1880 (for example during a `lockOnly` stop in `stopSectorLanes` where `running` does not hold `opencode`, or while an external CLI can start on the same runs folder).
@@ -38,6 +41,7 @@ Read-only review of `git diff 141e116d 3722d2ab -- src server scripts`: P1034 (`
    Fix: do not fall back to `knownPrimary` when `current.pid` exists for a different attempt, compare the primary runner's recorded creation time (or confirm the backup lock is no longer alive), and avoid accepting arbitrarily newer `from.startedAt` values on a stale snapshot.
 
 4. **Low: Removing a tree file beside an untracked file and then pruning the untracked file leaves the emptied folder orphaned in `state.dirs`.**
+   Status: being fixed by P1044.
    `src/live/livePlayer.js:23-30`, `src/live/livePlayer.js:59-71`, `src/model/state.js:193-207`, `src/model/state.js:244-251`.
    Concrete failing sequence:
    1. Agent touches `a/sub/temp.js` (untracked). `state.dirs` gains `'a'` and `'a/sub'`, and `state.untrackedDirs` has `'a' => 1` and `'a/sub' => 1`.
@@ -48,6 +52,7 @@ Read-only review of `git diff 141e116d 3722d2ab -- src server scripts`: P1034 (`
    Fix: track non-tree folders or, when `pruneDirs` keeps a folder solely because untracked files remain under it, either re-insert that folder into `state.untrackedDirs` with the count of untracked files under it or run a dir cleanup for those folders when `dropUntrackedDirs` removes their last untracked descendant.
 
 5. **Low: `untrackedPruneBlocked` stays `true` after `tool.start` replaces an open call ID or after `livePlayer` shrinks `untrackedFiles`, skipping pruning until an end event or `CALL_LIMIT` eviction.**
+   Status: being fixed by P1044.
    `src/model/state.js:232`, `src/model/state.js:252`, `src/model/state.js:428-437`, `src/live/livePlayer.js:25`, `src/live/livePlayer.js:48-56`, `src/live/livePlayer.js:77`.
    Concrete failing sequences:
    1. Call `'c1'` holds 2,001 untracked files, so `pruneUntracked` sets `state.untrackedPruneBlocked = true` (`src/model/state.js:232`). A later `tool.start` reuses `id: 'c1'` with one touch (`src/model/state.js:428-429`), dropping the 2,000 old held files. `work.openCalls.size` is 1 (not `> CALL_LIMIT`), so `untrackedPruneBlocked` stays `true` and `ensureFile` (`src/model/state.js:252`) skips pruning even though 2,001 files are now unheld.
