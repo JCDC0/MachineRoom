@@ -425,7 +425,7 @@ export function apply(state, activity) {
       work.calls.delete(activity.id)
       work.calls.set(activity.id, touches)
       if (work.calls.size > CALL_LIMIT) work.calls.delete(work.calls.keys().next().value)
-      work.openCalls.delete(activity.id)
+      if (work.openCalls.delete(activity.id)) state.untrackedPruneBlocked = false
       work.openCalls.set(activity.id, {
         tool: typeof activity.tool === 'string' ? activity.tool : '',
         label: typeof activity.label === 'string' ? activity.label : '',

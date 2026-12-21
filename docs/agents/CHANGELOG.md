@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Recount untracked folders in `pruneDirs` when removing a tree file leaves only untracked files under a folder so pruning the last one drops the folder from `state.dirs` without scanning `state.files`, and clear `untrackedPruneBlocked` when `tool.start` replaces an open call id or when `addFile` or `dropFile` shrinks `untrackedFiles` to or below `UNTRACKED_FILE_LIMIT` (P1044, review 129 findings 4 and 5).
 - Add a Lane results section to `MetersPanel` after Lane spend, reading `client.outcomes()` on open and on `runs` notices only (never `costs` or a timer), reusing the exported `outcome*` formatters from `src/briefs/run.js` via `outcomeRowText` in `src/ui/panels/format.js` (P1040).
 - Fix weak tests from test audit 4 in `tests/lane-costs.test.js`, `tests/run-failover.test.js`, `tests/stage-family-top.test.js`, `tests/lane-interrupt.test.js` and `tests/state-focus.test.js`, and record each finding status in `docs/agents/AUDIT-2026-12-TESTS-4.md` (P1043).
 

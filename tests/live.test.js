@@ -1213,6 +1213,176 @@ describe('live player', () => {
     expect(player.state.dirs.has('shared-dir')).toBe(true)
   })
 
+  it('drops an emptied folder after its tree file is removed and its last untracked file is pruned', () => {
+    const player = createLivePlayer({ tree: empty, agents: recording.agents })
+    player.push([
+      { type: 'run.start', agent: 'claude', runId: 'r1', time: 1 },
+      {
+        type: 'tool.start',
+        agent: 'claude',
+        runId: 'r1',
+        id: 't1',
+        label: 'read a/sub/temp.js',
+        touches: [{ kind: 'file', path: 'a/sub/temp.js', mode: 'read' }],
+        time: 2,
+      },
+      { type: 'tool.end', agent: 'claude', runId: 'r1', id: 't1', ok: true, time: 3 },
+    ])
+    player.addFiles(['a/real.js'])
+    expect(player.state.untrackedDirs.has('a')).toBe(false)
+    player.removeFiles(['a/real.js'])
+    expect(player.state.dirs.has('a')).toBe(true)
+    expect(player.state.dirs.has('a/sub')).toBe(true)
+    expect(player.state.untrackedDirs.get('a')).toBe(1)
+
+    const fileSpies = [
+      vi.spyOn(player.state.files, 'keys'),
+      vi.spyOn(player.state.files, 'values'),
+      vi.spyOn(player.state.files, 'entries'),
+      vi.spyOn(player.state.files, 'forEach'),
+      vi.spyOn(player.state.files, Symbol.iterator),
+    ]
+    try {
+      for (let i = 0; i < UNTRACKED_FILE_LIMIT; i += 1) {
+        player.push([
+          {
+            type: 'tool.start',
+            agent: 'claude',
+            runId: 'r1',
+            id: `u${i}`,
+            label: `read gen/f${i}.js`,
+            touches: [{ kind: 'file', path: `gen/f${i}.js`, mode: 'read' }],
+            time: 10 + i * 2,
+          },
+          { type: 'tool.end', agent: 'claude', runId: 'r1', id: `u${i}`, ok: true, time: 11 + i * 2 },
+        ])
+      }
+      expect(fileSpies.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(0)
+    } finally {
+      for (const spy of fileSpies) spy.mockRestore()
+    }
+
+    expect(player.state.files.has('a/sub/temp.js')).toBe(false)
+    expect(player.state.dirs.has('a/sub')).toBe(false)
+    expect(player.state.dirs.has('a')).toBe(false)
+    expect(player.state.untrackedDirs.has('a/sub')).toBe(false)
+    expect(player.state.untrackedDirs.has('a')).toBe(false)
+  })
+
+  it('tracks untracked counts when a starting tree folder loses its last tree file and keeps folders with another tree file', () => {
+    const startTree = makeTree({ root: 'project', files: ['a/real.js', 'b/real.js', 'b/other/keep.js'], created: [] })
+    const player = createLivePlayer({ tree: startTree, agents: recording.agents })
+    player.push([
+      { type: 'run.start', agent: 'claude', runId: 'r1', time: 1 },
+      {
+        type: 'tool.start',
+        agent: 'claude',
+        runId: 'r1',
+        id: 't1',
+        label: 'read a and b',
+        touches: [
+          { kind: 'file', path: 'a/one.js', mode: 'read' },
+          { kind: 'file', path: 'a/sub/two.js', mode: 'read' },
+          { kind: 'file', path: 'b/sub/temp.js', mode: 'read' },
+        ],
+        time: 2,
+      },
+      { type: 'tool.end', agent: 'claude', runId: 'r1', id: 't1', ok: true, time: 3 },
+    ])
+    player.removeFiles(['a/real.js', 'b/real.js'])
+    expect(player.state.untrackedDirs.get('a')).toBe(2)
+    expect(player.state.untrackedDirs.has('b')).toBe(false)
+
+    for (let i = 0; i < UNTRACKED_FILE_LIMIT - 2; i += 1) {
+      player.push([
+        {
+          type: 'tool.start',
+          agent: 'claude',
+          runId: 'r1',
+          id: `u${i}`,
+          label: `read gen/f${i}.js`,
+          touches: [{ kind: 'file', path: `gen/f${i}.js`, mode: 'read' }],
+          time: 10 + i * 2,
+        },
+        { type: 'tool.end', agent: 'claude', runId: 'r1', id: `u${i}`, ok: true, time: 11 + i * 2 },
+      ])
+    }
+    expect(player.state.files.has('a/one.js')).toBe(false)
+    expect(player.state.files.has('a/sub/two.js')).toBe(true)
+    expect(player.state.dirs.has('a')).toBe(true)
+    expect(player.state.untrackedDirs.get('a')).toBe(1)
+
+    player.push([
+      {
+        type: 'tool.start',
+        agent: 'claude',
+        runId: 'r1',
+        id: 'last-1',
+        label: 'read gen/last-1.js',
+        touches: [{ kind: 'file', path: 'gen/last-1.js', mode: 'read' }],
+        time: 10000,
+      },
+      { type: 'tool.end', agent: 'claude', runId: 'r1', id: 'last-1', ok: true, time: 10001 },
+      {
+        type: 'tool.start',
+        agent: 'claude',
+        runId: 'r1',
+        id: 'last-2',
+        label: 'read gen/last-2.js',
+        touches: [{ kind: 'file', path: 'gen/last-2.js', mode: 'read' }],
+        time: 10002,
+      },
+      { type: 'tool.end', agent: 'claude', runId: 'r1', id: 'last-2', ok: true, time: 10003 },
+    ])
+    expect(player.state.files.has('a/sub/two.js')).toBe(false)
+    expect(player.state.files.has('b/sub/temp.js')).toBe(false)
+    expect(player.state.dirs.has('a/sub')).toBe(false)
+    expect(player.state.dirs.has('a')).toBe(false)
+    expect(player.state.dirs.has('b/sub')).toBe(false)
+    expect(player.state.dirs.has('b')).toBe(true)
+    expect(player.state.dirs.has('b/other')).toBe(true)
+  })
+
+  it.each(['addFiles', 'removeFiles'])('clears the prune block when %s shrinks untracked files back to the limit', (method) => {
+    const player = createLivePlayer({ tree: empty, agents: recording.agents })
+    const held = Array.from({ length: UNTRACKED_FILE_LIMIT + 1 }, (_, i) => ({
+      kind: 'file',
+      path: `held/f${i}.js`,
+      mode: 'read',
+    }))
+    player.push([
+      { type: 'run.start', agent: 'claude', runId: 'r1', time: 1 },
+      { type: 'tool.start', agent: 'claude', runId: 'r1', id: 'c1', label: 'read held', touches: held, time: 2 },
+      { type: 'run.start', agent: 'claude', runId: 'r2', time: 3 },
+    ])
+    expect(player.state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT + 1)
+    expect(player.state.untrackedPruneBlocked).toBe(true)
+
+    player[method](['held/f0.js'])
+    expect(player.state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT)
+    expect(player.state.untrackedPruneBlocked).toBe(false)
+
+    const scanSpy = vi.spyOn(player.state.untrackedFiles, Symbol.iterator)
+    try {
+      player.push([
+        {
+          type: 'tool.start',
+          agent: 'claude',
+          runId: 'r2',
+          id: 'after',
+          label: 'read after/new.js',
+          touches: [{ kind: 'file', path: 'after/new.js', mode: 'read' }],
+          time: 4,
+        },
+      ])
+      expect(scanSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      scanSpy.mockRestore()
+    }
+    expect(player.state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT + 1)
+    expect(player.state.untrackedPruneBlocked).toBe(true)
+  })
+
   it('drops a removed file and the folder it emptied, but not the root', () => {
     const tree = makeTree({ root: 'project', files: ['src/a.js', 'src/b.js', 'top.js'], created: [] })
     const player = createLivePlayer({ tree, agents: recording.agents })
