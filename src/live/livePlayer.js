@@ -1,5 +1,5 @@
 import { ancestors } from '../model/paths.js'
-import { addAgents, apply, createState, latestOpenCall } from '../model/state.js'
+import { UNTRACKED_FILE_LIMIT, addAgents, apply, createState, latestOpenCall } from '../model/state.js'
 
 export function createLivePlayer({ tree, agents, onActivity = () => {} }) {
   const state = createState(tree, agents)
@@ -22,7 +22,9 @@ export function createLivePlayer({ tree, agents, onActivity = () => {} }) {
 
   function addFile(path) {
     pendingRemovals.delete(path)
-    state.untrackedFiles?.delete(path)
+    if (state.untrackedFiles?.delete(path) && state.untrackedFiles.size <= UNTRACKED_FILE_LIMIT) {
+      state.untrackedPruneBlocked = false
+    }
     if (state.untrackedDirs?.size > 0) {
       for (const dir of ancestors(path)) {
         if (dir !== '') state.untrackedDirs.delete(dir)
@@ -59,28 +61,46 @@ export function createLivePlayer({ tree, agents, onActivity = () => {} }) {
   function pruneDirs(folders) {
     if (folders.size === 0) return
     const used = new Set()
+    const untrackedCounts = new Map()
+    const untrackedFiles = state.untrackedFiles
+    const trackUntracked = state.untrackedDirs instanceof Map && untrackedFiles instanceof Set && untrackedFiles.size > 0
     for (const path of state.files.keys()) {
+      const untracked = trackUntracked && untrackedFiles.has(path)
       let at = path.lastIndexOf('/')
       while (at > 0) {
         const folder = path.slice(0, at)
-        if (folders.has(folder)) used.add(folder)
+        if (folders.has(folder)) {
+          if (untracked) untrackedCounts.set(folder, (untrackedCounts.get(folder) ?? 0) + 1)
+          else used.add(folder)
+        }
         at = folder.lastIndexOf('/')
       }
     }
-    for (const folder of folders) if (!used.has(folder)) state.dirs.delete(folder)
+    for (const folder of folders) {
+      if (used.has(folder)) continue
+      const count = untrackedCounts.get(folder) ?? 0
+      if (count > 0) state.untrackedDirs.set(folder, count)
+      else {
+        state.untrackedDirs?.delete(folder)
+        state.dirs.delete(folder)
+      }
+    }
   }
 
   function dropFile(path, folders) {
     const file = state.files.get(path)
     if (!file) return false
     state.files.delete(path)
-    if (state.untrackedFiles?.delete(path) && state.untrackedDirs instanceof Map) {
-      for (const dir of ancestors(path)) {
-        if (dir === '') continue
-        const count = state.untrackedDirs.get(dir)
-        if (count === undefined) continue
-        if (count <= 1) state.untrackedDirs.delete(dir)
-        else state.untrackedDirs.set(dir, count - 1)
+    if (state.untrackedFiles?.delete(path)) {
+      if (state.untrackedFiles.size <= UNTRACKED_FILE_LIMIT) state.untrackedPruneBlocked = false
+      if (state.untrackedDirs instanceof Map) {
+        for (const dir of ancestors(path)) {
+          if (dir === '') continue
+          const count = state.untrackedDirs.get(dir)
+          if (count === undefined) continue
+          if (count <= 1) state.untrackedDirs.delete(dir)
+          else state.untrackedDirs.set(dir, count - 1)
+        }
       }
     }
     if (!file.exists) state.missingFiles -= 1

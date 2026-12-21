@@ -322,4 +322,29 @@ describe('untracked touched files', () => {
       for (const spy of fileSpies) spy.mockRestore()
     }
   })
+
+  it('clears the prune block when tool.start reuses an open call id', () => {
+    const state = createState(tree, agents)
+    apply(state, { type: 'run.start', agent: 'hermes', runId: 'r1', time: 0, order: 0 })
+
+    const held = Array.from({ length: UNTRACKED_FILE_LIMIT + 1 }, (_, i) => touch(`held/f${i}.js`))
+    apply(state, call('hermes', 'c1', held, 1))
+    expect(state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT + 1)
+    expect(state.untrackedPruneBlocked).toBe(true)
+
+    apply(state, call('hermes', 'c1', [touch('reused/new.js')], 2))
+    expect(state.untrackedPruneBlocked).toBe(false)
+    expect(state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT)
+    expect(state.files.has('held/f0.js')).toBe(false)
+    expect(state.files.has('held/f1.js')).toBe(false)
+    expect(state.files.has('reused/new.js')).toBe(true)
+
+    apply(state, call('hermes', 'c1', held, 3))
+    expect(state.untrackedPruneBlocked).toBe(true)
+    apply(state, call('hermes', 'c1', [], 4))
+    expect(state.untrackedPruneBlocked).toBe(false)
+    apply(state, call('hermes', 'c2', [touch('after-empty/new.js')], 5))
+    expect(state.untrackedFiles.size).toBe(UNTRACKED_FILE_LIMIT)
+    expect(state.files.has('after-empty/new.js')).toBe(true)
+  })
 })
