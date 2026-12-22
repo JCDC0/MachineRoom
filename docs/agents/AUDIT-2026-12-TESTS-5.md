@@ -5,26 +5,31 @@ Read-only audit of every test added or changed between `3722d2ab` and `9fb5bd17`
 ## Findings
 
 1. **Tautological assertion using production helpers:** `tests/meters-outcomes.test.js:63-86` (`formats a row with rates, M of D, fixes, repairs, wait and cost`)
+   - Status: fixed by P1048.
    - Code: `src/ui/panels/format.js:73-99`, `src/briefs/run.js:247-269`
    - Why: Lines `81-84` compute the expected `cost`, `summary`, and `details` by calling `outcomeCost(0.42)`, `outcomePercent(0.75)`, `outcomeFixes(1.5)`, `outcomeRepairs(2)`, and `outcomeWait(12.3)`, which are the same helpers `outcomeRowText` calls. Breaking any of those formatters (for example dropping `%`, dropping `min`, or rounding `1.5` to `2`) still passes this test. Finite non-zero outputs for `outcomePercent(0.75)`, `outcomeFixes(1.5)`, `outcomeRepairs(2)`, and `outcomeWait(12.3)` are not asserted as literal strings anywhere else in the file.
    - Fix: Assert literal strings in lines `81-84`: `cost: '$0.42 a merge'`, `summary: '4 runs, 3 of 4 merged (75%)'`, and `details: 'fixes 1.5, repair runs 2, review wait 12.3 min'`.
 
 2. **Real `setTimeout` waits can flake on a slow Windows runner:** `tests/meters-outcomes.test.js:60, 194, 200` (`reloads on a runs notice and not on a costs notice`, and `mountPanel` shared by lines `166, 186, 205, 214`)
+   - Status: fixed by P1048.
    - Code: `src/ui/panels/MetersPanel.jsx:95-120, 147-152`, `src/ui/panels/notices.js:23-33, 56`
    - Why: `mountPanel` sleeps a real `settle(20)` (`tests/helpers/uiDom.js:527-531`) waiting for `client.outcomes()` to resolve and commit. Lines `194` and `200` sleep a real `settle(160)` against the default `100` ms notice debounce in `subscribeToNotices` (`src/ui/panels/notices.js:56`). On a loaded Windows runner, `settle(20)` can finish before React commits the rows, and `settle(160)` leaves only a 60 ms margin over the 100 ms timer (risking a false pass on line `195` if a `costs` bug fires late, or a false fail on line `201` if a `runs` reload fires late).
    - Fix: Use `vi.useFakeTimers()` with `vi.advanceTimersByTimeAsync(0)` on mount and `vi.advanceTimersByTimeAsync(200)` for notices, restoring real timers in `finally`, matching `tests/stage-family-top.test.js:221-252`.
 
 3. **Unlabeled single-method iteration spy:** `tests/live.test.js:1363, 1375` (`clears the prune block when %s shrinks untracked files back to the limit`)
+   - Status: fixed by P1049.
    - Code: `src/live/livePlayer.js:25-27, 94-95`, `src/model/state.js:232`
    - Why: Spies only on `player.state.untrackedFiles[Symbol.iterator]` (`:1363`) and asserts `expect(scanSpy).toHaveBeenCalledTimes(1)` (`:1375`), without spying on `keys`, `values`, `entries`, or `forEach` and without marking the test `(white-box)`. Switching `pruneUntracked` from `for..of` to `.forEach()` would fail line `1375` even while pruning runs. Also, `after` is never ended, so lines `1379-1380` expect `untrackedFiles.size === UNTRACKED_FILE_LIMIT + 1` and `untrackedPruneBlocked === true` either way; lines `1363-1380` do not prove pruning ran via behavior (only line `1361` catches undoing `addFile` or `dropFile`).
    - Fix: Either spy on all five iteration methods and mark the test `(white-box)` (matching `tests/state-focus.test.js:239-248`), or leave one unheld file before pushing `after` and assert that the unheld file is pruned.
 
 4. **Unlabeled white-box iteration spies:** `tests/live.test.js:1238-1262` (`drops an emptied folder after its tree file is removed and its last untracked file is pruned`)
+   - Status: fixed by P1049.
    - Code: `src/live/livePlayer.js:61-88`
    - Why: Embeds a five-method scan spy on `player.state.files` (`:1238-1259`) inside a behavior test without labeling the test `(white-box)`.
    - Fix: Add `(white-box)` to the test title or split the scan assertion into a separate `(white-box)` test so it matches `tests/state-focus.test.js:248`.
 
 5. **Stop/retry timeout mismatch and cumulative waits in flaky test:** `tests/lane-interrupt.test.js:1581-1686` (`allows at most three interrupts per first run and lets the fourth wait for the next turn`)
+   - Status: fixed by P1049; `STOP_TIMEOUT_MS` is now the listing limit plus the kill limit (30 seconds).
    - Code: `server/runs.js:55, 57, 1789, 1884-1889, 2149-2163, 2238-2269`, `server/processTree.js:5-6`, `scripts/run-lane.mjs:449, 2662`
    - Why: Three waits can run out on a loaded Windows runner (where `CI` is unset, so `slowMs` returns `1x` at `tests/helpers/timeout.js:7-9`):
      - `tests/lane-interrupt.test.js:1640` (`continuation CLI invocation ${step + 1}`, `CONTINUATION_WAIT_MS = 45000` at `:472`): `runStopCommand` times out at `STOP_TIMEOUT_MS = 15000` (`server/runs.js:55, 1789`), shorter than `LIST_TIMEOUT_MS = 20000` (`server/processTree.js:6`) used by `stopLane`'s synchronous `listProcesses()` PowerShell call (`scripts/run-lane.mjs:449`). On a retryable stop timeout or missed process-list lookup, `interruptLane` retries up to 4 times (`attempt = 0..3`) with `INTERRUPT_STOP_BACKOFF_MS = [250, 500, 1000]` (`server/runs.js:57, 2238, 2262, 2268`), totaling up to `61750` ms (or `121750` ms if `stopRunningItem`'s inner retry at `server/runs.js:1886-1889` also fires), exceeding `45000` ms.
@@ -35,6 +40,7 @@ Read-only audit of every test added or changed between `3722d2ab` and `9fb5bd17`
    - Fix: Give `allows at most three interrupts per first run` its own timeout above the summed waits, raise `CONTINUATION_WAIT_MS` above the retry budget (or inject a fast stop/process-list seam when not testing Windows PowerShell listing), and consider raising `STOP_TIMEOUT_MS` above `LIST_TIMEOUT_MS` (or passing a shorter list timeout from `stopLane`).
 
 6. **Real 150 ms sleep guarding against a duplicate orchestrator turn:** `tests/lane-interrupt.test.js:1027-1028` (`expectSingleRefusalWake`)
+   - Status: left as is. A check that nothing more happens needs a wait, and a short one can only miss a fault, not fail a good run.
    - Code: `server/runs.js:1520-1530`
    - Why: Commit `db803900` added line `1027` (`await waitFor(() => rig.orchestratorCalls.length >= 1, ...)`), leaving the real `setTimeout(done, 150)` on line `1028`. On a slow Windows runner, an asynchronous duplicate turn could start after 150 ms and slip past `expect(rig.orchestratorCalls).toHaveLength(1)` (`:1038`).
    - Fix: Wait on an explicit idle/flush signal or assert directly on the refusal state instead of sleeping a fixed 150 ms.

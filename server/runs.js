@@ -22,7 +22,7 @@ import { modelAllowed } from './harness-models.js'
 import { readHarnessSettings } from './harness-settings.js'
 import { mergeCommitsFromLog, outcomeTable } from './outcomes.js'
 import { gitEnv, gitPath } from './programPath.js'
-import { descendantProcesses, isLockHolderStale, killTree, leftoverProcesses, listProcesses, listProcessesAsync, treeSpawnOptions } from './processTree.js'
+import { KILL_TIMEOUT_MS, LIST_TIMEOUT_MS, descendantProcesses, isLockHolderStale, killTree, leftoverProcesses, listProcesses, listProcessesAsync, treeSpawnOptions } from './processTree.js'
 import { createLaneLockCheck, laneAgents, laneLockAlive, lanesFolder, readAllLanes, runsFolder as defaultRunsFolder } from './lanes-source.js'
 import { readLaneLock } from '../scripts/lane-lock.mjs'
 import { NO_ACTIVE_CHOICE_PROBLEM, activeLanesFileFor, hiddenLaneProblem, projectLanesFileFor, readActiveLanesChoice, readHiddenLanes } from './active-lanes.js'
@@ -52,7 +52,7 @@ const CONVERSATION_LOG_OUTSIDE_PROBLEM = "The run's log is outside the runs fold
 const CONVERSATION_LOG_MISSING_PROBLEM = "The run's log is missing."
 const CONVERSATION_LOG_BYTES = 8 * 1024 * 1024
 const LIVE_TOUCH_LIMIT = 50
-const STOP_TIMEOUT_MS = 15 * 1000
+const STOP_TIMEOUT_MS = LIST_TIMEOUT_MS + KILL_TIMEOUT_MS
 const STOP_SETTLE_MS = 50
 const INTERRUPT_STOP_BACKOFF_MS = [250, 500, 1000]
 export function notGitProblem(project, { queue = false } = {}) {
@@ -1393,7 +1393,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     }
   }
 
-  function recordRefusal(item, exitCode) {
+  function recordRefusal(item, exitCode, { handedOffTo = '' } = {}) {
     const folder = recordsDir()
     const lock = readLockState(item.entry.lane)
     const lockedLog = matchesLockStart(lock.bridgeStartedAt || lock.startedAt, item.entry.startedAt) && lock.log ? join(folder, lock.log) : ''
@@ -1407,7 +1407,9 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     const entry = readLaneEntry(item.entry.lane)
     if (!laneModel && entry?.cli?.model) laneModel = entry.cli.model
     const workFolder = meta?.project || item.project || entry?.worktree || ''
-    const branch = workFolder && item.logPath ? gitReadSync(workFolder, ['branch', '--show-current']) : null
+    const liveBranch = workFolder && item.logPath ? gitReadSync(workFolder, ['branch', '--show-current']) : null
+    const backupSuffix = handedOffTo ? `-on-${handedOffTo}` : ''
+    const branch = backupSuffix && liveBranch?.endsWith(backupSuffix) ? liveBranch.slice(0, -backupSuffix.length) : liveBranch
     let taskText = item.task || item.firstTask
     if (meta?.queue) {
       queueInfo = {
@@ -1427,13 +1429,15 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     const startedAt = Number.isFinite(Date.parse(meta?.startedAt)) ? meta.startedAt : item.stoppedAttemptStart || item.entry.startedAt
     const minutes = Math.max(0, Math.round(((Date.now() - Date.parse(startedAt)) / 60000) * 10) / 10)
     const killed = Boolean(item.stoppedByOwner || item.interrupting)
-    const recordNote = item.interrupting
-      ? 'interrupted'
-      : item.stoppedByOwner
-        ? 'stopped by the owner'
-        : note !== ''
-          ? note.slice(0, 200)
-          : 'the runner refused to start or could not start'
+    const recordNote = handedOffTo
+      ? `stopped after it moved to its backup lane ${handedOffTo}`
+      : item.interrupting
+        ? 'interrupted'
+        : item.stoppedByOwner
+          ? 'stopped by the owner'
+          : note !== ''
+            ? note.slice(0, 200)
+            : 'the runner refused to start or could not start'
     const metaContinues = typeof meta?.continues === 'string' ? meta.continues.trim() : ''
     const continues = meta?.queue ? metaContinues : item.continueFrom
     const interruptFile = continues ? join(folder, `${continues}.interrupt.txt`) : ''
@@ -1947,14 +1951,16 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     }
     if (item) {
       item.stopPending = false
-      if (result.attempt || enteredKill || item.exitCode) recordRefusal(item, item.exitCode || 1)
+      if (result.attempt || enteredKill || item.exitCode) {
+        recordRefusal(item, item.exitCode || 1, { handedOffTo: handedOffBackup?.lane || '' })
+      }
     }
     if (handedOffBackup) {
       return {
         ...result,
         ok: false,
         status: 409,
-        error: `${targetLane} had handed its run to its backup lane ${handedOffBackup.lane}. No continuation was started. Send the reply again.`,
+        error: `${targetLane} had handed its run to its backup lane ${handedOffBackup.lane}. Both runs were stopped and no continuation was started. Start a new run to act on the reply.`,
         logPath: '',
         handedOff: true,
       }

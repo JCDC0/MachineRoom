@@ -8,6 +8,7 @@ Read-only review of `git diff 3722d2ab 9fb5bd17 -- src server scripts`: P1045 (`
 ## Findings
 
 1. **Medium: `outcomesLoading` stays `true` forever if a `runs` notice supersedes the initial `loadOutcomes` call.**
+   Status: fixed by P1048.
    `src/ui/panels/MetersPanel.jsx:69`, `src/ui/panels/MetersPanel.jsx:95-119`, `src/ui/panels/MetersPanel.jsx:135`, `src/ui/panels/MetersPanel.jsx:149-151`, `src/ui/panels/MetersPanel.jsx:166-171`, `src/ui/panels/MetersPanel.jsx:258`.
    Concrete failing sequence:
    1. `MetersPanel` mounts with `canReadOutcomes === true`, so `outcomesLoading` starts `true` (line 69).
@@ -20,6 +21,7 @@ Read-only review of `git diff 3722d2ab 9fb5bd17 -- src server scripts`: P1045 (`
    Fix: clear `outcomesLoading` in `finally` whenever `isLatest()` is `true` (drop the `isInitial` gate on `setOutcomesLoading(false)`), since `outcomesLoading` only needs to turn off when the newest request finishes.
 
 2. **Medium (pre-existing): `loadData` in `MetersPanel.jsx` has no response-order or unmount guard, so an overlapping slower read can overwrite a newer one and a stale client read can still write state.**
+   Status: fixed by P1048.
    `src/ui/panels/MetersPanel.jsx:74-93`, `src/ui/panels/MetersPanel.jsx:122-125`, `src/ui/panels/MetersPanel.jsx:141-145`.
    `loadData` was not changed by P1040, but the brief asked to check whether a Meters read can land after close, overlap a second read, or show an older answer over a newer one. Unlike `loadOutcomes`, `loadData` does not use `latestOnly()`.
    Concrete failing sequences:
@@ -29,6 +31,7 @@ Read-only review of `git diff 3722d2ab 9fb5bd17 -- src server scripts`: P1045 (`
    Fix: guard `loadData` with its own `latestOnly()` ref and cancel it in the effect cleanup, matching `loadOutcomes` (while clearing `loading` whenever `isLatest()` is `true`).
 
 3. **Low: On a handed-off interrupt refusal, `recordRefusal` still writes the primary run as `interrupted` on the backup's branch (with no `failover`) for deferred project runs and early non-project failovers.**
+   Status: fixed by P1049; the record keeps the primary's own branch.
    `server/runs.js:1910-1911`, `server/runs.js:1944-1950`, `server/runs.js:1402`, `server/runs.js:1410`, `server/runs.js:1429-1436`, `server/runs.js:1687`, `scripts/run-lane.mjs:1928`, `scripts/run-lane.mjs:2124`, `scripts/run-lane.mjs:2302`, `scripts/run-lane.mjs:2492`, `scripts/run-lane.mjs:2613`, `scripts/run-lane.mjs:3045-3063`.
    Concrete failing sequence:
    1. A project run (`deferRecord: true` at `scripts/run-lane.mjs:1928` and `2124`) runs on primary lane `opencode` on branch `work`.
@@ -40,6 +43,7 @@ Read-only review of `git diff 3722d2ab 9fb5bd17 -- src server scripts`: P1045 (`
    Fix: clear `item.interrupting` (or pass `handedOff` into `recordRefusal`) before line 1950 so the refused primary is not recorded as `interrupted`.
 
 4. **Low: The `handedOff: true` notice tells the head orchestrator `"Send the reply again."`, but the backup run was already stopped and its ticket is dropped immediately after.**
+   Status: fixed by P1049.
    `server/runs.js:1865`, `server/runs.js:1944-1946`, `server/runs.js:1952-1959`, `server/runs.js:2256-2259`, `server/orchestrators.js:1006-1011`.
    Concrete failing sequence:
    1. `stopRunningItem` only returns `handedOff: true` after `runStopCommand` succeeded (or `enteredKill` ran `killTree(item.child)`) on the shared runner PID that `backup.lock` shares (`server/runs.js:1865`).
@@ -50,6 +54,7 @@ Read-only review of `git diff 3722d2ab 9fb5bd17 -- src server scripts`: P1045 (`
    Fix: replace `"Send the reply again."` with text that says the backup run was stopped too and to start a new run (or inspect the backup branch) with that reply.
 
 5. **Low: A transient failure on a background `outcomes` refresh wipes previously loaded rows, and the `Refresh` button does not reload `Lane results`.**
+   Status: fixed by P1048.
    `src/ui/panels/MetersPanel.jsx:106-114`, `src/ui/panels/MetersPanel.jsx:166-171`.
    Concrete failing sequence:
    1. `MetersPanel` loads `Lane results` normally and displays rows.
