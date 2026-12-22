@@ -1679,8 +1679,9 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       await waitFor(() => viewsAtLock === 1, { timeoutMs: CLI_WAIT_MS, what: 'the lock while the fallback gate is closed' })
     }
     controlledNow.mockRestore()
-    const continuation = await waitFor(() => readLines(callsFile).find((line) => line.callNumber === 2),
-      { timeoutMs: CONTINUATION_WAIT_MS, what: 'the clock continuation' })
+    const continuation = await waitOrDiagnose(() => readLines(callsFile).find((line) => line.callNumber === 2),
+      { timeoutMs: CONTINUATION_WAIT_MS, what: 'the clock continuation' },
+      () => ({ rig, replyIds: [sent.body.id], tickets: readLines(callsFile).map((line) => line.ticket).filter(Boolean) }))
     expect(continuation.prompt).toContain('Clock message.')
     fsHooks.onReadLock = null
     fsHooks.hideOpenRuns = false
