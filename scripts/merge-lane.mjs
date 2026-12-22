@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { newestRunFor, parseDiff, unreleasedRange } from '../src/briefs/review.js'
 import { readAllRunRecords, runsFile } from '../server/runs.js'
 import { runCheck } from '../server/processTree.js'
-import { gitPath } from '../server/programPath.js'
+import { gitEnv, gitPath } from '../server/programPath.js'
 import { lanesFolder, readAllLanes, runsFolder } from '../server/lanes-source.js'
 import { worktreeFor } from '../src/briefs/run.js'
 import { processAlive, readLaneLock } from './lane-lock.mjs'
@@ -106,7 +106,7 @@ export function defaultGitRunner(cwd, args, { timeoutMs = GIT_TIMEOUT_MS, env = 
     shell: false,
     timeout: timeoutMs,
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no', ...env },
+    env: { ...gitEnv({ ...process.env, ...env }), GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no' },
   })
   const ok = !result.error && result.status === 0
   return {

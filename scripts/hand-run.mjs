@@ -7,7 +7,7 @@ import { modelFor, parseBriefs } from '../src/briefs/briefs.js'
 import { briefProblems, runRecord } from '../src/briefs/run.js'
 import { readAllRunRecords, runsFile } from '../server/runs.js'
 import { lanesFolder } from '../server/lanes-source.js'
-import { gitPath } from '../server/programPath.js'
+import { gitEnv, gitPath } from '../server/programPath.js'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const docs = join(root, 'docs', 'agents')
@@ -78,6 +78,7 @@ function gitRead(cwd, args) {
   }
   const result = spawnSync(git, args, {
     cwd,
+    env: gitEnv(),
     encoding: 'utf8',
     windowsHide: true,
     timeout: 10000,

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Stop the room's own git reads from taking the optional index lock (`GIT_OPTIONAL_LOCKS=0` in `gitEnv` and the runner scripts), which could leave `.git/index.lock` behind after a timeout or make the owner's `git add` fail, pause the repository and Inspector polls in a hidden tab, and say so with the `safe.directory` command when git does not trust a folder (P1056, review 131).
 - Pass `--effort LEVEL` on Claude Code lane runs from `reasoning ?? cli.effort`, refuse levels outside `low`, `medium`, `high`, `xhigh` and `max` before starting (including continued runs and backups), mark `agy` with `efforts: []` so dry runs print a notice and unused levels are not recorded, and record the effective reasoning level (P1055).
 - Move the Claude lanes, the orchestrator lane and the `opus` and `sonnet` names to `claude-opus-5-6` and `claude-sonnet-5-6`, and keep 5.5 in the model list so a saved choice still works. Antigravity lists only 5.5, so its entries stay.
 - Read `client.ownerStatus()` in `Hud.jsx` after an owner refusal and open Settings only when `pairing` is `true`, the read fails, or `ownerStatus` is absent, deduplicating concurrent refusals and ignoring results after an unlock, unmount or client change (P1052).

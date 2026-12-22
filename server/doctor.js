@@ -8,7 +8,7 @@ import { harnessStatus } from './harness-settings.js'
 import { lanesFolder, readAllLanes, runsFolder } from './lanes-source.js'
 import { nodeVersionLine } from './node-version.js'
 import { printedRunsFolder } from './printed-path.js'
-import { programPath } from './programPath.js'
+import { GIT_UNTRUSTED_HEADING, gitUntrustedMessage, isGitUntrustedError, programPath } from './programPath.js'
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..')
 const VARIABLE = /%([A-Za-z_][A-Za-z0-9_]*)%/g
@@ -294,7 +294,15 @@ export async function readProjectLine(projectRoot, { read = readTree, limit = PR
     }
     return { ...projectLine(tree.files), tree }
   } catch (error) {
-    const reason = error instanceof Error && error.message === PROJECT_READ_TIMEOUT ? PROJECT_READ_TIMEOUT : PROJECT_READ_FAILED
+    const message = error instanceof Error ? error.message : ''
+    const reason =
+      message === PROJECT_READ_TIMEOUT
+        ? PROJECT_READ_TIMEOUT
+        : message.startsWith(GIT_UNTRUSTED_HEADING)
+          ? message
+          : isGitUntrustedError(message)
+            ? gitUntrustedMessage(projectRoot, message)
+            : PROJECT_READ_FAILED
     return { ok: false, text: `The project could not be read: ${reason}`, tree: null }
   } finally {
     if (timer !== null) clearTimeout(timer)

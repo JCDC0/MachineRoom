@@ -7,6 +7,7 @@ import { isOrchestratorAgent } from './agentList.js'
 import { chatLines, normalizeChat } from './orchestratorChat.js'
 import { modelName } from './modelRefresh.js'
 import { useOwnerRead } from './ModelRefresh.jsx'
+import { pollWhileVisible } from './pageVisibility.js'
 import { subscribeToNotices } from './panels/notices.js'
 import { OPEN_CHAT_EVENT } from './transportOrchestrators.js'
 import {
@@ -276,8 +277,7 @@ export default function Inspector({
       offline = false
       read()
     }
-    read()
-    const timer = setInterval(read, 30000)
+    const poll = pollWhileVisible(read, 30000)
     const unsubscribe = client.subscribe?.((notice) => {
       if (notice?.topic === 'network') read()
     })
@@ -285,7 +285,7 @@ export default function Inspector({
     window.addEventListener('offline', onOffline)
     return () => {
       active = false
-      clearInterval(timer)
+      poll.stop()
       if (typeof unsubscribe === 'function') unsubscribe()
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
@@ -314,14 +314,13 @@ export default function Inspector({
         setGitError(failure?.message || 'The bridge refused the repository read. Check the bridge and try again.')
       }
     }
-    read()
-    const timer = setInterval(read, 10000)
+    const poll = pollWhileVisible(read, 10000)
     const unsubscribe = client.subscribe?.((notice) => {
       if (notice?.topic === 'git') read()
     })
     return () => {
       active = false
-      clearInterval(timer)
+      poll.stop()
       if (typeof unsubscribe === 'function') unsubscribe()
     }
   }, [item?.kind, bridge, client])
@@ -344,11 +343,10 @@ export default function Inspector({
         if (active && mine === ticket) setChat({ chat: null, error: failure?.message || 'Could not read the chat. Check the bridge and try again.' })
       }
     }
-    read()
-    const timer = setInterval(read, 10000)
+    const poll = pollWhileVisible(read, 10000)
     return () => {
       active = false
-      clearInterval(timer)
+      poll.stop()
     }
   }, [item?.kind, item?.id, orchestratorAgent, bridge, client])
 
