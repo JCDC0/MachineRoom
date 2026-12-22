@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read `client.ownerStatus()` in `Hud.jsx` after an owner refusal and open Settings only when `pairing` is `true`, the read fails, or `ownerStatus` is absent, deduplicating concurrent refusals and ignoring results after an unlock, unmount or client change (P1052).
 - Pass `npm_config_update_notifier` in `LANE_ENV_NAMES` (without a wider `npm_` rule), write `writeRunLock` atomically via temp file and rename (20 short tries, then in place, because Windows refuses to replace a file that is being read), retry transient `could not stop:` interrupt failures while the run stays alive, and add masked timeout diagnostics to the two interrupt chain tests (P1051).
 
 - Keep `useOwnerRead` closed after an owner 401 even when `GET /api/owner/status` answers `{ pairing: false }`, stopping view-only rooms from asking for owner lists in a loop until unlock or a new client, and forget the refusal when another bridge is selected (P1050).
