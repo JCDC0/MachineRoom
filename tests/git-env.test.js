@@ -33,7 +33,7 @@ function repository() {
 
 it('removes repository variables in any case and keeps other keys', () => {
   const base = { Git_Dir: 'a', git_work_tree: 'b', GIT_Index_File: 'c', git_common_dir: 'd', OTHER: 'kept' }
-  expect(program.gitEnv(base)).toEqual({ OTHER: 'kept' })
+  expect(program.gitEnv(base)).toEqual({ OTHER: 'kept', GIT_OPTIONAL_LOCKS: '0' })
   expect(Object.keys(base)).toHaveLength(5)
 })
 
