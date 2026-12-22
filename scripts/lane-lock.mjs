@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isLockHolderStale, listProcesses } from '../server/processTree.js'
 import { laneLockPids, laneLockText } from '../src/briefs/run.js'
@@ -94,7 +94,13 @@ export function writeLaneChild(path, childPid) {
 export function writeRunLock(path, { child, startedAt, bridgeStartedAt, log }) {
   const holder = readLaneLock(path)
   if (holder.pid !== process.pid) return false
-  writeFileSync(path, laneLockText({ ...holder, child, startedAt, bridgeStartedAt, log }))
+  const temp = `${path}.${process.pid}.tmp`
+  try {
+    writeFileSync(temp, laneLockText({ ...holder, child, startedAt, bridgeStartedAt, log }))
+    renameSync(temp, path)
+  } finally {
+    rmSync(temp, { force: true })
+  }
   return true
 }
 
