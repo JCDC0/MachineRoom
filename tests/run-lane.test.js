@@ -1266,7 +1266,7 @@ describe('formatOutcomes', () => {
 
     expect(formatOutcomes(rows)).toEqual([
       'hermes  deepseek/x  runs 5, merged 4 (0 not graded), rejected 1, pending 0, merge rate 80%, fixes 0.5, $0.06 a merge, repair runs 2, review wait 30 min',
-      'opencode  model unknown  runs 1, merged 0 (0 not graded), rejected 1, pending 0, merge rate 0%, fixes -, not reported, repair runs 0, review wait ?',
+      'opencode  model unknown  runs 1, merged 0 (0 not graded), rejected 1, pending 0, merge rate 0%, fixes -, no merge yet, repair runs 0, review wait ?',
     ])
   })
 

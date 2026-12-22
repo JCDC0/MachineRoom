@@ -2,6 +2,7 @@ import { harnessByAdapter } from '../../harnesses/index.js'
 import { briefFileList } from '../../briefs/briefs.js'
 import { overlappingLanes } from '../../briefs/plan.js'
 import { checkCommandLines, maskProfilePaths } from '../../briefs/run.js'
+import { formatTime } from '../inspector.js'
 
 export function resultWord(record) {
   if (record?.killed) return 'stopped'
@@ -57,7 +58,7 @@ export function recordLine(record) {
   const result = resultWord(record)
   const cost = formatCost(record.costUsd)
   const minutes = Number.isFinite(record.minutes) ? `${record.minutes} min` : '0 min'
-  const start = record.startedAt || 'time unknown'
+  const start = record.startedAt ? formatTime(record.startedAt, record.startedAt) : 'time unknown'
   const parts = [`${lane} | ${briefs} | ${result} | ${cost} | ${minutes} | ${start}`]
   const queueStatus = singleLine(record.queueStatus)
   if (queueStatus !== '') parts.push(queueStatus)

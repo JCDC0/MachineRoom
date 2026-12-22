@@ -1837,9 +1837,15 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     }
   }
 
+  function formatLocalTime(value) {
+    const date = new Date(value)
+    if (!Number.isFinite(date.getTime())) return String(value ?? '')
+    return date.toLocaleString('en-GB')
+  }
+
   function notifyHeadStop(item, lane, stoppedAt) {
     const taskLabel = stopTaskLabel(item)
-    notifyLaneHead(lane, `The owner stopped ${lane}'s run on ${taskLabel} at ${stoppedAt}.`)
+    notifyLaneHead(lane, `The owner stopped ${lane}'s run on ${taskLabel} at ${formatLocalTime(stoppedAt)}.`)
   }
 
   const notedFailovers = new Set()
@@ -2632,8 +2638,24 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       const records = await roomRecords(readAllRunRecords(recordsPath()))
       const thisRepo = await isThisRepo()
       const subjects = thisRepo ? (await readMainSubjects()).map(({ subject }) => subject) : []
+      const openRuns = currentOpenRuns().map((open) => {
+        if (typeof open?.task === 'string' && open.task.trim() !== '') return open
+        const live = [...running.values()].find(
+          (item) =>
+            item.entry.lane === open.lane &&
+            (matchesLockStart(item.entry.startedAt, open.startedAt) ||
+              matchesLockStart(item.entry.startedAt, open.attemptStartedAt))
+        )
+        const task =
+          typeof live?.task === 'string' && live.task.trim() !== ''
+            ? live.task
+            : typeof live?.firstTask === 'string'
+              ? live.firstTask
+              : ''
+        return task.trim() !== '' ? { ...open, task } : open
+      })
       const { issues } = laneTaskState({
-        openRuns: currentOpenRuns(),
+        openRuns,
         agents: laneAgentList(lanesSource),
         records: recentLaneRecords(records),
         recoveryRecords: records,
@@ -2715,18 +2737,9 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         sendJson(req, res, 400, { error: CONVERSATION_LOG_OUTSIDE_PROBLEM })
         return true
       }
-      if (logPath === '') {
-        sendJson(req, res, 404, { error: CONVERSATION_LOG_MISSING_PROBLEM })
-        return true
-      }
-      const log = readLogTail(logPath)
-      if (log === null) {
-        sendJson(req, res, 404, { error: CONVERSATION_LOG_MISSING_PROBLEM })
-        return true
-      }
       let harness = ''
       try {
-        const startLanes = readStartLanes({ lanesFile: laneFile, runsFolder: recordsDir() })
+        const startLanes = readStartLanes({ lanesFile: laneFile, runsFolder: folder })
         if (startLanes && Object.hasOwn(startLanes, lane) && startLanes[lane] && typeof startLanes[lane] === 'object') {
           harness = typeof startLanes[lane].cli?.harness === 'string' ? startLanes[lane].cli.harness : ''
         }
@@ -2741,6 +2754,22 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         }
       }
       const started = liveRun ? liveRun.attemptStartedAt || liveRun.startedAt : record.startedAt
+      const log = logPath === '' ? null : readLogTail(logPath)
+      if (log === null) {
+        const note = !liveRun && typeof record?.note === 'string' ? maskProfilePaths(maskKeys(record.note).text).trim() : ''
+        if (note !== '') {
+          sendJson(req, res, 200, {
+            lane,
+            startedAt: started,
+            harness,
+            running: isRunning,
+            entries: [{ role: 'result', text: note, tool: null, at: started }],
+          })
+          return true
+        }
+        sendJson(req, res, 404, { error: CONVERSATION_LOG_MISSING_PROBLEM })
+        return true
+      }
       const prompt = liveRun ? '' : conversationPrompt(record, readText('TASKS.md'))
       const entries = conversationFromLog(harness, log.text, prompt)
       if (entries.length > 0 && entries[0].role === 'prompt') entries[0] = { ...entries[0], at: started }
@@ -2761,7 +2790,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       }
       const records = readAllRunRecords(recordsPath())
       const outcomes = readOutcomeRecords(outcomesPath())
-      const subjects = await readMainSubjects()
+      const subjects = (await isThisRepo()) ? await readMainSubjects() : []
       sendJson(req, res, 200, { rows: outcomeTable(records, outcomes, subjects) })
       return true
     }

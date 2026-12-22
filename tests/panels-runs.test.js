@@ -2,6 +2,7 @@ import { act, createElement } from 'react'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatTime } from '../src/ui/inspector.js'
 import { createClient } from '../src/control/client.js'
 import { createMockClient } from '../src/control/mock.js'
 import DispatchPanel from '../src/ui/panels/DispatchPanel.jsx'
@@ -132,7 +133,7 @@ describe('recordLine', () => {
       log: 'C:\\private\\folder\\log.txt',
     }
     const line = recordLine(record)
-    expect(line).toBe('hermes | T7 | finished | cost unknown | 0 min | 2026-10-19T20:30:00.000Z')
+    expect(line).toBe(`hermes | T7 | finished | cost unknown | 0 min | ${formatTime(record.startedAt)}`)
     expect(line).not.toContain('C:\\private\\folder')
     expect(line).not.toContain('log.txt')
   })
@@ -149,7 +150,7 @@ describe('recordLine', () => {
       log: 'C:\\Users\\jc\\AppData\\log.txt',
     }
     const line = recordLine(record)
-    expect(line).toBe('opencode | T5 T7 | stopped | $0.0250 | 4 min | 2026-10-19T21:00:00.000Z')
+    expect(line).toBe(`opencode | T5 T7 | stopped | $0.0250 | 4 min | ${formatTime(record.startedAt)}`)
     expect(line).not.toContain('C:\\Users\\jc')
   })
 
@@ -163,7 +164,7 @@ describe('recordLine', () => {
       killed: false,
       costUsd: 0.001,
     }
-    expect(recordLine(record)).toBe('hermes | P7 | failed | $0.0010 | 1 min | 2026-10-19T21:30:00.000Z')
+    expect(recordLine(record)).toBe(`hermes | P7 | failed | $0.0010 | 1 min | ${formatTime(record.startedAt)}`)
   })
 
   it('handles missing or empty fields safely', () => {
@@ -183,7 +184,7 @@ describe('recordLine', () => {
       killed: false,
       costUsd: 0.01,
     })
-    expect(line).toBe('opencode | Fix the flaky lock. Please. | finished | $0.0100 | 2 min | 2026-10-19T22:00:00.000Z')
+    expect(line).toBe(`opencode | Fix the flaky lock. Please. | finished | $0.0100 | 2 min | ${formatTime('2026-10-19T22:00:00.000Z')}`)
     expect(line).not.toContain('Also add a regression test')
     expect(line).not.toMatch(/[\r\n]/)
   })
@@ -202,7 +203,7 @@ describe('recordLine', () => {
       note: 'the runner refused to start\nor could not start',
       costUsd: null,
     })
-    expect(refused).toContain('opencode | Fix the typo. | failed | cost unknown | 0 min | 2026-10-19T22:05:00.000Z')
+    expect(refused).toContain(`opencode | Fix the typo. | failed | cost unknown | 0 min | ${formatTime('2026-10-19T22:05:00.000Z')}`)
     expect(refused).toContain('the runner refused to start or could not start')
     expect(refused).not.toMatch(/[\r\n]/)
 
@@ -228,7 +229,7 @@ describe('recordLine', () => {
       note: 'leftovers were stopped',
       costUsd: 0.002,
     })
-    expect(succeeded).toBe('agy | P206 | finished | $0.0020 | 1 min | 2026-10-19T22:12:00.000Z')
+    expect(succeeded).toBe(`agy | P206 | finished | $0.0020 | 1 min | ${formatTime('2026-10-19T22:12:00.000Z')}`)
   })
 
   it('shows queueStatus and tests status when present', () => {

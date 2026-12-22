@@ -6,6 +6,7 @@ import Hud from '../src/ui/Hud.jsx'
 import { createClient } from '../src/control/client.js'
 import { conversationFromLog } from '../src/model/conversation.js'
 import { LIVE_LOG_LIMIT, appendLiveLog } from '../src/model/log.js'
+import { formatTime } from '../src/ui/inspector.js'
 import LaneConversation, { trimSentMessages } from '../src/ui/LaneConversation.jsx'
 import {
   LANE_READ_GAP_MS,
@@ -416,7 +417,7 @@ describe('the lane conversation view', () => {
       const card = container.querySelector('.brief-confirm-card')
       expect(card).not.toBeNull()
       expect(card.textContent).toContain('Lane: OpenCode')
-      expect(card.textContent).toContain(`Started: ${STARTED}`)
+      expect(card.textContent).toContain(`Started: ${formatTime(STARTED)}`)
       expect(stopCalls).toEqual([])
 
       await click(root, buttonWithText(card, 'Stop'))

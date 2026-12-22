@@ -114,8 +114,22 @@ function branchOf(run) {
   return typeof run?.branch === 'string' ? run.branch.trim() : ''
 }
 
+function isOrchestratorTurn(run) {
+  const lane = run.lane.trim().toLowerCase()
+  if (lane === 'orchestrator' || lane.startsWith('sub-')) return true
+  const log = typeof run.log === 'string' ? run.log.replace(/\\/g, '/').split('/').pop() ?? '' : ''
+  return /^(?:orchestrator|sub-.+)-chat-\d{8}-\d{6}\.log$/i.test(log)
+}
+
 function usable(run) {
-  return Boolean(run) && typeof run === 'object' && !Array.isArray(run) && typeof run.lane === 'string' && run.lane.trim() !== ''
+  return (
+    Boolean(run) &&
+    typeof run === 'object' &&
+    !Array.isArray(run) &&
+    typeof run.lane === 'string' &&
+    run.lane.trim() !== '' &&
+    !isOrchestratorTurn(run)
+  )
 }
 
 export function outcomeTable(runs, outcomes, subjects = []) {

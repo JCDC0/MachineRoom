@@ -92,7 +92,7 @@ export function outcomeRowText(row) {
   return {
     lane,
     model,
-    cost: outcomeCost(item.costPerMerge),
+    cost: outcomeCost(item.costPerMerge, merged),
     summary: summaryParts.join(', '),
     details: `fixes ${outcomeFixes(item.averageFixes)}, repair runs ${outcomeRepairs(item.repairRuns)}, review wait ${outcomeWait(item.reviewWaitMinutes)}`,
   }

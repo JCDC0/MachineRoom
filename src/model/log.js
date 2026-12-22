@@ -2,8 +2,16 @@ import { shorten } from './parsers/common.js'
 
 const LIMIT = 50
 const TEXT_LIMIT = 140
+const RUN_ID_STAMP = /-\d{8}-\d{6}$/
 export const LIVE_LOG_LIMIT = 200
 export const LABEL_LIMIT = 2000
+
+export function runStartText(runId) {
+  const full = String(runId ?? '')
+  const body = full.startsWith('run-') && full.length > 4 ? full.slice(4) : full
+  const label = RUN_ID_STAMP.test(body) ? body : body.slice(0, 8)
+  return `run ${label} started`
+}
 
 export function appendLiveLog(previous, added, limit = LIVE_LOG_LIMIT) {
   if (added.length === 0) return previous
@@ -21,7 +29,7 @@ export function createLogger(agents) {
       case 'run.queued':
         return { agent, text: 'queued', tone: 'dim' }
       case 'run.start':
-        return { agent, text: `run ${String(activity.runId).slice(0, 4)} started`, tone: 'dim' }
+        return { agent, text: runStartText(activity.runId), tone: 'dim' }
       case 'tool.start':
         labels.set(call, activity.label)
         if (labels.size > LABEL_LIMIT) labels.delete(labels.keys().next().value)

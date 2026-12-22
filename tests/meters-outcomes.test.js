@@ -122,8 +122,8 @@ describe('outcomeRowText', () => {
     })
   })
 
-  it('reports not reported when cost is missing and formats a zero cost', () => {
-    expect(outcomeRowText({ lane: 'agy', model: 'flash', runs: 1, merged: 0, rejected: 1, mergeRate: 0, costPerMerge: null }).cost).toBe('not reported')
+  it('reports no merge yet with zero merges, not reported when cost is missing and formats a zero cost', () => {
+    expect(outcomeRowText({ lane: 'agy', model: 'flash', runs: 1, merged: 0, rejected: 1, mergeRate: 0, costPerMerge: null }).cost).toBe('no merge yet')
     expect(outcomeRowText({ lane: 'agy', model: 'flash', runs: 1, merged: 1, rejected: 0, mergeRate: 1, costPerMerge: NaN }).cost).toBe('not reported')
     expect(outcomeRowText({ lane: 'agy', model: 'flash', runs: 1, merged: 1, rejected: 0, mergeRate: 1, costPerMerge: 0 }).cost).toBe('$0.00 a merge')
   })
@@ -146,7 +146,7 @@ describe('outcomeRowText', () => {
     expect(outcomeRowText(row)).toEqual({
       lane: 'hermes',
       model: 'deepseek',
-      cost: 'not reported',
+      cost: 'no merge yet',
       summary: '1 run, 0 of 0 merged (-), 1 pending',
       details: 'fixes -, repair runs 0, review wait ?',
     })
@@ -175,7 +175,7 @@ describe('outcomeRowText', () => {
     expect(outcomeRowText(null)).toEqual({
       lane: 'Lane',
       model: 'model unknown',
-      cost: 'not reported',
+      cost: 'no merge yet',
       summary: '0 runs, 0 of 0 merged (-)',
       details: 'fixes -, repair runs ?, review wait ?',
     })
@@ -223,7 +223,7 @@ describe('MetersPanel Lane results', () => {
       expect(text).toContain('$0.18 a merge')
       expect(text).toContain('agy · Gemini 3.8 Flash (High)')
       expect(text).toContain('1 run, 0 of 1 merged (0%)')
-      expect(text).toContain('not reported')
+      expect(text).toContain('no merge yet')
       expect(wrapped.counts().outcomes).toBe(1)
     })
   })
