@@ -648,7 +648,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(gitIn(rig.project, ['branch', '--show-current'])).toBe('work-on-backup')
   })
 
-  it.each([true, false])('records a refused primary without interrupted note or backup branch when no primary record exists (meta branch %s)', async (hasMetaBranch) => {
+  it('records a refused primary on its own branch without the interrupted note when it has no record yet', async () => {
     const backupName = 'backup-project-20261206-120100'
     let rig
     let backupMeta = null
@@ -682,11 +682,6 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
         return child
       },
     })
-    if (hasMetaBranch) {
-      const metaPath = join(rig.runs, `${rig.run.first.name}.meta.json`)
-      const meta = JSON.parse(readFileSync(metaPath, 'utf8'))
-      writeFileSync(metaPath, JSON.stringify({ ...meta, branch: 'work' }))
-    }
     writeUnclaimedBackup()
 
     const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
@@ -703,8 +698,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     const backupRecords = records.filter((record) => record.lane === 'backup')
     expect(primaryRecords).toHaveLength(1)
     expect(primaryRecords[0].note).toBe('stopped after it moved to its backup lane backup')
-    expect(primaryRecords[0].branch).toBe(hasMetaBranch ? 'work' : '')
-    expect(primaryRecords[0].branch).not.toBe('work-on-backup')
+    expect(primaryRecords[0].branch).toBe('work')
     expect(backupRecords).toHaveLength(1)
     expect(backupRecords[0]).toMatchObject({
       ...backupMeta, log: backupLog, killed: true, exitCode: 1, note: 'stopped by the owner',

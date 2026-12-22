@@ -1407,18 +1407,9 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     const entry = readLaneEntry(item.entry.lane)
     if (!laneModel && entry?.cli?.model) laneModel = entry.cli.model
     const workFolder = meta?.project || item.project || entry?.worktree || ''
-    const metaBranch = typeof meta?.branch === 'string' ? meta.branch.trim() : ''
+    const liveBranch = workFolder && item.logPath ? gitReadSync(workFolder, ['branch', '--show-current']) : null
     const backupSuffix = handedOffTo ? `-on-${handedOffTo}` : ''
-    const liveBranch = handedOffTo && metaBranch && !metaBranch.endsWith(backupSuffix)
-      ? null
-      : workFolder && item.logPath ? gitReadSync(workFolder, ['branch', '--show-current']) : null
-    const branch = handedOffTo
-      ? (metaBranch && !metaBranch.endsWith(backupSuffix)
-        ? metaBranch
-        : liveBranch && !liveBranch.endsWith(backupSuffix)
-          ? liveBranch
-          : null)
-      : liveBranch
+    const branch = backupSuffix && liveBranch?.endsWith(backupSuffix) ? liveBranch.slice(0, -backupSuffix.length) : liveBranch
     let taskText = item.task || item.firstTask
     if (meta?.queue) {
       queueInfo = {
