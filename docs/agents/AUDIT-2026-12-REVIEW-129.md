@@ -41,7 +41,7 @@ Read-only review of `git diff 141e116d 3722d2ab -- src server scripts`: P1034 (`
    Fix: do not fall back to `knownPrimary` when `current.pid` exists for a different attempt, compare the primary runner's recorded creation time (or confirm the backup lock is no longer alive), and avoid accepting arbitrarily newer `from.startedAt` values on a stale snapshot.
 
 4. **Low: Removing a tree file beside an untracked file and then pruning the untracked file leaves the emptied folder orphaned in `state.dirs`.**
-   Status: being fixed by P1044.
+   Status: fixed by P1044.
    `src/live/livePlayer.js:23-30`, `src/live/livePlayer.js:59-71`, `src/model/state.js:193-207`, `src/model/state.js:244-251`.
    Concrete failing sequence:
    1. Agent touches `a/sub/temp.js` (untracked). `state.dirs` gains `'a'` and `'a/sub'`, and `state.untrackedDirs` has `'a' => 1` and `'a/sub' => 1`.
@@ -52,7 +52,7 @@ Read-only review of `git diff 141e116d 3722d2ab -- src server scripts`: P1034 (`
    Fix: track non-tree folders or, when `pruneDirs` keeps a folder solely because untracked files remain under it, either re-insert that folder into `state.untrackedDirs` with the count of untracked files under it or run a dir cleanup for those folders when `dropUntrackedDirs` removes their last untracked descendant.
 
 5. **Low: `untrackedPruneBlocked` stays `true` after `tool.start` replaces an open call ID or after `livePlayer` shrinks `untrackedFiles`, skipping pruning until an end event or `CALL_LIMIT` eviction.**
-   Status: being fixed by P1044.
+   Status: fixed by P1044.
    `src/model/state.js:232`, `src/model/state.js:252`, `src/model/state.js:428-437`, `src/live/livePlayer.js:25`, `src/live/livePlayer.js:48-56`, `src/live/livePlayer.js:77`.
    Concrete failing sequences:
    1. Call `'c1'` holds 2,001 untracked files, so `pruneUntracked` sets `state.untrackedPruneBlocked = true` (`src/model/state.js:232`). A later `tool.start` reuses `id: 'c1'` with one touch (`src/model/state.js:428-429`), dropping the 2,000 old held files. `work.openCalls.size` is 1 (not `> CALL_LIMIT`), so `untrackedPruneBlocked` stays `true` and `ensureFile` (`src/model/state.js:252`) skips pruning even though 2,001 files are now unheld.
