@@ -174,9 +174,43 @@ export default function Hud({
   const [menuOpen, setMenuOpen] = useState(false)
   const [sessionsOpen, setSessionsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  useEffect(() => client?.ownerSession?.subscribe(() => {
-    if (client.ownerSession.ownerRequired()) setSettingsOpen(true)
-  }), [client])
+  useEffect(() => {
+    const session = client?.ownerSession
+    if (!session || typeof session.subscribe !== 'function') return undefined
+    let active = true
+    let pending = false
+    const shouldOpen = () => active && session.ownerRequired?.() === true && session.unlocked?.() !== true
+    const unsubscribe = session.subscribe(() => {
+      if (!shouldOpen() || pending) return
+      if (typeof client.ownerStatus !== 'function') {
+        setSettingsOpen(true)
+        return
+      }
+      pending = true
+      let read
+      try {
+        read = Promise.resolve(client.ownerStatus())
+      } catch {
+        pending = false
+        if (shouldOpen()) setSettingsOpen(true)
+        return
+      }
+      read.then(
+        (status) => {
+          pending = false
+          if (shouldOpen() && status?.pairing === true) setSettingsOpen(true)
+        },
+        () => {
+          pending = false
+          if (shouldOpen()) setSettingsOpen(true)
+        },
+      )
+    })
+    return () => {
+      active = false
+      unsubscribe?.()
+    }
+  }, [client])
   const [settingsDirectApi, setSettingsDirectApi] = useState(false)
   const clearSettingsDirectApi = useCallback(() => setSettingsDirectApi(false), [])
   const [controlOpen, setControlOpen] = useState(() => Boolean(controlTarget?.nonce != null))
