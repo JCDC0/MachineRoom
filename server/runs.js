@@ -2179,7 +2179,7 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
     const detail = [stopResult.error, stopResult.output].filter(Boolean).join('\n')
     if (!detail || /is running a different run now/i.test(detail)) return false
     if (stopResult.error === 'Stopping that run took too long.') return true
-    return /could not see the .+ run in the process list|could not verify |process list|ETIMEDOUT|timed out/i.test(detail)
+    return /could not see the .+ run in the process list|could not verify |could not stop:|process list|ETIMEDOUT|timed out/i.test(detail)
   }
 
   function waitInterruptBackoff(item, delayMs) {

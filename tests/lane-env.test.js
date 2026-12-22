@@ -74,6 +74,20 @@ describe('childEnvironment', () => {
     expect(child).toEqual({ SystemRoot: 'C:\\Windows', ComSpec: 'C:\\Windows\\cmd.exe', pathext: '.EXE', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' })
   })
 
+  it('passes npm_config_update_notifier without passing npm auth tokens', () => {
+    const npmAuthName = ['npm', 'config', '', 'authToken'].join('_')
+    const npmTokenName = ['NPM', 'TOKEN'].join('_')
+    const child = childEnvironment({
+      PATH: '/usr/bin',
+      npm_config_update_notifier: 'false',
+      [npmAuthName]: 'fake-auth-value',
+      [npmTokenName]: 'fake-token-value',
+    }, '/work', { harness: 'opencode' })
+    expect(child.npm_config_update_notifier).toBe('false')
+    expect(child).not.toHaveProperty(npmAuthName)
+    expect(child).not.toHaveProperty(npmTokenName)
+  })
+
   it('gives the MachineRoom harness its own key names only', () => {
     const child = childEnvironment(PARENT, 'C:\\work', { harness: 'machineroom' })
     expect(child.OPENROUTER_API_KEY).toBe(PARENT.OPENROUTER_API_KEY)

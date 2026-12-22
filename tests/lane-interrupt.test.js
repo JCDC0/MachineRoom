@@ -1,7 +1,7 @@
 import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -13,8 +13,9 @@ import { chatFileFor } from '../server/orchestrator.js'
 import { gitPath } from '../server/programPath.js'
 import { KILL_TIMEOUT_MS, LIST_TIMEOUT_MS } from '../server/processTree.js'
 import { clearRunsCache, createRunsApi } from '../server/runs.js'
-import { processAlive } from '../scripts/lane-lock.mjs'
+import { processAlive, writeRunLock } from '../scripts/lane-lock.mjs'
 import { startLane, stopLane } from '../scripts/run-lane.mjs'
+import { KEY_MASK, maskKeys } from '../src/briefs/audit.js'
 import { branchFor } from '../src/briefs/briefs.js'
 import { parseQueueArgs } from '../src/briefs/queue.js'
 import { INTERRUPT_PARAGRAPH, parseRunArgs } from '../src/briefs/run.js'
@@ -25,6 +26,7 @@ import { slowMs } from './helpers/timeout.js'
 const fsHooks = vi.hoisted(() => ({
   onReadRunsFile: null,
   onReadLock: null,
+  onWriteLock: null,
   hideOpenRuns: false,
   rolloutFile: null,
   onOpenRuns: null,
@@ -56,6 +58,12 @@ vi.mock('node:fs', async (importOriginal) => {
         fsHooks.onReadRunsFile(args[0], actual.appendFileSync)
       }
       return result
+    },
+    writeFileSync: (...args) => {
+      if (typeof fsHooks.onWriteLock === 'function' && typeof args[0] === 'string' && args[0].includes('opencode.lock')) {
+        fsHooks.onWriteLock(args[0], args[1], actual.readFileSync)
+      }
+      return actual.writeFileSync(...args)
     },
   }
 })
@@ -105,6 +113,7 @@ const cleanups = []
 afterEach(async () => {
   fsHooks.onReadRunsFile = null
   fsHooks.onReadLock = null
+  fsHooks.onWriteLock = null
   fsHooks.hideOpenRuns = false
   fsHooks.rolloutFile = null
   fsHooks.onOpenRuns = null
@@ -201,6 +210,86 @@ function interruptFiles(runs) {
 
 function runNameOf(record) {
   return typeof record?.log === 'string' && record.log !== '' ? basename(record.log).replace(/\.log$/i, '') : ''
+}
+
+async function interruptTimeoutDetails({ rig, replyIds = [], tickets = [] }) {
+  const mask = (text) => {
+    let out = maskKeys(String(text ?? '')).text
+    for (const ticket of tickets) {
+      if (ticket) out = out.split(ticket).join(KEY_MASK)
+    }
+    return out
+  }
+  const locks = {}
+  if (existsSync(rig.runs)) {
+    for (const name of readdirSync(rig.runs).filter((entry) => entry.endsWith('.lock')).sort()) {
+      try {
+        locks[name] = mask(readFileSync(join(rig.runs, name), 'utf8'))
+      } catch (error) {
+        locks[name] = `unreadable: ${error?.code ?? String(error)}`
+      }
+    }
+  }
+  const recordsPath = join(rig.runs, 'runs.jsonl')
+  const records = existsSync(recordsPath)
+    ? mask(readFileSync(recordsPath, 'utf8'))
+    : '(missing)'
+  let runningList = '(unreadable)'
+  try {
+    const res = await getJson(`${rig.url}/api/control/runs`)
+    runningList = mask(JSON.stringify(res.body?.running ?? res.body))
+  } catch (error) {
+    runningList = `error: ${mask(error?.message ?? error)}`
+  }
+  const replies = []
+  let headers = {}
+  try {
+    headers = await ownerHeadersFor(rig.url)
+  } catch {}
+  for (const id of replyIds) {
+    if (!id) continue
+    try {
+      const res = await getJson(`${rig.url}/api/orchestrator/messages/status?id=${encodeURIComponent(id)}`, { headers })
+      replies.push({ id, status: res.status, body: JSON.parse(mask(JSON.stringify(res.body))) })
+    } catch (error) {
+      replies.push({ id, error: mask(error?.message ?? error) })
+    }
+  }
+  let newestLog = '(none)'
+  if (existsSync(rig.runs)) {
+    const logs = readdirSync(rig.runs)
+      .filter((entry) => entry.endsWith('.log'))
+      .map((entry) => {
+        const path = join(rig.runs, entry)
+        try {
+          return { entry, path, mtimeMs: statSync(path).mtimeMs }
+        } catch {
+          return null
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    if (logs.length > 0) {
+      const rawLines = readFileSync(logs[0].path, 'utf8').split(/\r?\n/)
+      newestLog = `${logs[0].entry}\n${mask(rawLines.slice(-20).join('\n'))}`
+    }
+  }
+  return [
+    `locks: ${JSON.stringify(locks)}`,
+    `records:\n${records}`,
+    `running: ${runningList}`,
+    `replies: ${JSON.stringify(replies)}`,
+    `newest log:\n${newestLog}`,
+  ].join('\n')
+}
+
+async function waitOrDiagnose(check, options, diagOptions) {
+  try {
+    return await waitFor(check, options)
+  } catch (error) {
+    const details = await interruptTimeoutDetails(diagOptions())
+    throw new Error(`${error?.message ?? error}\n${details}`, { cause: error })
+  }
 }
 
 function tokenPost(url, path, body, token) {
@@ -1657,7 +1746,7 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       "const prompt = args[args.length - 1] ?? ''",
       "const prior = existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split(/\\r?\\n/).filter(Boolean).filter((l) => JSON.parse(l).callNumber).length : 0",
       "const callNumber = prior + 1",
-      "appendFileSync(callsFile, JSON.stringify({ callNumber, pid: process.pid, prompt, cwd: process.cwd() }) + '\\n')",
+      "appendFileSync(callsFile, JSON.stringify({ callNumber, pid: process.pid, ticket: process.env.MACHINEROOM_LANE_TICKET ?? '', prompt, cwd: process.cwd() }) + '\\n')",
       "async function run() {",
       "  const ticket = process.env.MACHINEROOM_LANE_TICKET ?? ''",
       "  const bridge = process.env.MACHINEROOM_BRIDGE ?? ''",
@@ -1694,11 +1783,18 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     })
     expect(started.status).toBe(202)
 
+    const replyIds = []
+    const diag = () => ({
+      rig,
+      replyIds,
+      tickets: readLines(callsFile).map((line) => line.ticket).filter(Boolean),
+    })
+
     for (let step = 1; step <= 3; step += 1) {
-      await waitFor(() => readLines(callsFile).find((line) => line.callNumber === step), {
+      await waitOrDiagnose(() => readLines(callsFile).find((line) => line.callNumber === step), {
         timeoutMs: CLI_WAIT_MS,
         what: `CLI invocation ${step}`,
-      })
+      }, diag)
       const sent = await tokenPost(
         rig.url,
         '/api/orchestrator/messages',
@@ -1706,10 +1802,11 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
         rig.token('orchestrator')
       )
       expect(sent.status).toBe(202)
-      await waitFor(() => readLines(callsFile).find((line) => line.callNumber === step + 1), {
+      replyIds.push(sent.body.id)
+      await waitOrDiagnose(() => readLines(callsFile).find((line) => line.callNumber === step + 1), {
         timeoutMs: THREE_CONTINUATION_WAIT_MS,
         what: `continuation CLI invocation ${step + 1}`,
-      })
+      }, diag)
     }
 
     const call4 = readLines(callsFile).find((line) => line.callNumber === 4)
@@ -1722,16 +1819,18 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       rig.token('orchestrator')
     )
     expect(fourth.status).toBe(202)
+    replyIds.push(fourth.body.id)
 
-    const fourthSeen = await waitFor(() => readLines(callsFile).find((line) => Array.isArray(line.fourthSaw)), {
+    const fourthSeen = await waitOrDiagnose(() => readLines(callsFile).find((line) => Array.isArray(line.fourthSaw)), {
       timeoutMs: CLI_WAIT_MS,
       what: 'fourth run to read fourth message from inbox',
-    })
+    }, diag)
     expect(fourthSeen.fourthSaw).toContain('Message 4 waits.')
 
-    await waitFor(
+    await waitOrDiagnose(
       async () => (await getJson(`${rig.url}/api/control/runs`)).body.running.length === 0,
-      { timeoutMs: FOURTH_FINISH_WAIT_MS, what: 'fourth run to finish' }
+      { timeoutMs: FOURTH_FINISH_WAIT_MS, what: 'fourth run to finish' },
+      diag
     )
 
     const calls = readLines(callsFile).filter((line) => line.callNumber)
@@ -2536,42 +2635,53 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       },
     })
 
+    const replyIds = []
+    const diag = () => ({
+      rig,
+      replyIds,
+      tickets: [
+        readCall('opencode', 1)?.ticket,
+        readCall('opencode', 2)?.ticket,
+        readCall('opencode', 3)?.ticket,
+        readCall('helper', 1)?.ticket,
+      ].filter(Boolean),
+    })
+
     try {
       expect((await pagePost(rig.url, '/api/control/runs', { lane: 'opencode', task: 'Main task.', worktree: true, confirmed: true })).status).toBe(202)
-      await waitFor(() => activeCall('opencode', 1), {
+      await waitOrDiagnose(() => activeCall('opencode', 1), {
         timeoutMs: CLI_WAIT_MS,
         what: 'the runner to register opencode call 1',
-      })
+      }, diag)
       expect((await pagePost(rig.url, '/api/control/runs', { lane: 'helper', task: 'Helper task.', worktree: true, confirmed: true })).status).toBe(202)
-      const helperCall = await waitFor(() => activeCall('helper', 1), {
+      const helperCall = await waitOrDiagnose(() => activeCall('helper', 1), {
         timeoutMs: CLI_WAIT_MS,
         what: 'the runner to register helper call 1',
-      })
+      }, diag)
 
-      expect(
-        (
-          await tokenPost(
-            rig.url,
-            '/api/orchestrator/messages',
-            { to: 'lane:opencode', text: 'First from orchestrator.' },
-            rig.token('orchestrator')
-          )
-        ).status
-      ).toBe(202)
+      const fromOrchestrator = await tokenPost(
+        rig.url,
+        '/api/orchestrator/messages',
+        { to: 'lane:opencode', text: 'First from orchestrator.' },
+        rig.token('orchestrator')
+      )
+      expect(fromOrchestrator.status).toBe(202)
+      replyIds.push(fromOrchestrator.body.id)
 
-      await waitFor(() => activeCall('opencode', 2), {
+      await waitOrDiagnose(() => activeCall('opencode', 2), {
         timeoutMs: CONTINUATION_WAIT_MS,
         what: 'the runner to register opencode call 2',
-      })
+      }, diag)
 
-      const firstRecordRaw = await waitFor(
+      const firstRecordRaw = await waitOrDiagnose(
         () => {
           const runsPath = join(rig.runs, 'runs.jsonl')
           if (!existsSync(runsPath)) return null
           const lines = readFileSync(runsPath, 'utf8').split(/\r?\n/).filter(Boolean)
           return lines.find((line) => JSON.parse(line).lane === 'opencode') ?? null
         },
-        { timeoutMs: CLI_WAIT_MS, what: 'first opencode record in runs.jsonl' }
+        { timeoutMs: CLI_WAIT_MS, what: 'first opencode record in runs.jsonl' },
+        diag
       )
       expect(Object.hasOwn(JSON.parse(firstRecordRaw), 'interruptedBy')).toBe(false)
 
@@ -2581,16 +2691,18 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
         body: JSON.stringify({ to: 'lane:opencode', text: 'Second from helper.' }),
       })
       expect(fromHelper.status).toBe(202)
+      replyIds.push(fromHelper.body.id)
 
-      await waitFor(() => readCall('opencode', 3), {
+      await waitOrDiagnose(() => readCall('opencode', 3), {
         timeoutMs: CONTINUATION_WAIT_MS,
         what: 'opencode call 3',
-      })
+      }, diag)
 
       writeFileSync(releaseFile, 'go\n')
-      await waitFor(
+      await waitOrDiagnose(
         async () => (await getJson(`${rig.url}/api/control/runs`)).body.running.length === 0,
-        { timeoutMs: CLI_WAIT_MS, what: 'all runs to finish' }
+        { timeoutMs: CLI_WAIT_MS, what: 'all runs to finish' },
+        diag
       )
 
       const rawLines = readFileSync(join(rig.runs, 'runs.jsonl'), 'utf8').split(/\r?\n/).filter(Boolean)
@@ -2707,5 +2819,223 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
       async () => (await getJson(`${url}/api/control/runs`)).body.running.length === 0,
       { timeoutMs: CLI_WAIT_MS, what: 'native runner to finish' }
     )
+  })
+
+  it('writes the run lock atomically so readers never see a torn file', () => {
+    const folder = tempDir('mr-lock-atomic-')
+    const lockPath = join(folder, 'opencode.lock')
+    const startedAt = new Date().toISOString()
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt, log: 'first.log' }) + '\n')
+    const writes = []
+    fsHooks.onWriteLock = (path, _data, rawRead) => {
+      writes.push({ path, liveText: rawRead(lockPath, 'utf8') })
+    }
+    const ok = writeRunLock(lockPath, { child: 12345, startedAt, log: 'second.log' })
+    expect(ok).toBe(true)
+    expect(writes).toHaveLength(1)
+    expect(writes[0].path).not.toBe(lockPath)
+    expect(JSON.parse(writes[0].liveText)).toMatchObject({ pid: process.pid, log: 'first.log' })
+    expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toMatchObject({ pid: process.pid, child: 12345, log: 'second.log' })
+    expect(readdirSync(folder)).toEqual(['opencode.lock'])
+  })
+
+  it.each([['once', 1], ['every time', Infinity]])('still writes the run lock when Windows refuses the replacement %s', (_name, refusals) => {
+    const folder = tempDir('mr-lock-refused-')
+    const lockPath = join(folder, 'opencode.lock')
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, log: 'first.log' }) + '\n')
+    let calls = 0
+    const rename = (from, to) => {
+      calls += 1
+      if (calls <= refusals) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+      renameSync(from, to)
+    }
+    expect(writeRunLock(lockPath, { child: 12345, log: 'second.log' }, { rename })).toBe(true)
+    expect(calls).toBe(refusals === 1 ? 2 : 20)
+    expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toMatchObject({ pid: process.pid, child: 12345, log: 'second.log' })
+    expect(readdirSync(folder)).toEqual(['opencode.lock'])
+  })
+
+  it('retries an interrupt stop that fails once with could not stop while the run stays alive', async () => {
+    const killed = []
+    const rig = await makeRetryRig({
+      stopOptions: ({ attempt, run }) => ({
+        platform: 'linux',
+        alive: () => true,
+        list: () => [{ pid: run.pid, ppid: 0 }],
+        kill: () => {
+          if (attempt === 1) return false
+          killed.push(run.first.name)
+          run.child.emit('close', null)
+          return true
+        },
+      }),
+    })
+    const sent = await pagePost(rig.url, '/api/orchestrator/messages', {
+      to: 'lane:opencode', text: 'Retry after transient kill failure.', startedAt: rig.run.startedAt,
+    })
+    expect(sent.status).toBe(202)
+    const continuation = await waitFor(() => rig.launches[1], { what: 'the continuation after transient could not stop' })
+    expect(rig.stopCount()).toBe(2)
+    expect(killed).toEqual([rig.run.first.name])
+    expect(continuation.args[continuation.args.indexOf('--continue-from') + 1]).toBe(rig.run.first.name)
+  })
+
+  it('does not continue when stopLane kills the runner after the harness could not be stopped', async () => {
+    const dir = tempDir('mr-interrupt-child-stuck-')
+    const project = join(dir, 'project')
+    const runs = join(dir, 'runs')
+    mkdirSync(runs, { recursive: true })
+    makeRepo(project)
+    const harnessPid = 200001
+    let runChild
+    let stopCount = 0
+    let stopOutput = ''
+    let stopCode = null
+    fsHooks.spawnRunner = (args) => {
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), pid: 0 })
+      if (args[0] !== '--stop') {
+        runChild = child
+        const startedAt = args[args.indexOf('--started-at') + 1]
+        const logPath = join(runs, 'opencode-project-stuck.log')
+        writeFileSync(join(runs, 'opencode-project-stuck.meta.json'), JSON.stringify({ lane: 'opencode', project, startedAt }))
+        writeFileSync(logPath, '')
+        writeFileSync(join(runs, 'opencode.lock'), JSON.stringify({ pid: 100001, child: harnessPid, projectRun: true, startedAt, log: basename(logPath) }))
+        return child
+      }
+      queueMicrotask(() => {
+        stopCount += 1
+        const prior = process.env.MACHINEROOM_RUNS
+        process.env.MACHINEROOM_RUNS = runs
+        const lines = []
+        const log = vi.spyOn(console, 'log').mockImplementation((line) => {
+          lines.push(String(line))
+          child.stdout.write(`${line}\n`)
+        })
+        try {
+          stopCode = stopLane('opencode', {
+            platform: 'linux',
+            startedAt: args[args.indexOf('--started-at') + 1],
+            list: () => [{ pid: harnessPid, ppid: 100001 }, { pid: 100001, ppid: 0 }],
+            alive: () => true,
+            kill: ({ pid }) => {
+              if (pid === harnessPid) return false
+              runChild.emit('close', null)
+              return true
+            },
+            report: true,
+          })
+          stopOutput = lines.join('\n')
+        } finally {
+          log.mockRestore()
+          if (prior === undefined) delete process.env.MACHINEROOM_RUNS
+          else process.env.MACHINEROOM_RUNS = prior
+        }
+        child.emit('close', stopCode)
+      })
+      return child
+    }
+    const api = createRunsApi({
+      projectRoot: project,
+      runsFolder: runs,
+      sendJson: () => {},
+      readJsonBody: async () => null,
+      resolveOwner: () => ({ ok: true }),
+    })
+    const entry = api.startRun('opencode', [], { project, task: 'Stuck harness.', worktree: true })
+    const held = api.laneTicketsFor('opencode')[0]
+    const inbox = [{ id: 'm1', from: 'lane:helper', text: 'Second.', status: 'queued' }]
+    held.inbox.push(...inbox)
+    const ok = await api.interruptLane({
+      lane: 'opencode',
+      held,
+      startedAt: entry.startedAt,
+      takeUnseen: () => held.inbox.filter((item) => item.status === 'queued'),
+      markSeen: (items) => { for (const item of items) item.status = 'prompted' },
+    })
+    expect(ok).toBe(false)
+    expect(stopCount).toBe(1)
+    expect(stopCode).toBe(1)
+    expect(stopOutput).toContain(`could not stop: ${harnessPid} (the harness)`)
+    expect(stopOutput).not.toContain('lane stop result:')
+    expect(api.isRunning('opencode')).toBe(false)
+    expect(interruptFiles(runs)).toEqual([])
+    expect(inbox[0].status).toBe('queued')
+  })
+
+  it('falls back to closing the child when stopRunningItem gets attempt null while the run stays alive', async () => {
+    const dir = tempDir('mr-interrupt-null-attempt-')
+    const project = join(dir, 'project')
+    const runs = join(dir, 'runs')
+    mkdirSync(runs, { recursive: true })
+    makeRepo(project)
+    let stopCount = 0
+    let launches = 0
+    fsHooks.spawnRunner = (args) => {
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), pid: 0 })
+      if (args[0] !== '--stop') {
+        launches += 1
+        const startedAt = args[args.indexOf('--started-at') + 1]
+        const logPath = join(runs, 'opencode-project-null.log')
+        writeFileSync(join(runs, 'opencode-project-null.meta.json'), JSON.stringify({ lane: 'opencode', project, startedAt }))
+        writeFileSync(logPath, '')
+        writeFileSync(join(runs, 'opencode.lock'), JSON.stringify({ pid: 100001, projectRun: true, startedAt, log: basename(logPath) }))
+        return child
+      }
+      queueMicrotask(() => {
+        stopCount += 1
+        child.stdout.write('lane stop result: null\n')
+        child.emit('close', 0)
+      })
+      return child
+    }
+    const api = createRunsApi({
+      projectRoot: project,
+      runsFolder: runs,
+      sendJson: () => {},
+      readJsonBody: async () => null,
+      resolveOwner: () => ({ ok: true }),
+    })
+    const entry = api.startRun('opencode', [], { project, task: 'Null attempt.', worktree: true })
+    const held = api.laneTicketsFor('opencode')[0]
+    held.inbox.push({ id: 'm1', from: 'lane:helper', text: 'Second.', status: 'queued' })
+    let reads = 0
+    fsHooks.onReadLock = (read) => {
+      reads += 1
+      return reads === 1 ? read() : ''
+    }
+    const ok = await api.interruptLane({
+      lane: 'opencode',
+      held,
+      startedAt: entry.startedAt,
+      takeUnseen: () => held.inbox.filter((item) => item.status === 'queued'),
+      markSeen: (items) => { for (const item of items) item.status = 'prompted' },
+    })
+    expect(ok).toBe(true)
+    expect(stopCount).toBe(1)
+    expect(launches).toBe(2)
+    expect(interruptFiles(runs)).toEqual(['opencode-project-null.interrupt.txt'])
+  })
+
+  it('masks the ticket and includes lock, records, running list, replies and newest log on timeout diagnostics', async () => {
+    const secretTicket = 'tok-secret-ticket-value-99'
+    const rig = await makeBridgeRig({ laneReplies: 'interrupt' })
+    writeFileSync(join(rig.runs, 'opencode.lock'), JSON.stringify({ pid: 42, ticket: secretTicket, log: 'newest.log' }))
+    writeFileSync(join(rig.runs, 'runs.jsonl'), JSON.stringify({ lane: 'opencode', note: `seen ${secretTicket}` }) + '\n')
+    writeFileSync(join(rig.runs, 'newest.log'), `line one\nline two ${secretTicket}\n`)
+    const details = await interruptTimeoutDetails({
+      rig,
+      replyIds: ['missing-reply'],
+      tickets: [secretTicket],
+    })
+    expect(details).toContain('locks:')
+    expect(details).toContain('opencode.lock')
+    expect(details).toContain('records:')
+    expect(details).toContain('running:')
+    expect(details).toContain('replies:')
+    expect(details).toContain('missing-reply')
+    expect(details).toContain('newest log:')
+    expect(details).toContain('newest.log')
+    expect(details).toContain(KEY_MASK)
+    expect(details).not.toContain(secretTicket)
   })
 })
