@@ -357,8 +357,8 @@ No findings from the four December 2026 deep audits remain open. Across reviews 
 
 ### Low
 
-3. **Review 104 L1 (Low):** Shutdown during `waitForItemClose` still writes a record, and retry overwrite before `holder.pid` kill reports first log (`server/runs.js:1903-1925`, `scripts/run-lane.mjs:476-489, 518-522`). `stopRunningItem` has no `if (stopped)` guard after `waitForItemClose`, and `stopLane` reports `checked` if a retry overwrites the lock right before `holder.pid` is killed.
-4. **Review 109 #3 (Low, Medium in review):** Continued backup's own failover leaves replies aimed at its ended attempt (`server/orchestrators.js:1077-1081`, `server/runs.js:2165-2177`). `takeOver` validates against `allLanes[held.lane]?.fallback` rather than the active lane, and `interruptLane` checks only `running.get(lane)` or `running.get(held.lane)`. Since P1026 C no longer starts (the 403 is a refusal), so the open part is that a continued backup does not fail over again.
+3. **Review 104 L1 (Low):** Retry overwrite before `holder.pid` kill reports first log (`scripts/run-lane.mjs:476-489, 518-522`). The shutdown half was fixed by P1031. `stopLane` still reports `checked` if a retry overwrites the lock right before `holder.pid` is killed.
+4. **Review 109 #3 (Low, Medium in review):** Continued backup's own failover leaves replies aimed at its ended attempt (`server/orchestrators.js:1077-1081`, `server/runs.js:2165-2177`). `takeOver` validates against `allLanes[held.lane]?.fallback` rather than the active lane, and `interruptLane` checks only `running.get(lane)` or `running.get(held.lane)`. Since P1026 C no longer starts (the 403 is a refusal), so the open part is that a continued backup does not fail over again. The owner chose on 2026-12-22 to keep this as a limit; do not build chained failover without a new decision.
 
 ## Not verified
 
