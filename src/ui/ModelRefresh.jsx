@@ -6,12 +6,16 @@ import {
   modelChoiceText,
 } from './modelRefresh.js'
 
+export const OWNER_LOCKED_TEXT = 'Unlock owner controls to see this.'
+export const OWNER_VIEW_ONLY_TEXT = 'Owner controls are off for this room. Start it from a terminal with machineroom and enter a pairing value.'
+
 export function useOwnerRead(client) {
   const [state, setState] = useState(() => ({
     client,
     pairing: client?.ownerSession && typeof client?.ownerStatus === 'function'
       ? (client.ownerSession.ownerRequired?.() === true ? true : null)
       : false,
+    failed: false,
   }))
   const [, update] = useState(0)
   useEffect(() => {
@@ -21,34 +25,39 @@ export function useOwnerRead(client) {
     let sawRequired = required()
     function readStatus() {
       const current = ++ticket
-      if (required()) setState({ client, pairing: true })
       client.ownerStatus().then((status) => {
-        if (active && current === ticket) setState({ client, pairing: status?.pairing === true || required() })
+        if (active && current === ticket) setState({ client, pairing: status?.pairing === true, failed: false })
       }).catch(() => {
-        if (active && current === ticket) setState({ client, pairing: required() })
+        if (active && current === ticket) setState({ client, pairing: required(), failed: true })
       })
     }
-    setState({ client, pairing: sawRequired ? true : null })
+    setState({ client, pairing: sawRequired ? true : null, failed: false })
     const unsubscribe = client?.ownerSession?.subscribe(() => {
       if (!active) return
       const isRequired = required()
       const newlyRequired = isRequired && !sawRequired
       sawRequired = isRequired
       if (newlyRequired && typeof client?.ownerStatus === 'function') readStatus()
-      else if (isRequired) setState({ client, pairing: true })
       update((n) => n + 1)
     })
     if (typeof client?.ownerStatus !== 'function' || !client?.ownerSession) {
-      setState({ client, pairing: required() })
+      setState({ client, pairing: required(), failed: false })
     } else {
       readStatus()
     }
     return () => { active = false; unsubscribe?.() }
   }, [client])
-  const pairing = state.client === client
-    ? (client?.ownerSession?.ownerRequired?.() === true ? true : state.pairing)
-    : null
-  return pairing === false || (pairing === true && client?.ownerSession?.unlocked() === true)
+  const ownerRequired = client?.ownerSession?.ownerRequired?.() === true
+  const statusPairing = state.client === client ? state.pairing : null
+  const statusFailed = state.client === client && state.failed === true
+  const pairing = state.client === client ? (ownerRequired ? true : statusPairing) : null
+  const ready = pairing === false || (pairing === true && client?.ownerSession?.unlocked() === true)
+  const viewOnly = !ready && statusPairing === false && !statusFailed && ownerRequired
+  return {
+    ready,
+    viewOnly,
+    message: viewOnly ? OWNER_VIEW_ONLY_TEXT : OWNER_LOCKED_TEXT,
+  }
 }
 
 function ModelRefreshIcon() {
@@ -96,7 +105,8 @@ export function useHarnessModels({
   fallback = [],
   value = '',
 }) {
-  const ownerReady = useOwnerRead(client)
+  const owner = useOwnerRead(client)
+  const ownerReady = owner.ready
   const key = typeof harness === 'string' ? harness.trim() : ''
   const available = key !== '' && typeof client?.harnessModels === 'function'
   const [live, setLive] = useState(null)
@@ -142,7 +152,7 @@ export function useHarnessModels({
 
   return {
     choices: mergeModelChoices(live ?? fallback, value),
-    error: ownerReady ? error : 'Unlock owner controls to see this.',
+    error: ownerReady ? error : owner.message,
     loading,
     canRefresh: available && ownerReady,
     refresh,

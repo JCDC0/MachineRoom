@@ -165,7 +165,8 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
   const [loading, setLoading] = useState(() => !Array.isArray(initialEndpoints))
   const [error, setError] = useState('')
   const [readFailed, setReadFailed] = useState(false)
-  const ownerReady = useOwnerRead(client)
+  const owner = useOwnerRead(client)
+  const ownerReady = owner.ready
   const [modelsError, setModelsError] = useState('')
   const [note, setNote] = useState('')
   const [quickProvider, setQuickProvider] = useState(
@@ -503,7 +504,7 @@ export default function EndpointsPanel({ client, initialEndpoints = null, initia
   return (
     <div id="settings-direct-api" className="hud-settings-section endpoints-panel">
       <h3 className="hud-settings-section-title">Direct API</h3>
-      {!ownerReady && <p className="mono">Unlock owner controls to see this.</p>}
+      {!ownerReady && <p className="mono">{owner.message}</p>}
 
       <div className="endpoints-quick">
         <div className="endpoints-field">

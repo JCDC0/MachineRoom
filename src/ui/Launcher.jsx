@@ -126,10 +126,20 @@ export default function Launcher({ client = null, live = false }) {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [open, close, opening])
 
-  async function probeProject() {
+  async function probeProject(targetPath, startedAt) {
     if (typeof client?.health === 'function') {
       const health = await client.health()
       if (!health || health.ok !== true) return null
+      const switchError = health.projectSwitchError
+      if (
+        switchError &&
+        typeof switchError.message === 'string' &&
+        switchError.message.trim() !== '' &&
+        samePath(switchError.path, targetPath) &&
+        (!Number.isFinite(switchError.at) || switchError.at >= startedAt)
+      ) {
+        return { switchError: switchError.message.trim() }
+      }
     }
     if (typeof client?.projects !== 'function') return null
     return client.projects()
@@ -147,6 +157,7 @@ export default function Launcher({ client = null, live = false }) {
       return
     }
     const token = attemptRef.current + 1
+    const startedAt = Date.now()
     attemptRef.current = token
     setOpening(row)
     setError('')
@@ -161,7 +172,7 @@ export default function Launcher({ client = null, live = false }) {
     }
     if (attemptRef.current !== token) return
     const result = await pollProject({
-      probe: probeProject,
+      probe: () => probeProject(row.path, startedAt),
       path: row.path,
       shouldStop: () => attemptRef.current !== token,
     })
@@ -172,6 +183,11 @@ export default function Launcher({ client = null, live = false }) {
       return
     }
     setOpening(null)
+    if (result.reason === 'refused' && result.error) {
+      setError(result.error)
+      readProjects()
+      return
+    }
     setError(LAUNCHER_TIMEOUT_TEXT)
   }
 

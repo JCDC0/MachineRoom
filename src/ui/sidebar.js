@@ -95,9 +95,15 @@ export async function copyGitInit({ clipboard = globalThis.navigator?.clipboard 
 }
 
 function stamp(value) {
-  const number = typeof value === 'number' ? value : Number(value)
-  if (Number.isFinite(number) && number > 0) return number
-  const parsed = Date.parse(String(value ?? ''))
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return 0
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : 0
+  const text = String(value).trim()
+  if (text === '') return 0
+  if (/^[+-]?\d+(\.\d+)?$/.test(text)) {
+    const number = Number(text)
+    return Number.isFinite(number) && number > 0 ? number : 0
+  }
+  const parsed = Date.parse(text)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
 }
 

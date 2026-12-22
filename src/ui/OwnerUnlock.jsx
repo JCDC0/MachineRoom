@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-export default function OwnerUnlock({ client }) {
-  const [pairing, setPairing] = useState(false)
+export default function OwnerUnlock({ client, pairing: pairingOverride = undefined }) {
+  const [pairing, setPairing] = useState(() => pairingOverride === true)
   const [unlocked, setUnlocked] = useState(false)
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
@@ -23,16 +23,16 @@ export default function OwnerUnlock({ client }) {
         if (active && current === ticket) setPairing(required())
       })
     }
-    setPairing(false)
+    setPairing(pairingOverride === true)
     setUnlocked(client?.ownerSession?.unlocked() === true)
     const unsubscribe = client?.ownerSession?.subscribe(() => {
       if (!active) return
       setUnlocked(client.ownerSession.unlocked())
-      if (required()) readStatus()
+      if (pairingOverride !== true && required()) readStatus()
     })
-    readStatus()
+    if (pairingOverride === undefined) readStatus()
     return () => { active = false; unsubscribe?.() }
-  }, [client])
+  }, [client, pairingOverride])
 
   async function submit(event) {
     event.preventDefault()
