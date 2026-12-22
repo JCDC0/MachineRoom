@@ -1,3 +1,4 @@
+import { runStartText } from './log.js'
 import { ancestors, dirname } from './paths.js'
 
 const LINE_LIMIT = 80
@@ -404,7 +405,7 @@ export function apply(state, activity) {
       agent.startedBy = activity.startedBy ?? null
       if (activity.session) rememberSession(agent, activity.session)
       agent.error = null
-      if (activity.replayed !== true) say(agent, `run ${String(activity.runId).slice(0, 4)} started`, 'dim')
+      if (activity.replayed !== true) say(agent, runStartText(activity.runId), 'dim')
       break
     case 'run.resume':
       if (runId !== agent.runId) break

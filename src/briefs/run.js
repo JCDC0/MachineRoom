@@ -297,7 +297,8 @@ export function outcomeFixes(value) {
   return String(Math.round(value * 10) / 10)
 }
 
-export function outcomeCost(value) {
+export function outcomeCost(value, merged = null) {
+  if (merged === 0) return 'no merge yet'
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'not reported'
   return `$${value.toFixed(2)} a merge`
 }
@@ -319,7 +320,8 @@ export function formatOutcomes(rows) {
   return list.map((row) => {
     const lane = String(row?.lane ?? '')
     const model = String(row?.model ?? MODEL_UNKNOWN)
-    return `${lane}  ${model}  runs ${count(row?.runs)}, merged ${count(row?.merged)} (${count(row?.ungraded)} not graded), rejected ${count(row?.rejected)}, pending ${count(row?.pending)}, merge rate ${outcomePercent(row?.mergeRate)}, fixes ${outcomeFixes(row?.averageFixes)}, ${outcomeCost(row?.costPerMerge)}, repair runs ${outcomeRepairs(row?.repairRuns)}, review wait ${outcomeWait(row?.reviewWaitMinutes)}`
+    const merged = count(row?.merged)
+    return `${lane}  ${model}  runs ${count(row?.runs)}, merged ${merged} (${count(row?.ungraded)} not graded), rejected ${count(row?.rejected)}, pending ${count(row?.pending)}, merge rate ${outcomePercent(row?.mergeRate)}, fixes ${outcomeFixes(row?.averageFixes)}, ${outcomeCost(row?.costPerMerge, merged)}, repair runs ${outcomeRepairs(row?.repairRuns)}, review wait ${outcomeWait(row?.reviewWaitMinutes)}`
   })
 }
 

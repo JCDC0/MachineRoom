@@ -5,12 +5,14 @@ import { contextLine } from './agentStrip.js'
 import Composer, { RecipientChip } from './Composer.jsx'
 import { Chip, Menu } from './controls.jsx'
 import Markdown from './markdown.jsx'
+import { formatTime } from './inspector.js'
 import { useLogFollow } from './logScroll.js'
 import { agentColor, chatAgentColors } from './orchestratorChat.js'
 import { runStartLine } from './panels/runs.js'
 import {
   foldPrompt,
   foldToolCalls,
+  LANE_READ_GAP_MS,
   readDue,
   runClock,
   runOptions,
@@ -31,6 +33,14 @@ const STATUS_LABELS = {
   prompted: 'Sent in the next start prompt',
 }
 const RUN_TONES = { running: 'working', finished: 'finished', failed: 'paused', stopped: 'paused' }
+const CONVERSATION_UNKNOWN_ERROR = 'No run of that lane started at that time.'
+const CONVERSATION_LOG_MISSING_ERROR = "The run's log is missing."
+
+function isMissingConversationError(failure) {
+  if (failure?.status === 404) return true
+  const message = typeof failure?.message === 'string' ? failure.message.trim() : ''
+  return message === CONVERSATION_UNKNOWN_ERROR || message === CONVERSATION_LOG_MISSING_ERROR
+}
 
 export const LaneSentMessagesContext = createContext(null)
 
@@ -207,7 +217,7 @@ export default function LaneConversation({
   const [historyFailed, setHistoryFailed] = useState(false)
   const [historyRetry, setHistoryRetry] = useState(0)
   const [selected, setSelected] = useState(initialStartedAt)
-  const [conversationState, setConversation] = useState({ loading: true, data: null, error: '' })
+  const [conversationState, setConversation] = useState({ loading: true, data: null, error: '', starting: false })
   const [confirmStop, setConfirmStop] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState('')
@@ -240,6 +250,7 @@ export default function LaneConversation({
   const readSequenceRef = useRef(0)
   const readRef = useRef(null)
   const selectionRef = useRef(null)
+  const runKnownRunningRef = useRef(false)
   const sentRef = useRef(sentMessages)
   sentRef.current = sentMessages
   const refreshStatusesRef = useRef(null)
@@ -268,16 +279,19 @@ export default function LaneConversation({
   }
   const conversation = conversationState.lane === lane && conversationState.startedAt === selected
     ? conversationState
-    : { loading: true, data: null, error: '' }
+    : { loading: true, data: null, error: '', starting: false }
   const historySettled = Boolean(runs) || historyFailed
   const historyLoading = !historySettled && typeof client?.runs === 'function'
   const emptyRunLabel = historyFailed ? 'Run history unavailable' : historyLoading ? 'Loading runs...' : 'No runs'
   const options = useMemo(() => runOptions(runs, lane, { liveRuns, lanes }), [runs, lane, liveRuns, lanes])
   const currentRun = options.find((run) => run.startedAt === selected) ?? null
+  const currentRunRunning = currentRun?.running === true
+  runKnownRunningRef.current = currentRunRunning
   const colour = agentColor(lane, agentColors ?? chatAgentColors(lanes))
   const running = conversation.data !== null && (
-    typeof conversation.data?.running === 'boolean' ? conversation.data.running : currentRun?.running === true
+    typeof conversation.data?.running === 'boolean' ? conversation.data.running : currentRunRunning
   )
+  const showStop = running || (conversation.starting && currentRunRunning && Boolean(selected))
   const otherLiveRun = options.find((run) => run.running && run.startedAt !== selected)
   const hasLiveRun = Boolean(currentRun?.running || otherLiveRun)
   const selectedRunning = currentRun?.running === true ? conversation.data === null || running : running && !hasLiveRun
@@ -522,20 +536,25 @@ export default function LaneConversation({
     const sequence = ++readSequenceRef.current
     lastReadRef.current = at
     setConversation((current) => current.lane === lane && current.startedAt === startedAt
-      ? { ...current, loading: current.data === null }
-      : { lane, startedAt, loading: true, data: null, error: '' })
+      ? { ...current, loading: current.data === null && current.starting !== true }
+      : { lane, startedAt, loading: true, data: null, error: '', starting: false })
     try {
       const data = await client.runConversation({ lane, startedAt })
       if (!isSelected() || sequence !== readSequenceRef.current) return
-      setConversation({ lane, startedAt, loading: false, data: data && typeof data === 'object' ? data : null, error: '' })
+      setConversation({ lane, startedAt, loading: false, data: data && typeof data === 'object' ? data : null, error: '', starting: false })
     } catch (failure) {
       if (!isSelected() || sequence !== readSequenceRef.current) return
+      if (runKnownRunningRef.current && isMissingConversationError(failure)) {
+        setConversation({ lane, startedAt, loading: false, data: null, error: '', starting: true })
+        return
+      }
       setConversation({
         lane,
         startedAt,
         loading: false,
         data: null,
         error: failure?.message || 'Could not read the conversation. Try again or check the bridge log.',
+        starting: false,
       })
     }
   }
@@ -543,15 +562,37 @@ export default function LaneConversation({
 
   useEffect(() => {
     lastReadRef.current = null
-    setConversation({ lane, startedAt: selected, loading: true, data: null, error: '' })
+    setConversation({ lane, startedAt: selected, loading: true, data: null, error: '', starting: false })
     readRef.current?.(selected, { force: true })
     return () => { readSequenceRef.current += 1 }
   }, [client, lane, selected])
 
   useEffect(() => {
-    if (!selected || conversation.data?.running !== true) return
+    if (!selected || !currentRunRunning || conversation.data !== null || conversation.starting) return
+    if (!isMissingConversationError({ message: conversation.error })) return
+    setConversation((current) =>
+      current.lane === lane && current.startedAt === selected
+        ? { ...current, loading: false, error: '', starting: true }
+        : current
+    )
+  }, [lane, selected, currentRunRunning, conversation.data, conversation.starting, conversation.error])
+
+  useEffect(() => {
+    if (!selected || !conversation.starting) return undefined
+    if (!currentRunRunning) {
+      readRef.current?.(selected, { force: true })
+      return undefined
+    }
+    const timer = setInterval(() => {
+      readRef.current?.(selected)
+    }, LANE_READ_GAP_MS)
+    return () => clearInterval(timer)
+  }, [selected, conversation.starting, currentRunRunning])
+
+  useEffect(() => {
+    if (!selected || (conversation.data?.running !== true && !conversation.starting)) return
     readRef.current?.(selected)
-  }, [tick, selected, conversation.data?.running])
+  }, [tick, selected, conversation.data?.running, conversation.starting])
 
   async function refreshStatuses(targetLane, targetStartedAt) {
     if (!client || typeof client.laneMessageStatus !== 'function') return
@@ -741,7 +782,7 @@ export default function LaneConversation({
           <div className="brief-confirm-meta mono">
             <span className="brief-confirm-lane">Lane: {label}</span>
             <span className="brief-confirm-model">{taskText(currentRun)}</span>
-            <span className="brief-confirm-id">Started: {selected}</span>
+            <span className="brief-confirm-id">Started: {formatTime(selected, selected)}</span>
           </div>
           <div className="brief-confirm-warning">This stops the running lane and tells its orchestrator.</div>
           <div className="brief-confirm-actions">
@@ -833,9 +874,10 @@ export default function LaneConversation({
         </div>
       ) : null}
       {conversation.loading && (selected || !historySettled) ? <p className="mr-orch-empty">Loading conversation...</p> : null}
+      {!conversation.loading && conversation.starting && selected ? <p className="mr-orch-empty">Run is starting...</p> : null}
 
       <div className="mr-orch-log mr-lane-conv-log" ref={follow.ref} onScroll={follow.onScroll}>
-        {(!conversation.loading || (runs && !selected)) && !conversation.error && entries.length === 0 && (!historyFailed || options.length > 0) ? (
+        {(!conversation.loading || (runs && !selected)) && !conversation.starting && !conversation.error && entries.length === 0 && (!historyFailed || options.length > 0) ? (
           <p className="mr-orch-empty">{options.length === 0 ? 'No runs yet.' : 'Nothing said yet.'}</p>
         ) : null}
         {promptEntry ? (
@@ -932,7 +974,7 @@ export default function LaneConversation({
         status={status}
         tone={tone}
         context={context}
-        stop={running ? { onClick: () => setConfirmStop(true), disabled: stopping } : null}
+        stop={showStop ? { onClick: () => setConfirmStop(true), disabled: stopping } : null}
         toolbar={
           <>
             {recipientOptions && <RecipientChip value={lane} onChange={onRecipientChange} recipients={recipients} lanes={recipientOptions} />}

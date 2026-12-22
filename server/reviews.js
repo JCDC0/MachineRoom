@@ -1,7 +1,7 @@
 import { actorHeaders, isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -457,8 +457,56 @@ export function createReviewsApi({
     return list.filter((record) => record && record.lane === lane && runMatchesProject(record, worktree))
   }
 
+  function recordProducedCommit(record) {
+    if (!record || typeof record !== 'object') return false
+    if (Array.isArray(record.commits)) return record.commits.some((line) => typeof line === 'string' && line.trim() !== '')
+    if (typeof record.commits === 'string') return record.commits.trim() !== ''
+    return false
+  }
+
+  function runForHead(lane, worktree, head, runs = null) {
+    const key = typeof head === 'string' ? head.trim().toLowerCase() : ''
+    if (!HEAD_PATTERN.test(key)) return null
+    const matches = projectRunsFor(lane, worktree, runs).filter(
+      (record) => typeof record.head === 'string' && record.head.trim().toLowerCase() === key
+    )
+    const committed = matches.filter(recordProducedCommit)
+    return newestRecord(committed.length > 0 ? committed : matches)
+  }
+
   function lastRunFor(lane, worktree, runs = null) {
     return newestRecord(projectRunsFor(lane, worktree, runs))
+  }
+
+  function recordMergedOutcome(lane, worktree, body) {
+    const direct = typeof body?.branch === 'string' ? body.branch.trim() : ''
+    const head = typeof body?.head === 'string' ? body.head.trim() : ''
+    const branch = direct || (() => {
+      const match = runForHead(lane, worktree, head)
+      return typeof match?.branch === 'string' ? match.branch.trim() : ''
+    })()
+    if (!branch) return false
+    const file = join(dirname(recordsFile()), 'outcomes.jsonl')
+    let version = ''
+    try {
+      version = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).version ?? ''
+    } catch {}
+    const record = {
+      branch,
+      outcome: 'merged',
+      grade: null,
+      fixes: null,
+      note: '',
+      version,
+      recordedAt: new Date().toISOString(),
+    }
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      appendFileSync(file, `${JSON.stringify(record)}\n`)
+      return true
+    } catch {
+      return false
+    }
   }
 
   function checkStateFor(lane, worktree, head, runs = null) {
@@ -526,7 +574,7 @@ export function createReviewsApi({
     return Boolean(record) && record.lane === wanted && (record.startedAt ?? null) === (startedAt ?? null)
   }
 
-  function linkedRuns(lane, worktree, runs = null, baseName = '') {
+  function linkedRuns(lane, worktree, runs = null, baseName = '', anchor = null) {
     const allRuns = runs ?? readRuns(recordsFile())
     const list = allRuns.filter((record) => record && runMatchesProject(record, worktree))
     const indexMap = new Map(list.map((record, index) => [record, index]))
@@ -537,7 +585,7 @@ export function createReviewsApi({
       found.add(record)
       pending.push(record)
     }
-    add(lastRunFor(lane, worktree, allRuns))
+    add(anchor ?? lastRunFor(lane, worktree, allRuns))
     while (pending.length > 0) {
       const current = pending.pop()
       const from = current.failoverFrom
@@ -767,8 +815,8 @@ export function createReviewsApi({
         briefsText = await runGit(worktree, ['show', `${base.ref}:docs/agents/TASKS.md`])
       } catch {}
     }
-    const laneRuns = linkedRuns(lane, worktree, runs, base.name).map((record) => runEntry(record, laneList))
-    const lastRun = lastRunFor(lane, worktree, runs)
+    const lastRun = runForHead(lane, worktree, head, runs) ?? lastRunFor(lane, worktree, runs)
+    const laneRuns = linkedRuns(lane, worktree, runs, base.name, lastRun).map((record) => runEntry(record, laneList))
     const key = createHash('sha256').update(JSON.stringify([worktree, branch, head, base, status, briefsText, laneList, projectRunsFor(lane, worktree, runs), laneRuns, gitCacheGeneration])).digest('hex')
     const cached = reviewCache.get(lane)
     if (cached?.key === key) return cached.entry
@@ -1241,12 +1289,14 @@ export function createReviewsApi({
             ? await fastForwardLane(lane, worktree, head, baseName, baseHead, scopeRequest)
             : await mergeLane(lane, worktree, head, message, baseName, baseHead, scopeRequest)
           if (answer.status === 200 && answer.body && typeof answer.body.commit === 'string') {
+            const recorded = recordMergedOutcome(lane, worktree, answer.body)
             try {
               const play = await movePlayWorktree(answer.body.commit)
               if (play) answer = { ...answer, body: { ...answer.body, ...play } }
             } catch {}
             invalidateGitCache(resolvedRoot)
             notify({ topic: 'git' })
+            if (recorded) notify({ topic: 'runs' })
           }
         } catch {
           answer = { status: 500, body: { error: 'The merge failed.' } }

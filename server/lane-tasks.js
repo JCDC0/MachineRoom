@@ -67,12 +67,21 @@ function runIdentity(name, lane) {
   return { project: parts.includes('project'), ids: parts.filter((part) => BRIEF_ID.test(part)) }
 }
 
-function identifierFor({ id, lane, briefs, project }) {
+function firstLine(value) {
+  for (const line of String(value ?? '').split(/\r?\n/)) {
+    const clean = line.replace(/\s+/g, ' ').trim()
+    if (clean !== '') return clean
+  }
+  return ''
+}
+
+function identifierFor({ id, lane, briefs, project, task }) {
   const ids = Array.isArray(briefs) ? briefs.map(text).filter(Boolean) : []
-  if (project) return 'project'
+  const taskLine = firstLine(task).slice(0, 80)
+  if (project) return taskLine || 'project'
   if (ids.length > 0) return ids.join('+')
   const fromName = runIdentity(id, lane)
-  if (fromName.project) return 'project'
+  if (fromName.project) return taskLine || 'project'
   return fromName.ids.length > 0 ? fromName.ids.join('+') : text(id)
 }
 
@@ -86,7 +95,7 @@ function titlesFor(ids, titles) {
 }
 
 function issueFor({ id, lane, startedAt, updatedAt, project, briefs, task, status, agents, titles }) {
-  const identifier = identifierFor({ id, lane, briefs, project })
+  const identifier = identifierFor({ id, lane, briefs, project, task })
   const ids =
     Array.isArray(briefs) && briefs.length > 0
       ? briefs.map(text).filter(Boolean)
@@ -302,7 +311,7 @@ export function laneTaskIssues({ openRuns = [], records = [], recoveryRecords, a
         updatedAt: run?.startedAt,
         project: text(run?.project) !== '' || runIdentity(id, lane).project,
         briefs: [],
-        task: '',
+        task: text(run?.task),
         status: 'in_progress',
         agents,
         titles,

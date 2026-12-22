@@ -939,7 +939,7 @@ function recordLine(record) {
       ? `${record.costUsd.toFixed(4)} USD`
       : 'not reported'
   const line = `lane ${record.lane || 'unknown'} | ${place} | ${exit} | branch ${branch} | commits ${commits} | cost ${cost}`
-  if (!queue) return line
+  if (!queue || record.killed === true || record.startFailed === true || record.exitCode !== 0) return line
   return `${line}
 This was task ${record.queueIndex ?? '?'} of a queue. The runner commits it on ${queue} only after the project's tests pass, a few seconds to minutes after this message; check git log on that branch before you review it.`
 }

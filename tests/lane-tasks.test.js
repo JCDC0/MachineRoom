@@ -210,7 +210,7 @@ describe('lane tasks', () => {
     expect(failed).toMatchObject({ identifier: 'S6g', status: 'blocked', assigneeAgentId: 'agent-opencode2' })
 
     const project = issues[4]
-    expect(project).toMatchObject({ identifier: 'project', title: longTask.slice(0, 80), status: 'done', assigneeAgentId: 'agent-agy' })
+    expect(project).toMatchObject({ identifier: longTask.slice(0, 80), title: longTask.slice(0, 80), status: 'done', assigneeAgentId: 'agent-agy' })
   })
 
   it('reads a failed or stopped run as done once a later run fixed its work', () => {
@@ -592,9 +592,9 @@ describe('the lane routes', () => {
     const open = issues.find((issue) => issue.id === openName)
     expect(open).toMatchObject({ identifier: 'L2', status: 'in_progress', assigneeAgentId: 'agent-opencode' })
     expect(open.title).toContain('Tasks, approvals')
-    expect(issues.find((issue) => issue.id === goodName)).toMatchObject({ identifier: 'project', title: 'Check the costs', status: 'done' })
-    expect(issues.find((issue) => issue.id === failedName)).toMatchObject({ identifier: 'project', title: 'Review the harness', status: 'blocked' })
-    expect(issues.find((issue) => issue.id === projectName)).toMatchObject({ identifier: 'project', title: task, status: 'done' })
+    expect(issues.find((issue) => issue.id === goodName)).toMatchObject({ identifier: 'Check the costs', title: 'Check the costs', status: 'done' })
+    expect(issues.find((issue) => issue.id === failedName)).toMatchObject({ identifier: 'Review the harness', title: 'Review the harness', status: 'blocked' })
+    expect(issues.find((issue) => issue.id === projectName)).toMatchObject({ identifier: task, title: task, status: 'done' })
 
     const live = await getJson(url, '/api/control/live-runs')
     expect(live).toEqual({
