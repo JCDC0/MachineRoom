@@ -69,6 +69,7 @@ export const agyHarness = {
   adapterType: 'process',
   commitAuthor: { label: 'AGY', address: 'noreply@google.com' },
   parserByAdapter: false,
+  efforts: [],
   createParser: createAgyParser,
   command({ cli, prompt, env = {}, folder, mode } = {}) {
     const args = ['--print', prompt, '--output-format', 'stream-json']

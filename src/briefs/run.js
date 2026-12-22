@@ -78,6 +78,50 @@ export function laneCommandProblem(lane) {
   return ''
 }
 
+const CLI_EFFORT_HARNESSES = new Set(['claude', 'codex', 'copilot'])
+
+function givenReasoningOf(lane) {
+  const raw = lane?.reasoning ?? lane?.cli?.effort
+  if (raw === undefined || raw === null) return ''
+  return String(raw).trim()
+}
+
+export function harnessIgnoresReasoning(lane) {
+  const descriptor = Object.hasOwn(harnessByKey, lane?.cli?.harness) ? harnessByKey[lane.cli.harness] : null
+  return Array.isArray(descriptor?.efforts) && descriptor.efforts.length === 0
+}
+
+export function laneReasoningProblem(lane, laneKey) {
+  const level = givenReasoningOf(lane)
+  if (level === '') return ''
+  const descriptor = Object.hasOwn(harnessByKey, lane?.cli?.harness) ? harnessByKey[lane.cli.harness] : null
+  const efforts = Array.isArray(descriptor?.efforts) ? descriptor.efforts : null
+  if (efforts === null || efforts.length === 0) return ''
+  if (!efforts.includes(level)) {
+    return `The ${level} reasoning level is not one ${laneKey}'s harness has. It has: ${efforts.join(', ')}.`
+  }
+  return ''
+}
+
+export function laneReasoningNotice(lane, laneKey) {
+  const level = givenReasoningOf(lane)
+  if (level === '' || !harnessIgnoresReasoning(lane)) return ''
+  return `The ${laneKey} lane's harness ignores the ${level} reasoning level.`
+}
+
+export function recordedReasoningFor(lane) {
+  if (harnessIgnoresReasoning(lane)) return null
+  const harness = lane?.cli?.harness
+  const raw = CLI_EFFORT_HARNESSES.has(harness) ? (lane?.reasoning ?? lane?.cli?.effort) : lane?.reasoning
+  if (harness === 'opencode' && !lane?.cli?.model) return null
+  if (raw === undefined || raw === null) return null
+  const level = String(raw).trim()
+  if (level === '') return null
+  const descriptor = Object.hasOwn(harnessByKey, harness) ? harnessByKey[harness] : null
+  if (Array.isArray(descriptor?.efforts) && !descriptor.efforts.includes(level)) return null
+  return level
+}
+
 export function laneModeProblem(lane, laneKey) {
   const mode = lane?.cli?.mode
   if (mode === undefined) return ''

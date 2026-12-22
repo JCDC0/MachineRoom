@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pass `--effort LEVEL` on Claude Code lane runs from `reasoning ?? cli.effort`, refuse levels outside `low`, `medium`, `high`, `xhigh` and `max` before starting (including continued runs and backups), mark `agy` with `efforts: []` so dry runs print a notice and unused levels are not recorded, and record the effective reasoning level (P1055).
 - Move the Claude lanes, the orchestrator lane and the `opus` and `sonnet` names to `claude-opus-5-6` and `claude-sonnet-5-6`, and keep 5.5 in the model list so a saved choice still works. Antigravity lists only 5.5, so its entries stay.
 - Read `client.ownerStatus()` in `Hud.jsx` after an owner refusal and open Settings only when `pairing` is `true`, the read fails, or `ownerStatus` is absent, deduplicating concurrent refusals and ignoring results after an unlock, unmount or client change (P1052).
 - Pass `npm_config_update_notifier` in `LANE_ENV_NAMES` (without a wider `npm_` rule), write `writeRunLock` atomically via temp file and rename (20 short tries, then in place, because Windows refuses to replace a file that is being read), retry transient `could not stop:` interrupt failures while the run stays alive, and add masked timeout diagnostics to the two interrupt chain tests (P1051).

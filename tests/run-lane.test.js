@@ -71,6 +71,13 @@ describe('commandFor', () => {
     expect(commandFor({ lane: lanes.claude, prompt, env, usageFile, title, sessionId: '' }).args).not.toContain('--session-id')
   })
 
+  it('adds a valid Claude effort from reasoning or cli.effort and omits invalid levels', () => {
+    expect(commandFor({ lane: { ...lanes.claude, reasoning: 'high' }, prompt, env, usageFile, title }).args.slice(-2)).toEqual(['--effort', 'high'])
+    expect(commandFor({ lane: { ...lanes.claude, cli: { ...lanes.claude.cli, effort: 'max' } }, prompt, env, usageFile, title }).args.slice(-2)).toEqual(['--effort', 'max'])
+    expect(commandFor({ lane: { ...lanes.claude, reasoning: 'low', cli: { ...lanes.claude.cli, effort: 'max' } }, prompt, env, usageFile, title }).args.slice(-2)).toEqual(['--effort', 'low'])
+    expect(commandFor({ lane: { ...lanes.claude, reasoning: 'ultra' }, prompt, env, usageFile, title }).args).not.toContain('--effort')
+  })
+
   it('leaves out the usage file and the reasoning when the lane has none', () => {
     const lane = { ...lanes.hermes, reasoning: undefined }
     const command = commandFor({ lane, prompt, env, title })
@@ -2859,6 +2866,153 @@ describe('continuing a lane session', () => {
         }
       } finally {
         command.mockRestore()
+      }
+    } finally {
+      log.mockRestore()
+      vi.unstubAllEnvs()
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+})
+
+describe('lane reasoning on runs', () => {
+  it('passes --effort from cli.effort on Claude, keeps it on a continued run, and records it', async () => {
+    const folder = makeTempDir('mr-claude-effort-run-')
+    const runs = join(folder, 'runs')
+    const argsFile = join(folder, 'args.json')
+    const descriptor = harnessByKey.claude
+    const buildCommand = descriptor.command
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const project = makeRunnerRepo(folder, "require('node:fs').writeFileSync('../args.json', JSON.stringify(process.argv.slice(2)))\n")
+      const spy = vi.spyOn(descriptor, 'command').mockImplementation((options) => {
+        const built = buildCommand(options)
+        return { ...built, args: [join(project, 'run'), ...built.args] }
+      })
+      try {
+        vi.stubEnv('MACHINEROOM_RUNS', runs)
+        mkdirSync(runs)
+        const lane = { name: 'Claude', worktree: project, cli: { harness: 'claude', bin: process.execPath, model: 'claude-opus-5-6', effort: 'high' } }
+        const first = await startLane({
+          options: { lane: 'claude', minutes: 1 },
+          lane, lanes: { claude: lane }, wanted: [], prompt: 'Do work.', project, task: 'Do work.', deferRecord: true,
+          logPath: join(runs, 'first.log'), usageFile: join(runs, 'first.usage.json'), name: 'first',
+        })
+        expect(first.code).toBe(0)
+        const firstArgs = JSON.parse(readFileSync(argsFile, 'utf8'))
+        expect(firstArgs).toContain('--effort')
+        expect(firstArgs[firstArgs.indexOf('--effort') + 1]).toBe('high')
+        expect(first.record.reasoning).toBe('high')
+        expect(JSON.parse(readFileSync(join(runs, 'first.meta.json'), 'utf8')).reasoning).toBe('high')
+
+        writeFileSync(join(runs, 'runs.jsonl'), `${JSON.stringify(first.record)}\n`)
+        const second = await startLane({
+          options: { lane: 'claude', minutes: 1, continueFrom: 'first' },
+          lane, lanes: { claude: lane }, wanted: [], prompt: 'Do work.', project, task: 'Do work.', deferRecord: true,
+          logPath: join(runs, 'second.log'), usageFile: join(runs, 'second.usage.json'), name: 'second',
+        })
+        expect(second.code).toBe(0)
+        const secondArgs = JSON.parse(readFileSync(argsFile, 'utf8'))
+        expect(secondArgs).toContain('--effort')
+        expect(secondArgs[secondArgs.indexOf('--effort') + 1]).toBe('high')
+        expect(second.record.reasoning).toBe('high')
+      } finally {
+        spy.mockRestore()
+      }
+    } finally {
+      log.mockRestore()
+      vi.unstubAllEnvs()
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('refuses a bad Claude reasoning level before starting a run', async () => {
+    const folder = makeTempDir('mr-claude-effort-refuse-')
+    const runs = join(folder, 'runs')
+    try {
+      vi.stubEnv('MACHINEROOM_RUNS', runs)
+      mkdirSync(runs)
+      const lane = { name: 'Claude', reasoning: 'ultra', worktree: folder, cli: { harness: 'claude', bin: process.execPath } }
+      await expect(startLane({
+        options: { lane: 'claude', minutes: 1 },
+        lane, lanes: { claude: lane }, wanted: [], prompt: 'Do work.', project: folder, task: 'Do work.', deferRecord: true,
+        logPath: join(runs, 'bad.log'), usageFile: join(runs, 'bad.usage.json'), name: 'bad',
+      })).rejects.toThrow("The ultra reasoning level is not one claude's harness has. It has: low, medium, high, xhigh, max.")
+      expect(existsSync(join(runs, 'bad.meta.json'))).toBe(false)
+      expect(existsSync(join(runs, 'bad.log'))).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('does not record an unused reasoning level on an AGY run', async () => {
+    const folder = makeTempDir('mr-agy-effort-run-')
+    const runs = join(folder, 'runs')
+    const argsFile = join(folder, 'args.json')
+    const descriptor = harnessByKey.agy
+    const buildCommand = descriptor.command
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const project = makeRunnerRepo(folder, "require('node:fs').writeFileSync('../args.json', JSON.stringify(process.argv.slice(2)))\n")
+      const spy = vi.spyOn(descriptor, 'command').mockImplementation((options) => {
+        const built = buildCommand(options)
+        return { ...built, args: [join(project, 'run'), ...built.args] }
+      })
+      try {
+        vi.stubEnv('MACHINEROOM_RUNS', runs)
+        mkdirSync(runs)
+        const lane = { name: 'AGY', reasoning: 'high', worktree: project, cli: { harness: 'agy', bin: process.execPath, model: 'gemini-helium-high' } }
+        const run = await startLane({
+          options: { lane: 'agy', minutes: 1 },
+          lane, lanes: { agy: lane }, wanted: [], prompt: 'Do work.', project, task: 'Do work.', deferRecord: true,
+          logPath: join(runs, 'agy.log'), usageFile: join(runs, 'agy.usage.json'), name: 'agy',
+        })
+        expect(run.code).toBe(0)
+        expect(JSON.parse(readFileSync(argsFile, 'utf8'))).not.toContain('--effort')
+        expect(run.record.reasoning).toBeNull()
+        expect(JSON.parse(readFileSync(join(runs, 'agy.meta.json'), 'utf8')).reasoning).toBeNull()
+      } finally {
+        spy.mockRestore()
+      }
+    } finally {
+      log.mockRestore()
+      vi.unstubAllEnvs()
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('refuses a backup Claude lane whose cli.effort is invalid', async () => {
+    const folder = makeTempDir('mr-claude-backup-effort-')
+    const runs = join(folder, 'runs')
+    const descriptor = harnessByKey.claude
+    const buildCommand = descriptor.command
+    const messages = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line) => messages.push(String(line)))
+    try {
+      const project = makeRunnerRepo(folder, [
+        "console.log(JSON.stringify({ type: 'result', is_error: true, result: 'rate limit 429' }))",
+        'process.exit(1)',
+      ].join('\n'))
+      const spy = vi.spyOn(descriptor, 'command').mockImplementation((options) => {
+        const built = buildCommand(options)
+        return { ...built, args: [join(project, 'run'), ...built.args] }
+      })
+      try {
+        vi.stubEnv('MACHINEROOM_RUNS', runs)
+        mkdirSync(runs)
+        const primary = { name: 'Claude', fallback: 'claude2', worktree: project, cli: { harness: 'claude', bin: process.execPath, model: 'claude-opus-5-6' } }
+        const backup = { name: 'Claude 2', worktree: project, cli: { harness: 'claude', bin: process.execPath, model: 'claude-sonnet-5-6', effort: 'ultra' } }
+        const run = await startLane({
+          options: { lane: 'claude', minutes: 1 },
+          lane: primary, lanes: { claude: primary, claude2: backup }, wanted: [], prompt: 'Do work.', project, task: 'Do work.', deferRecord: true,
+          logPath: join(runs, 'primary.log'), usageFile: join(runs, 'primary.usage.json'), name: 'primary',
+        })
+        expect(run.code).toBe(1)
+        expect(run.record.failover).toEqual({ kind: 'rate-limit', to: 'claude2', refused: true })
+        expect(messages.some((line) => line.includes("The ultra reasoning level is not one claude2's harness has. It has: low, medium, high, xhigh, max."))).toBe(true)
+      } finally {
+        spy.mockRestore()
       }
     } finally {
       log.mockRestore()

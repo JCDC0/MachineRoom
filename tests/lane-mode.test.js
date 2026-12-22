@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { readAllLanes } from '../server/agents-config.js'
 import { readLanes } from '../server/lanes-source.js'
-import { commandFor, laneModeProblem, laneWithOverrides, parseRunArgs, runListLine, runRecord } from '../src/briefs/run.js'
+import { commandFor, laneModeProblem, laneReasoningNotice, laneReasoningProblem, laneWithOverrides, parseRunArgs, recordedReasoningFor, runListLine, runRecord } from '../src/briefs/run.js'
 import { MODES } from '../src/control/modes.js'
 import { makeTempDir } from './helpers/tempRoot.js'
 
@@ -180,6 +180,103 @@ describe('run-lane refuses a bad mode before it starts', () => {
       expect(existsSync(join(folder, '.worktrees'))).toBe(false)
       expect(existsSync(join(folder, 'runs'))).toBe(false)
       expect(existsSync(join(folder, 'runs', 'opencode.lock'))).toBe(false)
+    } finally {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+})
+
+function writeCustomLaneFile(folder, saved) {
+  const path = join(folder, 'lanes.json')
+  writeFileSync(path, `${JSON.stringify(saved, null, 2)}\n`)
+  return path
+}
+
+describe('lane reasoning effort', () => {
+  it('passes --effort on Claude for valid reasoning or cli.effort and omits it otherwise', () => {
+    expect(commandFor({ lane: lanes.claude, prompt, env, title }).args).not.toContain('--effort')
+    expect(commandFor({ lane: { ...lanes.claude, reasoning: 'high' }, prompt, env, title }).args).toEqual([
+      '-p', prompt, '--output-format', 'stream-json', '--verbose', '--model', 'claude-opus-5-6', '--dangerously-skip-permissions', '--effort', 'high',
+    ])
+    expect(commandArgs(lanes.claude, { ...lanes.claude.cli, effort: 'xhigh' })).toContain('--effort')
+    expect(commandArgs(lanes.claude, { ...lanes.claude.cli, effort: 'xhigh' }).slice(-2)).toEqual(['--effort', 'xhigh'])
+    expect(commandFor({ lane: { ...lanes.claude, reasoning: 'low', cli: { ...lanes.claude.cli, effort: 'high' } }, prompt, env, title }).args.slice(-2)).toEqual(['--effort', 'low'])
+    expect(commandFor({ lane: { ...lanes.claude, reasoning: 'ultra' }, prompt, env, title }).args).not.toContain('--effort')
+    expect(commandFor({ lane: { ...lanes.claude, reasoning: '', cli: { ...lanes.claude.cli, effort: 'high' } }, prompt, env, title }).args).not.toContain('--effort')
+  })
+
+  it('validates allowed Claude levels and refuses any other level', () => {
+    for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) {
+      expect(laneReasoningProblem({ ...lanes.claude, reasoning: level }, 'claude')).toBe('')
+    }
+    expect(laneReasoningProblem({ ...lanes.claude, reasoning: 'ultra' }, 'claude')).toBe("The ultra reasoning level is not one claude's harness has. It has: low, medium, high, xhigh, max.")
+    expect(laneReasoningProblem({ cli: { harness: 'claude', effort: 'ultra' } }, 'claude')).toBe("The ultra reasoning level is not one claude's harness has. It has: low, medium, high, xhigh, max.")
+    expect(laneReasoningProblem(lanes.claude, 'claude')).toBe('')
+    expect(laneReasoningProblem({ ...lanes.agy, reasoning: 'high' }, 'agy')).toBe('')
+  })
+
+  it('warns when a harness ignores reasoning and keeps unused levels out of the record', () => {
+    expect(laneReasoningNotice({ ...lanes.agy, reasoning: 'high' }, 'agy')).toBe("The agy lane's harness ignores the high reasoning level.")
+    expect(laneReasoningNotice({ cli: { harness: 'agy', effort: 'high' } }, 'agy')).toBe("The agy lane's harness ignores the high reasoning level.")
+    expect(laneReasoningNotice(lanes.agy, 'agy')).toBe('')
+    expect(laneReasoningNotice({ ...lanes.claude, reasoning: 'high' }, 'claude')).toBe('')
+    expect(recordedReasoningFor({ ...lanes.claude, reasoning: 'high' })).toBe('high')
+    expect(recordedReasoningFor({ cli: { harness: 'claude', effort: 'xhigh' } })).toBe('xhigh')
+    expect(recordedReasoningFor({ ...lanes.claude, reasoning: 'ultra' })).toBeNull()
+    expect(recordedReasoningFor(lanes.claude)).toBeNull()
+    expect(recordedReasoningFor(lanes.codex)).toBe('high')
+    expect(recordedReasoningFor({ ...lanes.agy, reasoning: 'high' })).toBeNull()
+    expect(recordedReasoningFor({ cli: { harness: 'agy', effort: 'high' } })).toBeNull()
+    expect(recordedReasoningFor({ reasoning: 'max', cli: { harness: 'opencode', model: 'm' } })).toBe('max')
+    expect(recordedReasoningFor({ reasoning: 'max', cli: { harness: 'opencode' } })).toBeNull()
+  })
+
+  it('refuses a bad Claude reasoning level in run-lane before creating files', () => {
+    const folder = makeTempDir('machine-room-claude-effort-bad-')
+    try {
+      const path = writeCustomLaneFile(folder, {
+        claude: { name: 'Claude', worktree: join(folder, '.worktrees', 'claude'), cli: { harness: 'claude', bin: 'claude', model: 'claude-opus-5-6' } },
+      })
+      const result = spawnSync(process.execPath, [RUN_LANE_SCRIPT, 'claude', 'T1', '--reasoning', 'ultra', '--dry-run'], {
+        env: { ...process.env, MACHINEROOM_LANES_FILE: path, MACHINEROOM_RUNS: join(folder, 'runs') },
+        encoding: 'utf8',
+        timeout: 60000,
+      })
+      expect(result.status, result.stderr).toBe(1)
+      expect(result.stderr).toContain("The ultra reasoning level is not one claude's harness has. It has: low, medium, high, xhigh, max.")
+      expect(result.stdout).not.toContain('Dry run, nothing started.')
+      expect(existsSync(join(folder, '.worktrees'))).toBe(false)
+      expect(existsSync(join(folder, 'runs'))).toBe(false)
+    } finally {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('prints --effort on a Claude dry run from lanes.json and warns on an AGY dry run', () => {
+    const folder = makeTempDir('machine-room-effort-dry-')
+    try {
+      const project = join(folder, 'project')
+      mkdirSync(project, { recursive: true })
+      const path = writeCustomLaneFile(folder, {
+        claude: { name: 'Claude', worktree: join(folder, '.worktrees', 'claude'), cli: { harness: 'claude', bin: 'claude', model: 'claude-opus-5-6', effort: 'high' } },
+        agy: { name: 'AGY', worktree: join(folder, '.worktrees', 'agy'), cli: { harness: 'agy', bin: 'agy', model: 'gemini-helium-high' } },
+      })
+      const claudeRun = spawnSync(process.execPath, [RUN_LANE_SCRIPT, 'claude', '--project', project, '--task', 'Do work.', '--dry-run'], {
+        env: { ...process.env, MACHINEROOM_LANES_FILE: path, MACHINEROOM_RUNS: join(folder, 'runs') },
+        encoding: 'utf8',
+        timeout: 60000,
+      })
+      expect(claudeRun.status, `${claudeRun.stdout}\n${claudeRun.stderr}`).toBe(0)
+      expect(claudeRun.stdout).toContain('"--effort","high"')
+
+      const agyRun = spawnSync(process.execPath, [RUN_LANE_SCRIPT, 'agy', '--project', project, '--task', 'Do work.', '--reasoning', 'high', '--dry-run'], {
+        env: { ...process.env, MACHINEROOM_LANES_FILE: path, MACHINEROOM_RUNS: join(folder, 'runs') },
+        encoding: 'utf8',
+        timeout: 60000,
+      })
+      expect(agyRun.status, `${agyRun.stdout}\n${agyRun.stderr}`).toBe(0)
+      expect(agyRun.stdout).toContain("The agy lane's harness ignores the high reasoning level.")
+      expect(agyRun.stdout).not.toContain('--effort')
     } finally {
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { branchFor, briefFileList, buildPrompt, nextVersion, parseBriefs, parseRules } from '../src/briefs/briefs.js'
 import { commitAuthorFor, formatQueueSummary, parseQueue, parseQueueArgs, runQueue } from '../src/briefs/queue.js'
 import { maskKeys } from '../src/briefs/audit.js'
-import { briefProblems, briefWorktreeProblems, checkCommandLines, checkCommandProblem, childEnvironment, commandFor, continueFromProblem, createLaneLog, DEFAULT_MINUTES, fallbackProblem, failoverKind, filterRunsSince, formatOutcomes, formatStats, formatSummary, interruptSenderFrom, laneCommandProblem, laneLockBridgeStartedAt, laneLockLog, laneLockPids, laneLockStartedAt, laneLockText, laneModeProblem, laneStats, laneStopProblem, laneWithOverrides, limitedFor, maskProfilePaths, maskedQueueTasks, ORCHESTRATOR_LANE_PROBLEM, parseRunArgs, projectProblems, projectRunGit, retryStartProblem, runListLine, runRecord, sessionToolLines, splitCheckCommand, startFailureText, summarizeRun, unattendedPrompt, worktreeFor, WORKTREES_FOLDER } from '../src/briefs/run.js'
+import { briefProblems, briefWorktreeProblems, checkCommandLines, checkCommandProblem, childEnvironment, commandFor, continueFromProblem, createLaneLog, DEFAULT_MINUTES, fallbackProblem, failoverKind, filterRunsSince, formatOutcomes, formatStats, formatSummary, interruptSenderFrom, laneCommandProblem, laneLockBridgeStartedAt, laneLockLog, laneLockPids, laneLockStartedAt, laneLockText, laneModeProblem, laneReasoningNotice, laneReasoningProblem, laneStats, laneStopProblem, laneWithOverrides, limitedFor, maskProfilePaths, maskedQueueTasks, ORCHESTRATOR_LANE_PROBLEM, parseRunArgs, projectProblems, projectRunGit, recordedReasoningFor, retryStartProblem, runListLine, runRecord, sessionToolLines, splitCheckCommand, startFailureText, summarizeRun, unattendedPrompt, worktreeFor, WORKTREES_FOLDER } from '../src/briefs/run.js'
 import { outcomeTable } from '../server/outcomes.js'
 import { claudeProjectSlug } from '../server/claude-sessions.js'
 import { hermesHome } from '../server/hermes-sessions.js'
@@ -1837,6 +1837,8 @@ async function runQueueProject({ options, lane, lanes }) {
     console.log(`branch: ${dryBranch}`)
     console.log(`tests: ${test || 'none, the project has no tests'}`)
     tasks.forEach((task, index) => console.log(`${index + 1}. ${task}`))
+    const reasoningNotice = laneReasoningNotice(lane, options.lane)
+    if (reasoningNotice) console.log(reasoningNotice)
     console.log('Dry run, nothing started.')
     return 0
   }
@@ -1956,7 +1958,7 @@ async function runQueueProject({ options, lane, lanes }) {
           briefs: [],
           model: lane?.cli?.model || null,
           mode: lane?.cli?.mode,
-          reasoning: lane?.reasoning ?? null,
+          reasoning: recordedReasoningFor(lane),
           startedAt: queueStartedAt,
           minutes: 0,
           exitCode: 1,
@@ -2066,6 +2068,8 @@ async function main() {
   }
   const modeProblem = laneModeProblem(lane, options.lane)
   if (modeProblem) throw new Error(modeProblem)
+  const reasoningProblem = laneReasoningProblem(lane, options.lane)
+  if (reasoningProblem) throw new Error(reasoningProblem)
   if (options.lane === 'orchestrator') {
     console.log(ORCHESTRATOR_LANE_PROBLEM)
     return 1
@@ -2103,6 +2107,8 @@ async function main() {
       const command = commandFor({ lane: laneRunProgram(lane, { folder }).lane, prompt, env: process.env, usageFile, title: name, cwd: project, mcpConfig: mcpConfigPath })
       const test = checkDisplay(testCommandFor(project, options.test))
       printCommand(command, prompt, { mcpConfig: mcpConfigPath, mcpServers: enabledServers })
+      const reasoningNotice = laneReasoningNotice(lane, options.lane)
+      if (reasoningNotice) console.log(reasoningNotice)
       console.log(`tests: ${test || 'none, the project has no tests'}`)
       console.log('Dry run, nothing started.')
       return 0
@@ -2200,6 +2206,8 @@ async function main() {
     const dryPrompt = dryInterrupt ? `${prompt}\n\n${dryInterrupt}` : prompt
     const command = commandFor({ lane: codex.lane, prompt: dryPrompt, env: process.env, usageFile, title: name, mcpConfig: mcpConfigPath })
     printCommand(command, dryPrompt, { mcpConfig: mcpConfigPath, mcpServers: enabledServers })
+    const reasoningNotice = laneReasoningNotice(lane, options.lane)
+    if (reasoningNotice) console.log(reasoningNotice)
     if (start) {
       const from = start.from && start.from !== start.startBranch ? ` (the worktree was on ${start.from})` : ''
       console.log(`start branch: ${start.startBranch}${from}`)
@@ -2283,6 +2291,11 @@ async function startFailover({ laneKey, target, lanes, options, wanted, prompt, 
   const modeProblem = laneModeProblem(fallbackLane, target)
   if (modeProblem) {
     console.log(modeProblem)
+    return null
+  }
+  const reasoningProblem = laneReasoningProblem(fallbackLane, target)
+  if (reasoningProblem) {
+    console.log(reasoningProblem)
     return null
   }
   if (!project) {
@@ -2389,6 +2402,8 @@ export function laneConfigBody({ harness, mode, enabledServers, needsMcp }) {
 
 export async function startLane({ options, lane, lanes, wanted, prompt, logPath, usageFile, name, project = '', task = '', queue = null, lockPath = '', projectBranch = null, deferRecord = false, base = '', openLog = createWriteStream, branchSuffix = '', failoverFrom = null, promptFor = null, startedAt: givenStartedAt = null, bridgeStartedAt = null, onStart = null, laneTicket = '', worktreeSetup = '' }) {
   if (readHarnessSettings(runsFolder()).off.includes(lane?.cli?.harness)) throw new Error(HARNESS_OFF_PROBLEM)
+  const reasoningProblem = laneReasoningProblem(lane, options?.lane)
+  if (reasoningProblem) throw new Error(reasoningProblem)
   if (options?.failedOver !== true) {
     const problem = fallbackProblem({ laneKey: options?.lane, fallback: lane?.fallback, lanes })
     if (problem !== '') throw new Error(problem)
@@ -2475,7 +2490,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       lane: options.lane, briefHash, briefs: project ? [] : wanted.map((brief) => brief.id),
       ...(sessionIdFromLine ? {} : { sessionId }),
       startedAt: new Date(startedAt).toISOString(), branch: checkpoint?.branch ?? '',
-      harness: lane.cli.harness, model: lane.cli.model, reasoning: lane.reasoning, mode: lane.cli.mode,
+      harness: lane.cli.harness, model: lane.cli.model, reasoning: recordedReasoningFor(lane), mode: lane.cli.mode,
       ...(bridgeStartedAt === null ? {} : { bridgeStartedAt: new Date(bridgeStartedAt).toISOString() }),
       ...(runBase ? { base: runBase } : {}),
       ...(continueFrom ? { continues: continueFrom } : {}),
@@ -2915,7 +2930,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
         briefs: project ? [] : wanted.map((brief) => brief.id),
         model: lane.cli.model,
         mode: lane.cli.mode,
-        reasoning: lane.reasoning ?? null,
+        reasoning: recordedReasoningFor(lane),
         startedAt,
         minutes,
         exitCode: result.code,
@@ -2963,7 +2978,7 @@ export async function startLane({ options, lane, lanes, wanted, prompt, logPath,
       briefs: project ? [] : wanted.map((brief) => brief.id),
       model: lane.cli.model,
       mode: lane.cli.mode,
-      reasoning: lane.reasoning ?? null,
+      reasoning: recordedReasoningFor(lane),
       startedAt,
       minutes,
       exitCode: result.code,

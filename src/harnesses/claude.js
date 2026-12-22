@@ -118,6 +118,8 @@ export function claudeContextWindow(log, model) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : null
 }
 
+export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+
 export const claudeHarness = {
   key: 'claude',
   name: 'Claude Code',
@@ -125,14 +127,18 @@ export const claudeHarness = {
   defaultProgram: 'claude',
   adapterType: 'claude_local',
   commitAuthor: { label: 'Claude', address: 'noreply@anthropic.com' },
+  efforts: CLAUDE_EFFORTS,
   createParser: createClaudeParser,
-  command({ cli, prompt, env = {}, folder, sessionId, mcpConfig, mode } = {}) {
+  command({ cli, prompt, env = {}, folder, sessionId, mcpConfig, mode, reasoning } = {}) {
     const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose']
     if (cli.model) args.push('--model', cli.model)
     if (mode === 'plan' || mode === 'edits' || mode === 'auto') args.push('--permission-mode', mode === 'edits' ? 'acceptEdits' : mode)
     else args.push('--dangerously-skip-permissions')
     if (typeof mcpConfig === 'string' && mcpConfig.trim() !== '') args.push('--mcp-config', mcpConfig.trim())
     if (typeof sessionId === 'string' && sessionId !== '') args.push('--session-id', sessionId)
+    const effort = reasoning ?? cli?.effort
+    const level = typeof effort === 'string' ? effort.trim() : ''
+    if (level !== '' && CLAUDE_EFFORTS.includes(level)) args.push('--effort', level)
     return { file: expandBin(cli.bin, env), args, cwd: folder }
   },
   readLine() {
