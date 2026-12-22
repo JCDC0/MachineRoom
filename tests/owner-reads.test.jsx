@@ -168,3 +168,158 @@ describe('Owner status recovery', () => {
   })
 })
 
+describe('View-only room loop guard', () => {
+  const base = 'http://bridge-view-only'
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+  async function flush(turns = 5) {
+    for (let i = 0; i < turns; i += 1) await settle(5)
+  }
+
+  function makeViewOnlyClient({ targetBase = base, noLock = false, statusCap = 20, listCap = 10 } = {}) {
+    const session = createOwnerSession({ setTimer: () => 1, clearTimer: () => {} })
+    session.select(targetBase)
+    const counts = { status: 0, mcpServers: 0, harnessModels: 0 }
+    let overflow = ''
+    const fakeFetch = vi.fn(async (url) => {
+      const target = String(url)
+      if (target.endsWith('/api/owner/status')) {
+        counts.status += 1
+        if (counts.status > statusCap) {
+          overflow = overflow || 'status cap exceeded'
+          return json({ pairing: true })
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        return json({ pairing: false })
+      }
+      if (target.endsWith('/api/owner/pair')) {
+        return json({
+          credential: ['fake', 'view', 'only', 'cred'].join('-'),
+          expiresAt: new Date(Date.now() + 60000).toISOString(),
+        })
+      }
+      if (target.endsWith('/api/mcp/servers')) {
+        counts.mcpServers += 1
+        if (counts.mcpServers > listCap) {
+          overflow = overflow || 'mcpServers cap exceeded'
+          return json({ error: 'cap exceeded' }, 500)
+        }
+        if (noLock || session.unlocked()) return json({ servers: [] })
+        return json({ error: 'Owner controls are off for this room.', owner: true }, 401)
+      }
+      if (target.includes('/api/harnesses/') && target.endsWith('/models')) {
+        counts.harnessModels += 1
+        if (counts.harnessModels > listCap) {
+          overflow = overflow || 'harnessModels cap exceeded'
+          return json({ error: 'cap exceeded' }, 500)
+        }
+        if (noLock || session.unlocked()) return json({ models: [{ id: 'm1', name: 'Model 1' }] })
+        return json({ error: 'Owner controls are off for this room.', owner: true }, 401)
+      }
+      return json({}, 404)
+    })
+    const client = {
+      ownerSession: session,
+      ownerStatus: () => session.status(targetBase, fakeFetch),
+      pairOwner: (value) => session.pair(targetBase, value, fakeFetch),
+      mcpServers: async () => {
+        const res = await session.request(targetBase, '/api/mcp/servers', {}, fakeFetch)
+        if (!res.ok) throw new Error('Owner controls are off for this room.')
+        return res.json()
+      },
+      harnessModels: async (arg) => {
+        const harness = typeof arg === 'string' ? arg : arg?.harness || 'codex'
+        const res = await session.request(targetBase, `/api/harnesses/${harness}/models`, {}, fakeFetch)
+        if (!res.ok) throw new Error('Owner controls are off for this room.')
+        return res.json()
+      },
+    }
+    return { client, counts, overflow: () => overflow }
+  }
+
+  it('asks each list at most once and stops checking status after a 401 with pairing false', async () => {
+    const view = makeViewOnlyClient()
+    await withDom(async ({ container, root }) => {
+      await act(async () => root.render(<McpSettings client={view.client} />))
+      await flush(8)
+      expect(view.overflow()).toBe('')
+      expect(view.counts.mcpServers).toBe(1)
+      const statusAfterRefusal = view.counts.status
+      expect(statusAfterRefusal).toBeLessThanOrEqual(4)
+      await flush(4)
+      expect(view.counts.status).toBe(statusAfterRefusal)
+      expect(view.counts.mcpServers).toBe(1)
+      expect(container.textContent).toContain(message)
+      expect(container.textContent).not.toContain('Loading servers...')
+    })
+  })
+
+  it('keeps two hooks stopped on a view-only room', async () => {
+    const view = makeViewOnlyClient()
+    await withDom(async ({ container, root }) => {
+      await act(async () => root.render(<><McpSettings client={view.client} /><Harness client={view.client} /></>))
+      await flush(8)
+      expect(view.overflow()).toBe('')
+      expect(view.counts.mcpServers).toBe(1)
+      expect(view.counts.harnessModels).toBe(1)
+      const statusAfterRefusal = view.counts.status
+      expect(statusAfterRefusal).toBeLessThanOrEqual(4)
+      await flush(4)
+      expect(view.counts.status).toBe(statusAfterRefusal)
+      expect(view.counts.mcpServers).toBe(1)
+      expect(view.counts.harnessModels).toBe(1)
+      expect(container.textContent).toContain(message)
+      expect(container.textContent).not.toContain('Loading servers...')
+    })
+  })
+
+  it('still reads owner lists on a bridge with no lock', async () => {
+    const view = makeViewOnlyClient({ noLock: true })
+    await withDom(async ({ container, root }) => {
+      await act(async () => root.render(<><McpSettings client={view.client} /><Harness client={view.client} /></>))
+      await flush(4)
+      expect(view.overflow()).toBe('')
+      expect(view.counts.mcpServers).toBe(1)
+      expect(view.counts.harnessModels).toBe(1)
+      expect(container.textContent).not.toContain(message)
+    })
+  })
+
+  it('reads each list once after an unlock following a refusal', async () => {
+    const view = makeViewOnlyClient()
+    await withDom(async ({ container, root }) => {
+      await act(async () => root.render(<><McpSettings client={view.client} /><Harness client={view.client} /></>))
+      await flush(6)
+      expect(view.overflow()).toBe('')
+      expect(view.counts.mcpServers).toBe(1)
+      expect(view.counts.harnessModels).toBe(1)
+      expect(container.textContent).toContain(message)
+
+      await act(async () => { await view.client.pairOwner(['pairing', 'value', 'for', 'unlock'].join('-')) })
+      await flush(4)
+      expect(view.counts.mcpServers).toBe(2)
+      expect(view.counts.harnessModels).toBe(2)
+      expect(container.textContent).not.toContain(message)
+      await flush(4)
+      expect(view.counts.mcpServers).toBe(2)
+      expect(view.counts.harnessModels).toBe(2)
+    })
+  })
+
+  it('opens reads again when switched to another client with no lock', async () => {
+    const locked = makeViewOnlyClient({ targetBase: 'http://bridge-one' })
+    const open = makeViewOnlyClient({ targetBase: 'http://bridge-two', noLock: true })
+    await withDom(async ({ container, root }) => {
+      await act(async () => root.render(<McpSettings client={locked.client} />))
+      await flush(6)
+      expect(locked.counts.mcpServers).toBe(1)
+      expect(container.textContent).toContain(message)
+
+      await act(async () => root.render(<McpSettings client={open.client} />))
+      await flush(4)
+      expect(open.counts.mcpServers).toBe(1)
+      expect(container.textContent).not.toContain(message)
+    })
+  })
+})
+

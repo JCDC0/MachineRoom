@@ -63,3 +63,15 @@ describe('owner session', () => {
     expect(await session.status(base, fetcher)).toEqual({ pairing: true })
   })
 })
+
+it('forgets a refusal when another bridge is selected', async () => {
+  const session = createOwnerSession({ setTimer: () => 1, clearTimer: () => {} })
+  const refuse = async () => answer({ owner: true }, 401)
+  session.select('http://bridge-one')
+  await session.request('http://bridge-one', '/api/mcp/servers', {}, refuse)
+  expect(session.ownerRequired()).toBe(true)
+  session.select('http://bridge-one')
+  expect(session.ownerRequired()).toBe(true)
+  session.select('http://bridge-two')
+  expect(session.ownerRequired()).toBe(false)
+})

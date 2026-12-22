@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep `useOwnerRead` closed after an owner 401 even when `GET /api/owner/status` answers `{ pairing: false }`, stopping view-only rooms from asking for owner lists in a loop until unlock or a new client, and forget the refusal when another bridge is selected (P1050).
 - Record a primary whose interrupt met its backup as stopped after it moved to the backup lane, on the primary's own branch, say in the refusal that both runs were stopped and a new run is needed, and give a stop 30 seconds (`LIST_TIMEOUT_MS` plus `KILL_TIMEOUT_MS`) so a slow process listing no longer has it killed halfway (P1049, review 130 findings 3 and 4, test audit 5 findings 3 to 5).
 - Keep the Meters reads in order: the newest costs or lane results read owns the loading line, the error and the numbers, a failed background read keeps the lane results on screen with the error above them, and `Refresh` reloads both (P1048, review 130 findings 1, 2 and 5, test audit 5 findings 1 and 2).
 - Refuse to continue a primary interrupt when `stopRunningItem` finds a shared backup (`sharedBackup` or `sharedBackupAfter`): record the backup as stopped instead of interrupted, write no interrupt file, start no continuation, notify the lane head to send the reply again, record review 129 findings 2 and 3 in `docs/agents/architecture/LIMITS.md`, and mark findings 1 to 5 in `docs/agents/AUDIT-2026-12-REVIEW-129.md` (P1045, review 129 finding 1).

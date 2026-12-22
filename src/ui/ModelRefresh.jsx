@@ -18,19 +18,24 @@ export function useOwnerRead(client) {
     let active = true
     let ticket = 0
     const required = () => client?.ownerSession?.ownerRequired?.() === true
+    let sawRequired = required()
     function readStatus() {
       const current = ++ticket
       if (required()) setState({ client, pairing: true })
       client.ownerStatus().then((status) => {
-        if (active && current === ticket) setState({ client, pairing: status?.pairing === true })
+        if (active && current === ticket) setState({ client, pairing: status?.pairing === true || required() })
       }).catch(() => {
         if (active && current === ticket) setState({ client, pairing: required() })
       })
     }
-    setState({ client, pairing: required() ? true : null })
+    setState({ client, pairing: sawRequired ? true : null })
     const unsubscribe = client?.ownerSession?.subscribe(() => {
       if (!active) return
-      if (required() && typeof client?.ownerStatus === 'function') readStatus()
+      const isRequired = required()
+      const newlyRequired = isRequired && !sawRequired
+      sawRequired = isRequired
+      if (newlyRequired && typeof client?.ownerStatus === 'function') readStatus()
+      else if (isRequired) setState({ client, pairing: true })
       update((n) => n + 1)
     })
     if (typeof client?.ownerStatus !== 'function' || !client?.ownerSession) {
@@ -40,7 +45,9 @@ export function useOwnerRead(client) {
     }
     return () => { active = false; unsubscribe?.() }
   }, [client])
-  const pairing = state.client === client ? state.pairing : null
+  const pairing = state.client === client
+    ? (client?.ownerSession?.ownerRequired?.() === true ? true : state.pairing)
+    : null
   return pairing === false || (pairing === true && client?.ownerSession?.unlocked() === true)
 }
 

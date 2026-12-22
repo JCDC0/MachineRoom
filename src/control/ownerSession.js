@@ -22,7 +22,7 @@ export function createOwnerSession({ now = Date.now, setTimer = setTimeout, clea
   }
   function select(value) {
     const next = address(value)
-    if (base !== next) { lock(); base = next }
+    if (base !== next) { ownerRequired = false; lock(); base = next }
   }
   function unlocked() {
     if (credential && now() >= expiresAt) lock()
