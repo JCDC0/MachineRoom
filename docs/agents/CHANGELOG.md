@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Pass `npm_config_update_notifier` in `LANE_ENV_NAMES` (without a wider `npm_` rule), write `writeRunLock` atomically via temp file and rename, retry transient `could not stop:` interrupt failures while the run stays alive, and add masked timeout diagnostics to the two interrupt chain tests (P1051).
+- Pass `npm_config_update_notifier` in `LANE_ENV_NAMES` (without a wider `npm_` rule), write `writeRunLock` atomically via temp file and rename (20 short tries, then in place, because Windows refuses to replace a file that is being read), retry transient `could not stop:` interrupt failures while the run stays alive, and add masked timeout diagnostics to the two interrupt chain tests (P1051).
 
 - Keep `useOwnerRead` closed after an owner 401 even when `GET /api/owner/status` answers `{ pairing: false }`, stopping view-only rooms from asking for owner lists in a loop until unlock or a new client, and forget the refusal when another bridge is selected (P1050).
 - Record a primary whose interrupt met its backup as stopped after it moved to the backup lane, on the primary's own branch, say in the refusal that both runs were stopped and a new run is needed, and give a stop 30 seconds (`LIST_TIMEOUT_MS` plus `KILL_TIMEOUT_MS`) so a slow process listing no longer has it killed halfway (P1049, review 130 findings 3 and 4, test audit 5 findings 3 to 5).

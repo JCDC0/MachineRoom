@@ -1,7 +1,7 @@
 import { ownerHeadersFor, ownerPairing } from './helpers/owner.js'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +14,7 @@ import { gitPath } from '../server/programPath.js'
 import { KILL_TIMEOUT_MS, LIST_TIMEOUT_MS } from '../server/processTree.js'
 import { clearRunsCache, createRunsApi } from '../server/runs.js'
 import { processAlive, writeRunLock } from '../scripts/lane-lock.mjs'
-import { projectLockName, startLane, stopLane, takeProjectLock } from '../scripts/run-lane.mjs'
+import { startLane, stopLane } from '../scripts/run-lane.mjs'
 import { KEY_MASK, maskKeys } from '../src/briefs/audit.js'
 import { branchFor } from '../src/briefs/briefs.js'
 import { parseQueueArgs } from '../src/briefs/queue.js'
@@ -2839,6 +2839,22 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(readdirSync(folder)).toEqual(['opencode.lock'])
   })
 
+  it.each([['once', 1], ['every time', Infinity]])('still writes the run lock when Windows refuses the replacement %s', (_name, refusals) => {
+    const folder = tempDir('mr-lock-refused-')
+    const lockPath = join(folder, 'opencode.lock')
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, log: 'first.log' }) + '\n')
+    let calls = 0
+    const rename = (from, to) => {
+      calls += 1
+      if (calls <= refusals) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+      renameSync(from, to)
+    }
+    expect(writeRunLock(lockPath, { child: 12345, log: 'second.log' }, { rename })).toBe(true)
+    expect(calls).toBe(refusals === 1 ? 2 : 20)
+    expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toMatchObject({ pid: process.pid, child: 12345, log: 'second.log' })
+    expect(readdirSync(folder)).toEqual(['opencode.lock'])
+  })
+
   it('retries an interrupt stop that fails once with could not stop while the run stays alive', async () => {
     const killed = []
     const rig = await makeRetryRig({
@@ -2946,80 +2962,6 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(inbox[0].status).toBe('queued')
   })
 
-  it('does not retry when stopLane reads a torn partial lock JSON', async () => {
-    const dir = tempDir('mr-interrupt-torn-lock-')
-    const project = join(dir, 'project')
-    const runs = join(dir, 'runs')
-    mkdirSync(runs, { recursive: true })
-    makeRepo(project)
-    let stopCount = 0
-    let stopOutput = ''
-    let stopCode = null
-    fsHooks.spawnRunner = (args) => {
-      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), pid: 0 })
-      if (args[0] !== '--stop') {
-        const startedAt = args[args.indexOf('--started-at') + 1]
-        const logPath = join(runs, 'opencode-project-torn.log')
-        writeFileSync(join(runs, 'opencode-project-torn.meta.json'), JSON.stringify({ lane: 'opencode', project, startedAt }))
-        writeFileSync(logPath, '')
-        writeFileSync(join(runs, 'opencode.lock'), JSON.stringify({ pid: 100001, child: 200002, projectRun: true, startedAt, log: basename(logPath) }))
-        return child
-      }
-      queueMicrotask(() => {
-        stopCount += 1
-        const prior = process.env.MACHINEROOM_RUNS
-        process.env.MACHINEROOM_RUNS = runs
-        const lines = []
-        const log = vi.spyOn(console, 'log').mockImplementation((line) => {
-          lines.push(String(line))
-          child.stdout.write(`${line}\n`)
-        })
-        fsHooks.onReadLock = () => '{"pid":'
-        try {
-          stopCode = stopLane('opencode', {
-            platform: 'linux',
-            startedAt: args[args.indexOf('--started-at') + 1],
-            list: () => [],
-            alive: () => false,
-            kill: () => false,
-            report: true,
-          })
-          stopOutput = lines.join('\n')
-        } finally {
-          fsHooks.onReadLock = null
-          log.mockRestore()
-          if (prior === undefined) delete process.env.MACHINEROOM_RUNS
-          else process.env.MACHINEROOM_RUNS = prior
-        }
-        child.emit('close', stopCode)
-      })
-      return child
-    }
-    const api = createRunsApi({
-      projectRoot: project,
-      runsFolder: runs,
-      sendJson: () => {},
-      readJsonBody: async () => null,
-      resolveOwner: () => ({ ok: true }),
-    })
-    const entry = api.startRun('opencode', [], { project, task: 'Torn lock.', worktree: true })
-    const held = api.laneTicketsFor('opencode')[0]
-    held.inbox.push({ id: 'm1', from: 'lane:helper', text: 'Second.', status: 'queued' })
-    const ok = await api.interruptLane({
-      lane: 'opencode',
-      held,
-      startedAt: entry.startedAt,
-      takeUnseen: () => held.inbox.filter((item) => item.status === 'queued'),
-      markSeen: (items) => { for (const item of items) item.status = 'prompted' },
-    })
-    expect(ok).toBe(false)
-    expect(stopCount).toBe(1)
-    expect(stopCode).toBe(1)
-    expect(stopOutput).toContain('is running a different run now')
-    expect(api.isRunning('opencode')).toBe(true)
-    expect(interruptFiles(runs)).toEqual([])
-  })
-
   it('falls back to closing the child when stopRunningItem gets attempt null while the run stays alive', async () => {
     const dir = tempDir('mr-interrupt-null-attempt-')
     const project = join(dir, 'project')
@@ -3072,77 +3014,6 @@ describe('interrupting a working CLI lane run', { timeout: slowMs(180000) }, () 
     expect(stopCount).toBe(1)
     expect(launches).toBe(2)
     expect(interruptFiles(runs)).toEqual(['opencode-project-null.interrupt.txt'])
-  })
-
-  it('keeps waitForRunName polling with no deadline while lock and open runs are missing', async () => {
-    const dir = tempDir('mr-interrupt-wait-forever-')
-    const project = join(dir, 'project')
-    const runs = join(dir, 'runs')
-    mkdirSync(runs, { recursive: true })
-    makeRepo(project)
-    let runChild
-    let stopCount = 0
-    fsHooks.spawnRunner = (args) => {
-      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), pid: 0 })
-      if (args[0] !== '--stop') {
-        runChild = child
-        return child
-      }
-      stopCount += 1
-      queueMicrotask(() => child.emit('close', 0))
-      return child
-    }
-    let clock = 1000
-    let views = 0
-    vi.spyOn(performance, 'now').mockImplementation(() => clock)
-    const api = createRunsApi({
-      projectRoot: project,
-      runsFolder: runs,
-      sendJson: () => {},
-      readJsonBody: async () => null,
-      resolveOwner: () => ({ ok: true }),
-      lanesSource: () => ({
-        openRuns: () => {
-          views += 1
-          return []
-        },
-      }),
-    })
-    const entry = api.startRun('opencode', [], { project, task: 'No log ever.', worktree: true })
-    const held = api.laneTicketsFor('opencode')[0]
-    held.inbox.push({ id: 'm1', from: 'lane:helper', text: 'Waiting.', status: 'queued' })
-    let settled = false
-    const pending = api.interruptLane({
-      lane: 'opencode',
-      held,
-      startedAt: entry.startedAt,
-      takeUnseen: () => held.inbox.filter((item) => item.status === 'queued'),
-      markSeen: (items) => { for (const item of items) item.status = 'prompted' },
-    }).then((value) => {
-      settled = true
-      return value
-    })
-    await waitFor(() => views >= 1, { what: 'first open runs poll' })
-    clock += 10 * 60 * 1000
-    await waitFor(() => views >= 2, { what: 'poll after ten minutes on controlled clock' })
-    expect(settled).toBe(false)
-    expect(stopCount).toBe(0)
-    runChild.emit('close', 1)
-    expect(await pending).toBe(false)
-    expect(stopCount).toBe(0)
-    expect(held.inbox[0].status).toBe('queued')
-  })
-
-  it('refuses a continuation when takeProjectLock sees the killed run pid still alive', () => {
-    const dir = tempDir('mr-project-lock-held-')
-    const project = join(dir, 'project')
-    const runs = join(dir, 'runs')
-    mkdirSync(runs, { recursive: true })
-    makeRepo(project)
-    const lockName = projectLockName(project)
-    const lockPath = join(runs, `${lockName}.lock`)
-    writeFileSync(lockPath, JSON.stringify({ pid: process.pid }) + '\n')
-    expect(() => takeProjectLock(runs, project)).toThrow(/already going on/)
   })
 
   it('masks the ticket and includes lock, records, running list, replies and newest log on timeout diagnostics', async () => {

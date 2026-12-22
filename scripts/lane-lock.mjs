@@ -91,17 +91,27 @@ export function writeLaneChild(path, childPid) {
   return writeRunLock(path, { child: childPid })
 }
 
-export function writeRunLock(path, { child, startedAt, bridgeStartedAt, log }) {
+export function writeRunLock(path, { child, startedAt, bridgeStartedAt, log }, { rename = renameSync } = {}) {
   const holder = readLaneLock(path)
   if (holder.pid !== process.pid) return false
+  const text = laneLockText({ ...holder, child, startedAt, bridgeStartedAt, log })
   const temp = `${path}.${process.pid}.tmp`
   try {
-    writeFileSync(temp, laneLockText({ ...holder, child, startedAt, bridgeStartedAt, log }))
-    renameSync(temp, path)
+    writeFileSync(temp, text)
+    // Windows refuses to replace a file another process is reading, and the bridge reads locks all the time.
+    for (let tries = 0; tries < 20; tries += 1) {
+      try {
+        rename(temp, path)
+        return true
+      } catch {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+      }
+    }
+    writeFileSync(path, text)
+    return true
   } finally {
     rmSync(temp, { force: true })
   }
-  return true
 }
 
 export function releaseLaneLock(path) {
