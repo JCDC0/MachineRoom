@@ -10,7 +10,7 @@ Findings 1 and 2 have the same cause and one fix, but they fail in different way
 ## Findings
 
 1. **High: a repository read that passes 10 seconds can leave `.git/index.lock` behind, and then every git write in the owner's project fails until the file is deleted by hand.**
-   Status: open.
+   Status: fixed by P1056.
    `server/git.js:224` (the `git status` of `GET /api/git`), `server/git.js:87-114` (`defaultGitRunner`, the timeout and the environment), `server/git.js:7` (`GIT_TIMEOUT_MS`, 10 seconds), `server/programPath.js:48` (`gitEnv`).
    A plain `git status` takes `.git/index.lock` for its last part, so that it can save the refreshed index. Git calls this an optional lock and has a switch that turns it off for background readers (`--no-optional-locks`, or `GIT_OPTIONAL_LOCKS=0`). The bridge never sets it. On Windows a timeout in `execFile` ends git at once, so git cannot remove its lock.
    Failing sequence:
@@ -24,7 +24,7 @@ Findings 1 and 2 have the same cause and one fix, but they fail in different way
    Fix: set `GIT_OPTIONAL_LOCKS: '0'` in the environment of `defaultGitRunner` in `server/git.js`. Git still takes the locks that a switch or a new branch needs, because those are not optional. `server/runs.js:192`, `server/orchestrators.js:176` and the status reads in `server/reviews.js` run a plain `git status` with the same environment, so setting it in `gitEnv` covers them all. A test can assert the environment.
 
 2. **Medium: the room's background repository read makes the owner's own `git add` or `git commit` fail now and then.**
-   Status: open.
+   Status: fixed by P1056, with the panel polls paused in a hidden tab.
    `server/git.js:224`, `src/Stage.jsx:1050` (every 60 seconds while the page is visible, and on each `git` notice), `src/ui/RepositoryPanel.jsx:76` (every 60 seconds, also in a hidden tab), `src/ui/Inspector.jsx:318` (every 10 seconds while the git card is selected, also in a hidden tab).
    This is the lock of finding 1, with no timeout needed. The answer is cached for one second only (`server/git.js:9`), so reads that do not fall together each start a `git status`, and a second tab adds its own.
    Failing sequence:
@@ -37,7 +37,7 @@ Findings 1 and 2 have the same cause and one fix, but they fail in different way
    Fix: the same line as finding 1. Pausing the two panel polls in a hidden tab with `pollWhileVisible` is a separate, smaller gain.
 
 3. **Low: a repository that belongs to another Windows account opens as an empty room, and the messages give a wrong reason.**
-   Status: open.
+   Status: fixed by P1056; the message shows the command with `$HOME` so it runs in PowerShell.
    `server/index.js:193-197` (`isGitNotRepoError`), `server/index.js:304-309` (`readTree`), `server/doctor.js:292-298`, `server/git.js:143-158` and `server/runs.js:142-145` (both `isGitCheckout`), `server/runs.js:1079`.
    Git refuses such a folder with `detected dubious ownership in repository`, for example when another account made the project. The tree read sees a git error that is not `not a git repository`, so it neither lists the files nor walks the folder, and it drops git's own reason.
    Failing sequence:

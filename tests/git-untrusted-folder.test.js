@@ -83,7 +83,7 @@ function makeLaneFixture() {
 }
 
 describe('dubious ownership untrusted folder messages', () => {
-  it('masks the home folder and quotes paths with spaces', () => {
+  it('names the home folder as $HOME so the command runs in PowerShell and bash, and quotes paths with spaces', () => {
     const user = userInfo().username
     const spaced = join(homedir(), 'my project')
     const stderr = `fatal: detected dubious ownership in repository at '${spaced.replace(/\\/g, '/')}'`
@@ -91,7 +91,9 @@ describe('dubious ownership untrusted folder messages', () => {
     const message = gitUntrustedMessage(spaced, stderr)
     expect(message).toContain(GIT_UNTRUSTED_HEADING)
     expect(message).toContain('git config --global --add safe.directory ')
-    expect(message).toMatch(/'(?:%USERPROFILE%|~)\/my project'/)
+    expect(message.endsWith('safe.directory "$HOME/my project"')).toBe(true)
+    expect(gitUntrustedMessage('C:/work/plain').endsWith('safe.directory C:/work/plain')).toBe(true)
+    expect(gitUntrustedMessage('C:/work/two words').endsWith('safe.directory "C:/work/two words"')).toBe(true)
     if (user) expect(message.toLowerCase()).not.toContain(user.toLowerCase())
   })
 

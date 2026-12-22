@@ -64,9 +64,9 @@ export function isGitUntrustedError(stderr) {
 function safeDirectoryTarget(folder, stderr = '') {
   const fromGit = /repository at '([^']+)'/i.exec(String(stderr ?? ''))?.[1]
   const raw = String(fromGit || folder || '').trim().replace(/[\r\n]/g, '').replace(/\\/g, '/')
-  const masked = maskProfilePaths(raw)
+  const masked = maskProfilePaths(raw).replace(/^(?:%USERPROFILE%|~)(?=\/|$)/i, () => '$HOME')
   if (masked === '') return 'FOLDER'
-  return /\s/.test(masked) ? `'${masked}'` : masked
+  return /[\s$]/.test(masked) ? `"${masked}"` : masked
 }
 
 export function gitUntrustedMessage(folder, stderr = '') {
