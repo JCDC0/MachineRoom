@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep reading a lane conversation while its run starts and offer Stop, show why a refused run was refused, describe the run that made the commit on the Merge card, count a merge made from the room in Lane results without orchestrator turns, and print local times (P1057, app audit 1).
+- Put the unlock field inside the first-run dialog, leave the dialog out of a room started without a pairing value, say there how to start one with it, show why a project switch was refused, let a served page use its own address after a saved preference, and fix the age, working count and overlaps app audit 1 found (P1058).
 - Stop the room's own git reads from taking the optional index lock (`GIT_OPTIONAL_LOCKS=0` in `gitEnv` and the runner scripts), which could leave `.git/index.lock` behind after a timeout or make the owner's `git add` fail, pause the repository and Inspector polls in a hidden tab, and say so with the `safe.directory` command when git does not trust a folder (P1056, review 131).
 - Pass `--effort LEVEL` on Claude Code lane runs from `reasoning ?? cli.effort`, refuse levels outside `low`, `medium`, `high`, `xhigh` and `max` before starting (including continued runs and backups), mark `agy` with `efforts: []` so dry runs print a notice and unused levels are not recorded, and record the effective reasoning level (P1055).
 - Move the Claude lanes, the orchestrator lane and the `opus` and `sonnet` names to `claude-opus-5-6` and `claude-sonnet-5-6`, and keep 5.5 in the model list so a saved choice still works. Antigravity lists only 5.5, so its entries stay.
