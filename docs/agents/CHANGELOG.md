@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Move the Claude lanes, the orchestrator lane and the `opus` and `sonnet` names to `claude-opus-5-6` and `claude-sonnet-5-6`, and keep 5.5 in the model list so a saved choice still works. Antigravity lists only 5.5, so its entries stay.
 - Pass `npm_config_update_notifier` in `LANE_ENV_NAMES` (without a wider `npm_` rule), write `writeRunLock` atomically via temp file and rename (20 short tries, then in place, because Windows refuses to replace a file that is being read), retry transient `could not stop:` interrupt failures while the run stays alive, and add masked timeout diagnostics to the two interrupt chain tests (P1051).
 
 - Keep `useOwnerRead` closed after an owner 401 even when `GET /api/owner/status` answers `{ pairing: false }`, stopping view-only rooms from asking for owner lists in a loop until unlock or a new client, and forget the refusal when another bridge is selected (P1050).
