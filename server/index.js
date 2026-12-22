@@ -2276,12 +2276,23 @@ export function createBridge(options = {}) {
           problems.push(`The ${problem.name} source stopped: ${problem.message}`)
         }
       }
+      const rawSwitchError = options.projectSwitchError
+      const projectSwitchError = rawSwitchError && typeof rawSwitchError === 'object'
+        && typeof rawSwitchError.path === 'string' && rawSwitchError.path.trim()
+        && typeof rawSwitchError.message === 'string' && rawSwitchError.message.trim()
+        ? {
+            path: rawSwitchError.path.trim(),
+            message: rawSwitchError.message.trim(),
+            ...(Number.isFinite(rawSwitchError.at) ? { at: rawSwitchError.at } : {}),
+          }
+        : null
       sendJson(req, res, 200, {
         ok: fatal === 0,
         problems,
         lanes: lanesSource !== null,
         sessions: sessionsSource !== null,
         ...(orchestrators ? { orchestrator: true } : {}),
+        ...(projectSwitchError ? { projectSwitchError } : {}),
         unparsed: { ...unreadable.counts(), since: unparsedSince },
         masked: { total: maskedTotal, since: maskedSince },
       })

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import OwnerUnlock from './OwnerUnlock.jsx'
 import { useDialogFocus } from './dialogFocus.js'
 import {
   SETUP_LATER,
@@ -33,21 +34,69 @@ export default function SetupCard({
   answer = undefined,
   onClose = NOOP,
   onCheck = NOOP,
+  onOpenChange = NOOP,
 }) {
   const [state, setState] = useState(answer)
   const [count, setCount] = useState(() => initialAgentCount(setupFromAnswer(answer)?.max))
   const [teams, setTeams] = useState([])
   const [projects, setProjects] = useState([])
   const [closed, setClosed] = useState(() => setupPostponed())
+  const [ownerState, setOwnerState] = useState(() => (
+    client && typeof client.ownerStatus === 'function' ? 'checking' : 'unknown'
+  ))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const cardRef = useRef(null)
   const onCheckRef = useRef(onCheck)
   onCheckRef.current = onCheck
+  const onOpenChangeRef = useRef(onOpenChange)
+  onOpenChangeRef.current = onOpenChange
 
   useEffect(() => {
-    if (closed || answer !== undefined) {
+    if (closed) {
+      setOwnerState('unknown')
+      onCheckRef.current()
+      return undefined
+    }
+    if (!client || typeof client.ownerStatus !== 'function') {
+      setOwnerState('unknown')
+      return undefined
+    }
+    let alive = true
+    setOwnerState('checking')
+    Promise.resolve()
+      .then(() => client.ownerStatus())
+      .then((status) => {
+        if (!alive) return
+        const required = client?.ownerSession?.ownerRequired?.() === true
+        if (status?.pairing === false && !required) {
+          setOwnerState('view-only')
+          onCheckRef.current()
+          return
+        }
+        setOwnerState(status?.pairing === true || required ? 'paired' : 'unknown')
+      })
+      .catch(() => {
+        if (!alive) return
+        setOwnerState('unknown')
+      })
+    return () => {
+      alive = false
+    }
+  }, [client, closed])
+
+  useEffect(() => {
+    const session = client?.ownerSession
+    if (!session || typeof session.subscribe !== 'function') return undefined
+    return session.subscribe(() => {
+      if (session.unlocked?.() === true) setError('')
+    })
+  }, [client])
+
+  useEffect(() => {
+    if (closed || ownerState === 'checking' || ownerState === 'view-only') return undefined
+    if (answer !== undefined) {
       onCheckRef.current()
       return undefined
     }
@@ -73,10 +122,10 @@ export default function SetupCard({
     return () => {
       alive = false
     }
-  }, [answer, client, closed])
+  }, [answer, client, closed, ownerState])
 
   useEffect(() => {
-    if (closed || !client) return undefined
+    if (closed || !client || ownerState === 'checking' || ownerState === 'view-only') return undefined
     let alive = true
     Promise.resolve()
       .then(() => client.teams?.())
@@ -93,13 +142,19 @@ export default function SetupCard({
     return () => {
       alive = false
     }
-  }, [client, closed])
+  }, [client, closed, ownerState])
 
   const info = setupFromAnswer(state)
   const needed = setupNeeded(state)
   const canSave = Boolean(client && typeof client.setActiveLanes === 'function')
+  const visible = !closed && ownerState !== 'checking' && ownerState !== 'view-only' && needed && Boolean(info)
 
-  useDialogFocus(!closed && needed && Boolean(info), { containerRef: cardRef })
+  useEffect(() => {
+    onOpenChangeRef.current(visible)
+    return () => onOpenChangeRef.current(false)
+  }, [visible])
+
+  useDialogFocus(visible, { containerRef: cardRef })
 
   function change(delta) {
     if (!info) return
@@ -188,7 +243,7 @@ export default function SetupCard({
     }
   }
 
-  if (closed || !needed || !info) return null
+  if (!visible) return null
   const lanes = pickedLanes(info.lanes, count)
 
   return (
@@ -204,6 +259,7 @@ export default function SetupCard({
         <h2 className="mr-setup-title" id="mr-setup-title">
           {SETUP_QUESTION}
         </h2>
+        {client ? <OwnerUnlock client={client} pairing={ownerState === 'paired' ? true : undefined} /> : null}
         {teams.length > 0 ? (
           <div className="mr-setup-options" role="group" aria-label="Saved teams">
             <p className="mr-setup-options-title mono">Saved teams</p>

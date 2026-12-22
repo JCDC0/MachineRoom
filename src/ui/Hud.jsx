@@ -174,12 +174,16 @@ export default function Hud({
   const [menuOpen, setMenuOpen] = useState(false)
   const [sessionsOpen, setSessionsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const setupOpenRef = useRef(false)
+  const handleSetupOpenChange = useCallback((value) => {
+    setupOpenRef.current = Boolean(value)
+  }, [])
   useEffect(() => {
     const session = client?.ownerSession
     if (!session || typeof session.subscribe !== 'function') return undefined
     let active = true
     let pending = false
-    const shouldOpen = () => active && session.ownerRequired?.() === true && session.unlocked?.() !== true
+    const shouldOpen = () => active && !setupOpenRef.current && session.ownerRequired?.() === true && session.unlocked?.() !== true
     const unsubscribe = session.subscribe(() => {
       if (!shouldOpen() || pending) return
       if (typeof client.ownerStatus !== 'function') {
@@ -1406,7 +1410,11 @@ export default function Hud({
       {guideOpen && setupChecked && <Guide mode={mode} onClose={closeGuide} />}
 
       {mode === 'live' && client && (
-        <SetupCard client={client} onCheck={() => setSetupChecked(true)} />
+        <SetupCard
+          client={client}
+          onCheck={() => setSetupChecked(true)}
+          onOpenChange={handleSetupOpenChange}
+        />
       )}
 
       <Launcher client={client} live={mode === 'live'} />

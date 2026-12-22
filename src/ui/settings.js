@@ -6,8 +6,51 @@ import { SIDEBAR_TAB_DEFAULT, normalizeSidebarTab } from './sidebar.js'
 export { FOLDER_SPACING_MIN, FOLDER_SPACING_MAX, FOLDER_SPACING_STEP, clampFolderSpacing } from '../engine/ring.js'
 
 export const SETTINGS_KEY = 'machineroom.settings'
+const BRIDGE_CHOSEN_KEY = 'machineroom.bridgeChosen'
+const VITE_PORT = '5173'
 
 const VALID_SOURCES = new Set(['bridge', 'demo'])
+
+function pageBridgeOrigin() {
+  const origin = globalThis.window?.location?.origin ?? globalThis.location?.origin ?? ''
+  if (typeof origin !== 'string' || origin === '' || origin === 'null') return ''
+  try {
+    const parsed = new URL(origin)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    if (parsed.port === VITE_PORT) return ''
+    return parsed.origin
+  } catch {
+    return ''
+  }
+}
+
+function bridgeChosen(storage) {
+  return readStorage(BRIDGE_CHOSEN_KEY, storage) === '1'
+}
+
+function hasChosenBridge(value, storage) {
+  if (typeof value !== 'string' || value === '') return false
+  return value !== DEFAULT_SETTINGS.bridge || bridgeChosen(storage)
+}
+
+function defaultBridge() {
+  return pageBridgeOrigin() || DEFAULT_SETTINGS.bridge
+}
+
+function resolveBridge(value, storage) {
+  return hasChosenBridge(value, storage) ? value : defaultBridge()
+}
+
+function readRawSettings(storage) {
+  try {
+    const raw = readStorage(SETTINGS_KEY, storage)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
 
 export const DEFAULT_SETTINGS = Object.freeze({
   source: 'bridge',
@@ -132,9 +175,9 @@ export function effectSettings(saved) {
   }
 }
 
-function normalizeSettings(raw) {
+function normalizeSettings(raw, storage = null) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ...DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS, bridge: defaultBridge() }
   }
   const conn = raw.connection && typeof raw.connection === 'object' ? raw.connection : {}
   const source = raw.source ?? conn.source
@@ -142,7 +185,7 @@ function normalizeSettings(raw) {
 
   const out = {
     source: VALID_SOURCES.has(source) ? source : DEFAULT_SETTINGS.source,
-    bridge: typeof bridge === 'string' ? bridge : DEFAULT_SETTINGS.bridge,
+    bridge: resolveBridge(bridge, storage),
     logOpen: typeof raw.logOpen === 'boolean' ? raw.logOpen : DEFAULT_SETTINGS.logOpen,
     speed: typeof raw.speed === 'number' && Number.isFinite(raw.speed) && raw.speed > 0 ? raw.speed : DEFAULT_SETTINGS.speed,
     helpSeen: typeof raw.helpSeen === 'boolean' ? raw.helpSeen : DEFAULT_SETTINGS.helpSeen,
@@ -208,10 +251,10 @@ function normalizeSettings(raw) {
 export function loadSettings(storage = store()) {
   try {
     const raw = readStorage(SETTINGS_KEY, storage)
-    if (!raw) return { ...DEFAULT_SETTINGS }
-    return normalizeSettings(JSON.parse(raw))
+    if (!raw) return { ...DEFAULT_SETTINGS, bridge: defaultBridge() }
+    return normalizeSettings(JSON.parse(raw), storage)
   } catch {
-    return { ...DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS, bridge: defaultBridge() }
   }
 }
 
@@ -232,10 +275,17 @@ export function savedSource(storage = store()) {
 }
 
 export function saveSettings(storage = store(), partial) {
+  const stored = readRawSettings(storage)
+  const storedBridge = stored?.bridge ?? stored?.connection?.bridge
+  const storedChosen = hasChosenBridge(storedBridge, storage)
   const current = loadSettings(storage)
   const incoming = partial && typeof partial === 'object' && !Array.isArray(partial) ? partial : {}
-  const merged = normalizeSettings({ ...current, ...incoming })
-  writeStorage(SETTINGS_KEY, JSON.stringify(merged), storage)
+  const incomingHasBridge = typeof incoming.bridge === 'string' && incoming.bridge !== ''
+  if (incomingHasBridge) writeStorage(BRIDGE_CHOSEN_KEY, '1', storage)
+  const merged = normalizeSettings({ ...current, ...incoming }, storage)
+  const toStore = { ...merged }
+  if (!incomingHasBridge && !storedChosen) delete toStore.bridge
+  writeStorage(SETTINGS_KEY, JSON.stringify(toStore), storage)
   return merged
 }
 

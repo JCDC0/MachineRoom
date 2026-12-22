@@ -5,7 +5,7 @@ import EndpointsPanel from '../src/ui/EndpointsPanel.jsx'
 import Hud from '../src/ui/Hud.jsx'
 import Inspector from '../src/ui/Inspector.jsx'
 import McpSettings from '../src/ui/McpSettings.jsx'
-import { useHarnessModels } from '../src/ui/ModelRefresh.jsx'
+import { OWNER_VIEW_ONLY_TEXT, useHarnessModels } from '../src/ui/ModelRefresh.jsx'
 import OwnerUnlock from '../src/ui/OwnerUnlock.jsx'
 import { buttonWithText, click, settle, withDom } from './helpers/uiDom.js'
 
@@ -249,7 +249,7 @@ describe('View-only room loop guard', () => {
       await flush(4)
       expect(view.counts.status).toBe(statusAfterRefusal)
       expect(view.counts.mcpServers).toBe(1)
-      expect(container.textContent).toContain(message)
+      expect(container.textContent).toContain(OWNER_VIEW_ONLY_TEXT)
       expect(container.textContent).not.toContain('Loading servers...')
     })
   })
@@ -268,7 +268,7 @@ describe('View-only room loop guard', () => {
       expect(view.counts.status).toBe(statusAfterRefusal)
       expect(view.counts.mcpServers).toBe(1)
       expect(view.counts.harnessModels).toBe(1)
-      expect(container.textContent).toContain(message)
+      expect(container.textContent).toContain(OWNER_VIEW_ONLY_TEXT)
       expect(container.textContent).not.toContain('Loading servers...')
     })
   })
@@ -281,7 +281,7 @@ describe('View-only room loop guard', () => {
       expect(view.overflow()).toBe('')
       expect(view.counts.mcpServers).toBe(1)
       expect(view.counts.harnessModels).toBe(1)
-      expect(container.textContent).not.toContain(message)
+      expect(container.textContent).not.toMatch(/Unlock owner controls|Owner controls are off/)
     })
   })
 
@@ -293,13 +293,13 @@ describe('View-only room loop guard', () => {
       expect(view.overflow()).toBe('')
       expect(view.counts.mcpServers).toBe(1)
       expect(view.counts.harnessModels).toBe(1)
-      expect(container.textContent).toContain(message)
+      expect(container.textContent).toContain(OWNER_VIEW_ONLY_TEXT)
 
       await act(async () => { await view.client.pairOwner(['pairing', 'value', 'for', 'unlock'].join('-')) })
       await flush(4)
       expect(view.counts.mcpServers).toBe(2)
       expect(view.counts.harnessModels).toBe(2)
-      expect(container.textContent).not.toContain(message)
+      expect(container.textContent).not.toMatch(/Unlock owner controls|Owner controls are off/)
       await flush(4)
       expect(view.counts.mcpServers).toBe(2)
       expect(view.counts.harnessModels).toBe(2)
@@ -313,12 +313,12 @@ describe('View-only room loop guard', () => {
       await act(async () => root.render(<McpSettings client={locked.client} />))
       await flush(6)
       expect(locked.counts.mcpServers).toBe(1)
-      expect(container.textContent).toContain(message)
+      expect(container.textContent).toContain(OWNER_VIEW_ONLY_TEXT)
 
       await act(async () => root.render(<McpSettings client={open.client} />))
       await flush(4)
       expect(open.counts.mcpServers).toBe(1)
-      expect(container.textContent).not.toContain(message)
+      expect(container.textContent).not.toMatch(/Unlock owner controls|Owner controls are off/)
     })
   })
 })

@@ -1579,7 +1579,8 @@ export default function Stage({ data, mode = 'replay', liveAvailable = false, on
   const failureName = (key) => {
     const agent = snapshot.agents.find((entry) => entry.key === key)
     if (!agent) return key
-    return labels ? displayName(agent.key, labels) : agent.name
+    const label = displayName(agent.key, labels)
+    return label === agent.key ? agent.name || label : label
   }
   const inspectorPanel = inspector ? (
     <Inspector

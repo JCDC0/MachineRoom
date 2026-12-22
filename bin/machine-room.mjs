@@ -197,7 +197,7 @@ async function startRoom(options, dist, { block = false } = {}) {
   let switching
   let stopping = false
 
-  async function startOn(root, port, initialTree) {
+  async function startOn(root, port, initialTree, projectSwitchError) {
     const candidate = createBridge({
       projectRoot: root,
       port,
@@ -206,6 +206,7 @@ async function startRoom(options, dist, { block = false } = {}) {
       sessionsSource: sessionsOption(options),
       verifyPairing,
       initialTree,
+      projectSwitchError,
       onOpenProject,
     })
     try {
@@ -237,9 +238,11 @@ async function startRoom(options, dist, { block = false } = {}) {
       currentRoot = newPath
     } catch (error) {
       console.error(`machine-room could not open ${newPath}: ${error.message}`)
+      const message = String(error?.message ?? '').trim() || 'Could not open that folder.'
+      const switchError = { path: newPath, message, at: Date.now() }
       try {
         if (!stopping) {
-          await startOn(currentRoot, port)
+          await startOn(currentRoot, port, undefined, switchError)
           console.log(`MachineRoom stayed on ${currentRoot}.`)
         }
       } catch (again) {

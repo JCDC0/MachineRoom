@@ -202,7 +202,8 @@ export default function McpSettings({
   initialDraft = null,
   initialTester = null,
 }) {
-  const ownerReady = useOwnerRead(client)
+  const owner = useOwnerRead(client)
+  const ownerReady = owner.ready
   const supported = typeof client?.mcpServers === 'function'
   const [servers, setServers] = useState(() => mcpServerList(initialServers))
   const [loading, setLoading] = useState(() => supported && !Array.isArray(initialServers))
@@ -406,7 +407,7 @@ export default function McpSettings({
     <section className="hud-settings-section mr-mcp" aria-labelledby="mr-mcp-title">
       <h3 id="mr-mcp-title" className="hud-settings-section-title">MCP tools</h3>
 
-      {!ownerReady && <p className="mr-mcp-state mono">Unlock owner controls to see this.</p>}
+      {!ownerReady && <p className="mr-mcp-state mono">{owner.message}</p>}
       {ownerReady && <>
 
       <div className="mr-mcp-group">

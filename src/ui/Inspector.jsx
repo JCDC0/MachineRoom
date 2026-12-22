@@ -205,7 +205,8 @@ export default function Inspector({
     orchestrators: orchestrator,
   })
 
-  const ownerReady = useOwnerRead(client)
+  const owner = useOwnerRead(client)
+  const ownerReady = owner.ready
   const [preview, setPreview] = useState(null)
   const [connection, setConnection] = useState(null)
   const [chat, setChat] = useState(null)
@@ -805,7 +806,7 @@ export default function Inspector({
               </ul>
             )}
 
-            {bridge && !ownerReady && <p className="mr-inspector-note mono">Unlock owner controls to see this.</p>}
+            {bridge && !ownerReady && <p className="mr-inspector-note mono">{owner.message}</p>}
             {bridge && ownerReady && preview?.loading && <p className="mr-inspector-note mono">Loading file...</p>}
             {bridge && ownerReady && preview?.error && <p className="mr-inspector-error mono">{preview.error}</p>}
             {bridge && ownerReady && preview?.info && (

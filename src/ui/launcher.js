@@ -188,6 +188,10 @@ export function pollProject({
         finish({ ok: false, reason: 'cancelled' })
         return
       }
+      if (answer && typeof answer.switchError === 'string' && answer.switchError.trim() !== '') {
+        finish({ ok: false, reason: 'refused', error: answer.switchError.trim() })
+        return
+      }
       if (answer && answer.current && samePath(answer.current.path, path)) {
         finish({ ok: true, projects: answer })
         return

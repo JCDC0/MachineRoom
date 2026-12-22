@@ -7277,6 +7277,7 @@ button.ui-icon-btn.mr-composer-send:hover:not(:disabled) {
 }
 
 .mr-launcher .mr-no-git-hint {
+  margin-top: var(--space);
   padding-left: calc(var(--space) * 1.5);
 }
 
@@ -9197,6 +9198,10 @@ button.ui-icon-btn.mr-composer-send:hover:not(:disabled) {
   .transport:not(.is-live) > .mono,
   .speeds button {
     transform: translateY(var(--seam-y, 0)) rotate(var(--seam-r, 0));
+  }
+
+  .transport:not(.is-live) > .transport-view {
+    margin-top: var(--lens-bow, 28px);
   }
 
   .hud-menu.is-flat .hud-band-project,
