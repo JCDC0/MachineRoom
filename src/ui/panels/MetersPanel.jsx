@@ -68,25 +68,38 @@ export default function MetersPanel({ client, initialCosts = null }) {
   const [outcomes, setOutcomes] = useState(null)
   const [outcomesLoading, setOutcomesLoading] = useState(() => canReadOutcomes)
   const [outcomesError, setOutcomesError] = useState(null)
+  const costsOrderRef = useRef(null)
+  if (!costsOrderRef.current) costsOrderRef.current = latestOnly()
+  const hasCostsRef = useRef(initialCosts != null)
+  const loadingRef = useRef(initialCosts == null)
   const outcomesOrderRef = useRef(null)
   if (!outcomesOrderRef.current) outcomesOrderRef.current = latestOnly()
   const hasCosts = costs != null
 
   async function loadData({ isInitial = false } = {}) {
     if (!canRead) return
+    const isInitialRead = isInitial || loadingRef.current || !hasCostsRef.current
+    const isLatest = costsOrderRef.current()
     setRefreshError(null)
     if (isInitial) {
+      loadingRef.current = true
       setLoading(true)
       setLoadError(null)
     }
     try {
       const costData = await client.costs()
-      setCosts(costData && typeof costData === 'object' ? costData : null)
+      if (!isLatest()) return
+      const nextCosts = costData && typeof costData === 'object' ? costData : null
+      hasCostsRef.current = nextCosts != null
+      setCosts(nextCosts)
+      setLoadError(null)
     } catch (err) {
-      if (isInitial) setLoadError(err.message || 'Could not load cost data. Check the bridge and try again.')
+      if (!isLatest()) return
+      if (isInitialRead) setLoadError(err?.message || 'Could not load cost data. Check the bridge and try again.')
       else setRefreshError(err?.message || 'Could not refresh cost data. Check the bridge and try again.')
     } finally {
-      if (isInitial) {
+      if (isLatest()) {
+        loadingRef.current = false
         setLoading(false)
       }
     }
@@ -96,6 +109,7 @@ export default function MetersPanel({ client, initialCosts = null }) {
     if (!canReadOutcomes) return
     const isLatest = outcomesOrderRef.current()
     if (isInitial) {
+      setOutcomes(null)
       setOutcomesLoading(true)
       setOutcomesError(null)
     }
@@ -106,23 +120,33 @@ export default function MetersPanel({ client, initialCosts = null }) {
       setOutcomesError(null)
     } catch (err) {
       if (!isLatest()) return
-      setOutcomes(null)
+      if (isInitial) setOutcomes(null)
       setOutcomesError(
         err?.status === 404
           ? OUTCOMES_UNAVAILABLE
           : (err?.message || 'Could not load lane results. Check the bridge and try again.')
       )
     } finally {
-      if (isInitial && isLatest()) {
+      if (isLatest()) {
         setOutcomesLoading(false)
       }
     }
   }
 
   useEffect(() => {
-    if (!canRead) return
+    if (!canRead) {
+      costsOrderRef.current()
+      loadingRef.current = false
+      setLoading(false)
+      setLoadError(null)
+      setRefreshError(null)
+      return undefined
+    }
     loadData({ isInitial: true })
-  }, [client])
+    return () => {
+      costsOrderRef.current()
+    }
+  }, [client, canRead])
 
   useEffect(() => {
     if (!canReadOutcomes) {
@@ -169,6 +193,7 @@ export default function MetersPanel({ client, initialCosts = null }) {
           type="button"
           onClick={() => {
             loadData({ isInitial: false })
+            if (canReadOutcomes) loadOutcomes()
           }}
         >
           Refresh
@@ -257,26 +282,33 @@ export default function MetersPanel({ client, initialCosts = null }) {
               <div className="meter-label-dim mono">{OUTCOMES_UNAVAILABLE}</div>
             ) : outcomesLoading ? (
               <div className="meter-label-dim mono">Loading lane results...</div>
-            ) : outcomesError ? (
+            ) : outcomes === null && outcomesError ? (
               <div className="meter-label-dim mono">{outcomesError}</div>
-            ) : outcomeRows.length === 0 ? (
-              <div className="meter-label-dim mono">No runs yet.</div>
             ) : (
-              <div className="meters-agents-list">
-                {outcomeRows.map((row, index) => {
-                  const text = outcomeRowText(row)
-                  const label = [visibleText(text.lane), visibleText(text.model)].filter(Boolean).join(' · ')
-                  return (
-                    <div key={`${text.lane}-${text.model}-${index}`} className="meter-agent-row">
-                      <div className="meter-agent-head">
-                        <span className="meter-agent-name">{label}</span>
-                      </div>
-                      <div className="meter-label-dim mono">{`${text.summary}, cost ${text.cost}`}</div>
-                      <div className="meter-label-dim mono">{text.details}</div>
-                    </div>
-                  )
-                })}
-              </div>
+              <>
+                {outcomesError && (
+                  <p className="panel-error-message" role="alert">{outcomesError}</p>
+                )}
+                {outcomeRows.length === 0 ? (
+                  <div className="meter-label-dim mono">No runs yet.</div>
+                ) : (
+                  <div className="meters-agents-list">
+                    {outcomeRows.map((row, index) => {
+                      const text = outcomeRowText(row)
+                      const label = [visibleText(text.lane), visibleText(text.model)].filter(Boolean).join(' · ')
+                      return (
+                        <div key={`${text.lane}-${text.model}-${index}`} className="meter-agent-row">
+                          <div className="meter-agent-head">
+                            <span className="meter-agent-name">{label}</span>
+                          </div>
+                          <div className="meter-label-dim mono">{`${text.summary}, cost ${text.cost}`}</div>
+                          <div className="meter-label-dim mono">{text.details}</div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </section>
 
