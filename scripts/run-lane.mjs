@@ -23,7 +23,7 @@ import { HARNESS_OFF_PROBLEM, readHarnessSettings, worktreeCopiesProblem, worktr
 import { defaultMode, legacyMode } from '../src/control/modes.js'
 import { harnessByKey } from '../src/harnesses/index.js'
 import { cleanStartedBy, sessionKeyFor } from '../src/model/laneStarter.js'
-import { gitPath } from '../server/programPath.js'
+import { gitEnv, gitPath, gitUntrustedMessage, isGitUntrustedError } from '../server/programPath.js'
 import { isWindowsPath, printedRunsFolder, realPath } from '../server/printed-path.js'
 import { lanesFolder, readAllLanes, runsFolder } from '../server/lanes-source.js'
 import { readEndpoints } from '../server/endpoints.js'
@@ -562,7 +562,7 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
 }
 
 function gitStatus(cwd) {
-  const result = spawnSync(gitPath(), ['status', '--porcelain'], { cwd, encoding: 'utf8', windowsHide: true })
+  const result = spawnSync(gitPath(), ['status', '--porcelain'], { cwd, env: gitEnv(), encoding: 'utf8', windowsHide: true })
   if (result.error) throw new Error(`git status did not run in ${cwd}.`)
   if (result.status !== 0) throw new Error(`git status failed in ${cwd}: ${String(result.stderr ?? '').trim()}`)
   return result.stdout ?? ''
@@ -575,7 +575,7 @@ function gitCheckout(cwd) {
   } catch {
     return false
   }
-  const result = spawnSync(git, ['rev-parse', '--is-inside-work-tree'], { cwd, encoding: 'utf8', windowsHide: true })
+  const result = spawnSync(git, ['rev-parse', '--is-inside-work-tree'], { cwd, env: gitEnv(), encoding: 'utf8', windowsHide: true })
   if (result.error || result.status !== 0) return false
   return String(result.stdout ?? '').trim() === 'true'
 }
@@ -608,6 +608,7 @@ function gitFailure(result) {
 function commitChanges(worktree) {
   const result = spawnSync(gitPath(), ['status', '--porcelain', '-z', '--untracked-files=all', '--no-renames'], {
     cwd: worktree,
+    env: gitEnv(),
     encoding: 'utf8',
     windowsHide: true,
   })
@@ -678,7 +679,7 @@ function runnerCommit({ laneKey, worktree, briefs, version = runnerCommitVersion
   result.leftOut = leftOut
   for (const path of leftOut) console.log(`Left out of the commit: ${path}`)
   if (selected.length === 0) return result
-  const run = (args) => spawnSync(gitPath(), args, { cwd: worktree, encoding: 'utf8', windowsHide: true })
+  const run = (args) => spawnSync(gitPath(), args, { cwd: worktree, env: gitEnv(), encoding: 'utf8', windowsHide: true })
   const fail = (failure) => {
     const error = gitFailure(failure)
     console.log(`The runner could not commit the ${laneKey} lane's work: ${error}`)
@@ -704,12 +705,18 @@ export function worktreePlan(project, lane) {
   const path = worktreeFor(project, lane)
   if (!path) throw new Error('--worktree needs a project folder and a lane.')
   const projectGit = gitFolder(project)
-  if (!projectGit.checkout) throw new Error(`The project folder ${project} is not a git folder. --worktree needs one.`)
+  if (!projectGit.checkout) {
+    if (projectGit.untrusted) throw new Error(gitUntrustedMessage(project, projectGit.stderr))
+    throw new Error(`The project folder ${project} is not a git folder. --worktree needs one.`)
+  }
   if (!existsSync(path)) return { path, made: true }
   const stat = statSync(path)
   if (!stat.isDirectory()) throw new Error(`The worktree ${path} is not a folder.`)
   const worktreeGit = gitFolder(path)
-  if (!worktreeGit.checkout) throw new Error(`The worktree ${path} is not a git worktree of the project.`)
+  if (!worktreeGit.checkout) {
+    if (worktreeGit.untrusted) throw new Error(gitUntrustedMessage(path, worktreeGit.stderr))
+    throw new Error(`The worktree ${path} is not a git worktree of the project.`)
+  }
   const top = gitRead(path, ['rev-parse', '--show-toplevel']) || ''
   let linked = false
   try { linked = top !== '' && realPath(resolve(top)) === realPath(resolve(path)) && statSync(join(path, '.git')).isFile() } catch {}
@@ -738,7 +745,7 @@ function linkNodeModules(project, worktree) {
 }
 
 function excludeWorktrees(project) {
-  const found = spawnSync(gitPath(), ['rev-parse', '--git-common-dir'], { cwd: project, encoding: 'utf8', windowsHide: true })
+  const found = spawnSync(gitPath(), ['rev-parse', '--git-common-dir'], { cwd: project, env: gitEnv(), encoding: 'utf8', windowsHide: true })
   const common = String(found.stdout ?? '').trim()
   if (found.status !== 0 || !common) return
   const file = join(isAbsolute(common) ? common : join(project, common), 'info', 'exclude')
@@ -810,8 +817,8 @@ function copyWorktreeFiles(project, worktree, copies) {
     if (!inside(targetRoot, realpathSync(dirname(target)))) throw new Error(`Worktree copy ${path} must resolve inside the worktree.`)
     copyFileSync(resolvedSource, target, constants.COPYFILE_EXCL)
     try {
-      if (spawnSync(gitPath(), ['check-ignore', '-q', '--', path], { cwd: worktree, windowsHide: true }).status === 0) continue
-      const found = spawnSync(gitPath(), ['rev-parse', '--git-common-dir'], { cwd: worktree, encoding: 'utf8', windowsHide: true })
+      if (spawnSync(gitPath(), ['check-ignore', '-q', '--', path], { cwd: worktree, env: gitEnv(), windowsHide: true }).status === 0) continue
+      const found = spawnSync(gitPath(), ['rev-parse', '--git-common-dir'], { cwd: worktree, env: gitEnv(), encoding: 'utf8', windowsHide: true })
       const common = String(found.stdout ?? '').trim()
       if (found.status !== 0 || !common) throw new Error('Could not find the worktree exclude file.')
       const exclude = join(isAbsolute(common) ? common : join(worktree, common), 'info', 'exclude')
@@ -834,6 +841,7 @@ export function prepareWorktree(project, lane, { setup = '', copies = [] } = {})
     mkdirSync(dirname(plan.path), { recursive: true })
     const result = spawnSync(gitPath(), ['worktree', 'add', '--detach', plan.path, 'HEAD'], {
       cwd: project,
+      env: gitEnv(),
       encoding: 'utf8',
       windowsHide: true,
       maxBuffer: 8 * 1024 * 1024,
@@ -841,13 +849,13 @@ export function prepareWorktree(project, lane, { setup = '', copies = [] } = {})
     if (result.error) throw new Error(`git worktree add did not run in ${project}.`)
     if (result.status !== 0) throw new Error(`git worktree add failed in ${project}: ${String(result.stderr ?? '').trim()}`)
   } else {
-    const head = spawnSync(gitPath(), ['rev-parse', 'HEAD'], { cwd: project, encoding: 'utf8', windowsHide: true })
+    const head = spawnSync(gitPath(), ['rev-parse', 'HEAD'], { cwd: project, env: gitEnv(), encoding: 'utf8', windowsHide: true })
     const sha = String(head.stdout ?? '').trim()
     if (head.status !== 0 || !sha) throw new Error(`Could not read the project's HEAD in ${project}.`)
-    const current = spawnSync(gitPath(), ['branch', '--show-current'], { cwd: plan.path, encoding: 'utf8', windowsHide: true })
+    const current = spawnSync(gitPath(), ['branch', '--show-current'], { cwd: plan.path, env: gitEnv(), encoding: 'utf8', windowsHide: true })
     if (current.status !== 0) throw new Error(`Could not read the worktree branch in ${plan.path}.`)
     const branch = String(current.stdout ?? '').trim()
-    const counted = spawnSync(gitPath(), ['rev-list', '--count', `${sha}..HEAD`], { cwd: plan.path, encoding: 'utf8', windowsHide: true })
+    const counted = spawnSync(gitPath(), ['rev-list', '--count', `${sha}..HEAD`], { cwd: plan.path, env: gitEnv(), encoding: 'utf8', windowsHide: true })
     const count = counted.status === 0 ? Number.parseInt(String(counted.stdout ?? '').trim(), 10) : null
     if (!Number.isInteger(count) || count < 0) throw new Error(`Could not read the commits in the worktree ${plan.path}.`)
     if (branch === '' && count > 0) {
@@ -856,7 +864,7 @@ export function prepareWorktree(project, lane, { setup = '', copies = [] } = {})
     if (branch !== '' && count > 0) {
       throw new Error(`The ${lane} worktree is on ${branch} with ${count} ${count === 1 ? 'commit' : 'commits'} not in the project yet. Merge or remove it first.`)
     }
-    const moved = spawnSync(gitPath(), ['switch', '--detach', sha], { cwd: plan.path, encoding: 'utf8', windowsHide: true })
+    const moved = spawnSync(gitPath(), ['switch', '--detach', sha], { cwd: plan.path, env: gitEnv(), encoding: 'utf8', windowsHide: true })
     if (moved.status !== 0) throw new Error(`Could not move the worktree ${plan.path} to the project's HEAD: ${String(moved.stderr ?? '').trim()}`)
   }
   const gitDir = gitRead(plan.path, ['rev-parse', '--absolute-git-dir']) || ''
@@ -1100,6 +1108,7 @@ function queueGit(project, branch, lane, { onSettled } = {}) {
   const run = (args, allowFailure = false) => {
     const result = spawnSync(gitPath(), args, {
       cwd: project,
+      env: gitEnv(),
       encoding: 'utf8',
       windowsHide: true,
       maxBuffer: 8 * 1024 * 1024,
@@ -1279,7 +1288,7 @@ function gitRead(cwd, args) {
   } catch {
     return null
   }
-  const result = spawnSync(git, args, { cwd, encoding: 'utf8', windowsHide: true })
+  const result = spawnSync(git, args, { cwd, env: gitEnv(), encoding: 'utf8', windowsHide: true })
   if (result.error || result.status !== 0) return null
   return String(result.stdout ?? '').trim()
 }
@@ -1293,7 +1302,7 @@ function gitText(cwd, args) {
   } catch {
     return null
   }
-  const result = spawnSync(git, args, { cwd, encoding: 'utf8', windowsHide: true })
+  const result = spawnSync(git, args, { cwd, env: gitEnv(), encoding: 'utf8', windowsHide: true })
   if (result.error || result.status !== 0) return null
   return String(result.stdout ?? '')
 }
@@ -1382,12 +1391,30 @@ function checkpointFor(folder) {
 }
 
 function gitFolder(cwd) {
-  const text = gitRead(cwd, ['rev-parse', '--is-inside-work-tree', '--git-common-dir'])
-  if (!text) return { checkout: false, commonDir: '' }
+  let git
+  try {
+    git = gitPath()
+  } catch {
+    return { checkout: false, commonDir: '', untrusted: false, stderr: '' }
+  }
+  const result = spawnSync(git, ['rev-parse', '--is-inside-work-tree', '--git-common-dir'], {
+    cwd,
+    env: gitEnv(),
+    encoding: 'utf8',
+    windowsHide: true,
+  })
+  if (result.error || result.status !== 0) {
+    const stderr = String(result.stderr ?? '')
+    return { checkout: false, commonDir: '', untrusted: isGitUntrustedError(stderr), stderr }
+  }
+  const text = String(result.stdout ?? '').trim()
+  if (!text) return { checkout: false, commonDir: '', untrusted: false, stderr: '' }
   const [inside = '', common = ''] = text.split(/\r?\n/)
   return {
     checkout: inside.trim() === 'true',
     commonDir: common ? realPath(resolve(cwd, common)) : '',
+    untrusted: false,
+    stderr: '',
   }
 }
 
@@ -1423,7 +1450,7 @@ export function laneWorktreeStart({ worktree, move = false } = {}) {
   const problem = laneStartProblem({ worktree: folder, branch, count, commits })
   if (problem) throw new Error(problem)
   if (move) {
-    const moved = spawnSync(gitPath(), ['checkout', '--detach', START_REF], { cwd: folder, encoding: 'utf8', windowsHide: true })
+    const moved = spawnSync(gitPath(), ['checkout', '--detach', START_REF], { cwd: folder, env: gitEnv(), encoding: 'utf8', windowsHide: true })
     if (moved.error) throw new Error(`git checkout did not run in ${folder}.`)
     if (moved.status !== 0) throw new Error(`The worktree ${folder} could not be moved to ${START_REF}: ${String(moved.stderr ?? '').trim()}`)
   }

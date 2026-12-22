@@ -2,7 +2,7 @@ import { isOwnerRequest, sendOwnerRequired } from './owner-auth.js'
 import { execFile } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { gitEnv, gitPath } from './programPath.js'
+import { gitEnv, gitPath, gitUntrustedMessage, isGitUntrustedError } from './programPath.js'
 
 export const GIT_TIMEOUT_MS = 10000
 export const GIT_WRITE_TIMEOUT_MS = 120 * 1000
@@ -140,21 +140,26 @@ export function endRepoWrite(key) {
   if (key) writesInFlight.delete(key)
 }
 
-async function isGitCheckout(folder, runner = defaultGitRunner) {
-  if (!folder) return false
+async function gitCheckoutState(folder, runner = defaultGitRunner) {
+  if (!folder) return { git: false, untrusted: false, stderr: '' }
   let resolved
   try {
     resolved = resolve(folder)
-    if (!statSync(resolved).isDirectory()) return false
+    if (!statSync(resolved).isDirectory()) return { git: false, untrusted: false, stderr: '' }
   } catch {
-    return false
+    return { git: false, untrusted: false, stderr: '' }
   }
   try {
     const inside = await runner(resolved, ['rev-parse', '--is-inside-work-tree'], { timeout: GIT_TIMEOUT_MS })
-    return inside.trim() === 'true'
-  } catch {
-    return false
+    return { git: inside.trim() === 'true', untrusted: false, stderr: '' }
+  } catch (error) {
+    const stderr = String(error?.gitStderr ?? error?.message ?? '')
+    return { git: false, untrusted: isGitUntrustedError(stderr), stderr }
   }
+}
+
+async function isGitCheckout(folder, runner = defaultGitRunner) {
+  return (await gitCheckoutState(folder, runner)).git
 }
 
 async function gitTopLevel(folder, runner = defaultGitRunner) {
@@ -190,8 +195,13 @@ async function computeGitState(projectRoot, runner = defaultGitRunner) {
     return { git: false }
   }
 
-  const isCheckout = await isGitCheckout(resolved, runner)
-  if (!isCheckout) return { git: false }
+  const checkout = await gitCheckoutState(resolved, runner)
+  if (!checkout.git) {
+    if (checkout.untrusted) {
+      return { git: false, untrusted: true, error: gitUntrustedMessage(resolved, checkout.stderr) }
+    }
+    return { git: false }
+  }
 
   let branch = null
   let detached = false
@@ -466,9 +476,11 @@ export function createGitApi({
         return true
       }
 
-      const isCheckout = await isGitCheckout(resolved, gitRunner)
-      if (!isCheckout) {
-        sendJson(req, res, 400, { error: BRANCH_NOT_FOUND_PROBLEM })
+      const checkout = await gitCheckoutState(resolved, gitRunner)
+      if (!checkout.git) {
+        sendJson(req, res, 400, {
+          error: checkout.untrusted ? gitUntrustedMessage(resolved, checkout.stderr) : BRANCH_NOT_FOUND_PROBLEM,
+        })
         return true
       }
 
@@ -565,9 +577,11 @@ export function createGitApi({
         return true
       }
 
-      const isCheckout = await isGitCheckout(resolved, gitRunner)
-      if (!isCheckout) {
-        sendJson(req, res, 400, { error: NOT_GIT_PROBLEM })
+      const checkout = await gitCheckoutState(resolved, gitRunner)
+      if (!checkout.git) {
+        sendJson(req, res, 400, {
+          error: checkout.untrusted ? gitUntrustedMessage(resolved, checkout.stderr) : NOT_GIT_PROBLEM,
+        })
         return true
       }
 

@@ -42,7 +42,7 @@ import { createTeamsApi } from './teams.js'
 import { createSearchApi } from './search.js'
 import { createSessionsSource } from './sessions-source.js'
 import { createStorageApi } from './storage.js'
-import { gitEnv, gitPath } from './programPath.js'
+import { gitEnv, gitPath, gitUntrustedMessage, isGitUntrustedError } from './programPath.js'
 import { createStaticHandler } from './static.js'
 
 const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):(\d+)$/
@@ -203,7 +203,7 @@ function runGitCommand(resolved, args) {
     try {
       file = gitPath()
     } catch {
-      resolveResult({ ok: false, notRepo: false, stdout: '' })
+      resolveResult({ ok: false, notRepo: false, untrusted: false, stderr: '', stdout: '' })
       return
     }
     execFile(
@@ -217,10 +217,17 @@ function runGitCommand(resolved, args) {
       },
       (error, stdout, stderr) => {
         if (error) {
-          resolveResult({ ok: false, notRepo: isGitNotRepoError(stderr), stdout: '' })
+          const text = String(stderr ?? '')
+          resolveResult({
+            ok: false,
+            notRepo: isGitNotRepoError(text),
+            untrusted: isGitUntrustedError(text),
+            stderr: text,
+            stdout: '',
+          })
           return
         }
-        resolveResult({ ok: true, notRepo: false, stdout: String(stdout ?? '') })
+        resolveResult({ ok: true, notRepo: false, untrusted: false, stderr: '', stdout: String(stdout ?? '') })
       }
     )
   })
@@ -238,13 +245,23 @@ export async function unmergedBranches(resolved, run = runGitCommand) {
     })
 }
 
-async function isGitWorkTree(resolved) {
+async function gitWorkTreeState(resolved) {
   const result = await runGitCommand(resolved, ['rev-parse', '--is-inside-work-tree'])
-  if (!result.ok) return result.notRepo ? false : null
+  if (!result.ok) {
+    return {
+      inside: result.notRepo ? false : null,
+      untrusted: result.untrusted,
+      stderr: result.stderr,
+    }
+  }
   const value = result.stdout.trim()
-  if (value === 'true') return true
-  if (value === 'false') return false
-  return null
+  if (value === 'true') return { inside: true, untrusted: false, stderr: '' }
+  if (value === 'false') return { inside: false, untrusted: false, stderr: '' }
+  return { inside: null, untrusted: false, stderr: '' }
+}
+
+async function isGitWorkTree(resolved) {
+  return (await gitWorkTreeState(resolved)).inside
 }
 
 async function readGitDirs(resolved) {
@@ -302,9 +319,19 @@ export async function readTree(
   const deletedPromise = gitDeleted(resolved)
   const listed = await listedPromise
   if (listed === null) {
-    const inside = await gitWorkTree(resolved)
-    if (inside === false) {
-      return { ...(await walkTree(resolved, listDir)), [PLAIN_TREE]: true }
+    if (gitWorkTree === isGitWorkTree) {
+      const state = await gitWorkTreeState(resolved)
+      if (state.inside === false) {
+        return { ...(await walkTree(resolved, listDir)), [PLAIN_TREE]: true }
+      }
+      if (state.untrusted) {
+        throw new Error(gitUntrustedMessage(resolved, state.stderr))
+      }
+    } else {
+      const inside = await gitWorkTree(resolved)
+      if (inside === false) {
+        return { ...(await walkTree(resolved, listDir)), [PLAIN_TREE]: true }
+      }
     }
     throw new Error('Could not read the git file list.')
   }

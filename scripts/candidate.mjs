@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { killTree as killProcessTree, treeSpawnOptions } from '../server/processTree.js'
 import { lanesFolder, mainCheckoutOf, readAllLanes, runsFolder } from '../server/lanes-source.js'
 import { worktreeFor } from '../src/briefs/run.js'
-import { gitPath } from '../server/programPath.js'
+import { gitEnv, gitPath } from '../server/programPath.js'
 
 export const DEFAULT_PORT = 5175
 const BUILD_TIMEOUT_MS = 5 * 60 * 1000
@@ -183,7 +183,7 @@ function gitText(cwd, args, env) {
       args,
       {
         cwd,
-        env,
+        env: gitEnv(env),
         shell: false,
         windowsHide: true,
         timeout: GIT_TIMEOUT_MS,

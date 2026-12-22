@@ -21,7 +21,7 @@ import { modelUnavailableProblem } from './model-list.js'
 import { modelAllowed } from './harness-models.js'
 import { readHarnessSettings } from './harness-settings.js'
 import { mergeCommitsFromLog, outcomeTable } from './outcomes.js'
-import { gitEnv, gitPath } from './programPath.js'
+import { gitEnv, gitPath, gitUntrustedMessage, isGitUntrustedError } from './programPath.js'
 import { KILL_TIMEOUT_MS, LIST_TIMEOUT_MS, descendantProcesses, isLockHolderStale, killTree, leftoverProcesses, listProcesses, listProcessesAsync, treeSpawnOptions } from './processTree.js'
 import { createLaneLockCheck, laneAgents, laneLockAlive, lanesFolder, readAllLanes, runsFolder as defaultRunsFolder } from './lanes-source.js'
 import { readLaneLock } from '../scripts/lane-lock.mjs'
@@ -119,29 +119,38 @@ function readTextAt(path) {
   }
 }
 
-function git(folder, args) {
+function gitResult(folder, args) {
   return new Promise((done) => {
     let file
     try {
       file = gitPath()
     } catch {
-      done(null)
+      done({ ok: false, stdout: '', stderr: '' })
       return
     }
     execFile(
       file,
       args,
       { cwd: folder, env: gitEnv(), encoding: 'utf8', windowsHide: true, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER },
-      (error, stdout) => {
-        done(error ? null : String(stdout ?? ''))
+      (error, stdout, stderr) => {
+        done({ ok: !error, stdout: error ? '' : String(stdout ?? ''), stderr: String(stderr ?? '') })
       }
     )
   })
 }
 
+function git(folder, args) {
+  return gitResult(folder, args).then((result) => (result.ok ? result.stdout : null))
+}
+
+export async function gitCheckoutState(folder) {
+  const result = await gitResult(folder, ['rev-parse', '--is-inside-work-tree'])
+  if (result.ok) return { git: result.stdout.trim() === 'true', untrusted: false, stderr: '' }
+  return { git: false, untrusted: isGitUntrustedError(result.stderr), stderr: result.stderr }
+}
+
 export async function isGitCheckout(folder) {
-  const inside = await git(folder, ['rev-parse', '--is-inside-work-tree'])
-  return inside !== null && inside.trim() === 'true'
+  return (await gitCheckoutState(folder)).git
 }
 
 let mainSubjectsCache = null
@@ -1076,8 +1085,14 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
       return { status: 400, body: { error: TASK_PROBLEM } }
     }
     if (!resolvedRoot) return { status: 400, body: { error: NO_PROJECT } }
-    if (worktree && !(await isGitCheckout(resolvedRoot))) {
-      return { status: 400, body: { error: notGitProblem(resolvedRoot) } }
+    if (worktree) {
+      const checkout = await gitCheckoutState(resolvedRoot)
+      if (!checkout.git) {
+        return {
+          status: 400,
+          body: { error: checkout.untrusted ? gitUntrustedMessage(resolvedRoot, checkout.stderr) : notGitProblem(resolvedRoot) },
+        }
+      }
     }
     const dirty = await projectDirty(resolvedRoot)
     const problems = projectProblems({
@@ -3003,9 +3018,14 @@ export function createRunsApi({ projectRoot = '', briefsDir = '', runnerCommand,
         sendJson(req, res, 400, { error: NO_PROJECT })
         return true
       }
-      if ((hasTasks || worktree) && !(await isGitCheckout(resolvedRoot))) {
-        sendJson(req, res, 400, { error: notGitProblem(resolvedRoot, { queue: hasTasks }) })
-        return true
+      if (hasTasks || worktree) {
+        const checkout = await gitCheckoutState(resolvedRoot)
+        if (!checkout.git) {
+          sendJson(req, res, 400, {
+            error: checkout.untrusted ? gitUntrustedMessage(resolvedRoot, checkout.stderr) : notGitProblem(resolvedRoot, { queue: hasTasks }),
+          })
+          return true
+        }
       }
       const dirty = await projectDirty(resolvedRoot)
       const problems = projectProblems({

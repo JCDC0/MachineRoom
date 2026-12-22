@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDialogFocus } from './dialogFocus.js'
+import { pollWhileVisible } from './pageVisibility.js'
 import {
   BRANCH_LIST_LIMIT,
   branchFromProblem,
@@ -72,8 +73,7 @@ export default function RepositoryPanel({ client = null, live = false, project =
     function read() {
       if (active) refresh()
     }
-    read()
-    const interval = setInterval(read, 60000)
+    const poll = pollWhileVisible(read, 60000)
     const unsubscribe =
       typeof client?.subscribe === 'function'
         ? client.subscribe((notice) => {
@@ -82,7 +82,7 @@ export default function RepositoryPanel({ client = null, live = false, project =
         : null
     return () => {
       active = false
-      clearInterval(interval)
+      poll.stop()
       if (typeof unsubscribe === 'function') unsubscribe()
       requestRef.current += 1
     }

@@ -26,7 +26,7 @@ import { readAllRunRecords, runsFile } from '../server/runs.js'
 import { lanesFolder, readAllLanes } from '../server/lanes-source.js'
 import { worktreeFor } from '../src/briefs/run.js'
 import { runCheck } from '../server/processTree.js'
-import { gitPath } from '../server/programPath.js'
+import { gitEnv, gitPath } from '../server/programPath.js'
 import { laneEnv } from './candidate.mjs'
 
 const USAGE = 'Use: npm run review-lane -- LANE [--json] [--keep]'
@@ -57,7 +57,7 @@ function git(cwd, args, extra = {}) {
     windowsHide: true,
     shell: false,
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no', ...extra },
+    env: { ...gitEnv({ ...process.env, ...extra }), GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no' },
   })
   const ok = !result.error && result.status === 0
   return { ok, stdout: String(result.stdout ?? ''), stderr: String(result.stderr ?? result.error?.message ?? '').trim() }

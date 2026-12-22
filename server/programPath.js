@@ -1,5 +1,8 @@
 import { accessSync, constants, statSync } from 'node:fs'
 import { posix, win32 } from 'node:path'
+import { maskProfilePaths } from '../src/model/paths.js'
+
+export const GIT_UNTRUSTED_HEADING = 'Git does not trust this folder because another account owns it.'
 
 const found = new Map()
 
@@ -48,7 +51,24 @@ export function gitPath() {
 export function gitEnv(base = process.env) {
   const env = { ...base }
   for (const key of Object.keys(env)) {
-    if (['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'].includes(key.toUpperCase())) delete env[key]
+    if (['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OPTIONAL_LOCKS'].includes(key.toUpperCase())) delete env[key]
   }
+  env.GIT_OPTIONAL_LOCKS = '0'
   return env
+}
+
+export function isGitUntrustedError(stderr) {
+  return /dubious ownership/i.test(String(stderr ?? ''))
+}
+
+function safeDirectoryTarget(folder, stderr = '') {
+  const fromGit = /repository at '([^']+)'/i.exec(String(stderr ?? ''))?.[1]
+  const raw = String(fromGit || folder || '').trim().replace(/[\r\n]/g, '').replace(/\\/g, '/')
+  const masked = maskProfilePaths(raw)
+  if (masked === '') return 'FOLDER'
+  return /\s/.test(masked) ? `'${masked}'` : masked
+}
+
+export function gitUntrustedMessage(folder, stderr = '') {
+  return `${GIT_UNTRUSTED_HEADING} Run: git config --global --add safe.directory ${safeDirectoryTarget(folder, stderr)}`
 }
