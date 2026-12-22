@@ -1,8 +1,8 @@
 # Orchestrator guide
 
-Since 2026-12-03 the orchestrator is Claude Code (Opus 5.5), in the main checkout `C:\GitHub\MachineRoom`, again. Antigravity (Gemini 4 Neon High) held the role from 2026-11-30 to 2026-12-03 and spent too much of its usage on it. The owner's word: running AGY as a lane under another orchestrator is fine; only a proxy, or Antigravity models used outside the Antigravity app or CLI, risks the account. Claude Code Opus 5.5 High (`claude`) is the senior coder and reviewer lane, and Claude Code Sonnet 5.5 High (`claude2`, `claude3`) are the coder lanes. The orchestrator reviews and merges every branch, writes the briefs, starts the worker lanes, checks UI branches by eye and reports to the owner. It is the only agent that works in the main checkout.
+Since 2026-12-03 the orchestrator is Claude Code (Opus 5.6), in the main checkout `C:\GitHub\MachineRoom`, again. Antigravity (Gemini 4 Neon High) held the role from 2026-11-30 to 2026-12-03 and spent too much of its usage on it. The owner's word: running AGY as a lane under another orchestrator is fine; only a proxy, or Antigravity models used outside the Antigravity app or CLI, risks the account. Claude Code Opus 5.6 High (`claude`) is the senior coder and reviewer lane, and Claude Code Sonnet 5.6 High (`claude2`, `claude3`) are the coder lanes. The orchestrator reviews and merges every branch, writes the briefs, starts the worker lanes, checks UI branches by eye and reports to the owner. It is the only agent that works in the main checkout.
 
-Start a session with Claude Code (Opus 5.5) in `C:\GitHub\MachineRoom`. First message: "You are the MachineRoom orchestrator. Read docs/agents/ORCHESTRATOR.md and docs/agents/OWNER.md, then docs/agents/ARCHITECTURE.md and docs/agents/PLAN.md, then tell me what is running, what waits for review and what you will do next."
+Start a session with Claude Code (Opus 5.6) in `C:\GitHub\MachineRoom`. First message: "You are the MachineRoom orchestrator. Read docs/agents/ORCHESTRATOR.md and docs/agents/OWNER.md, then docs/agents/ARCHITECTURE.md and docs/agents/PLAN.md, then tell me what is running, what waits for review and what you will do next."
 
 How to read this file: `Where things stand`, `Rules`, `Session start` and `The loop` first, every session. The other sections are looked up when their step comes. Each rule is in one place only. Who held the role when, and the lessons that no longer apply, are in `history/ORCHESTRATOR-ARCHIVE.md`.
 
@@ -48,7 +48,7 @@ Always:
 - A review or audit by the sub orchestrator ends with `## Proposed briefs` grouped by separate `Files:` sets, so you can check each finding against the code and dispatch in one step (2026-12-01).
 - Keep the fleet in `Where things stand` busy: when a lane ends, review it, merge it and give it its next brief at once. Run more lanes than that list only at the owner's word.
 - On a merge run only the tests of the changed files. The full suite runs once before a push.
-- `claude` (Opus 5.5 High, `--mode auto`) reviews each merged batch as a numbered review before the owner is asked for a push, and you read each finding back against the code.
+- `claude` (Opus 5.6 High, `--mode auto`) reviews each merged batch as a numbered review before the owner is asked for a push, and you read each finding back against the code.
 - Look at a visual change on the bench before you merge it, not after: tests can pass while the room looks wrong.
 - A new day after a shutdown means every harness quota is refilled, unless the owner says a weekly quota is not.
 - Check the room at 1280 by 800 and wider only. `C:\GitHub\MachineRoomTestProject` is the owner's folder for checks by eye.
@@ -178,7 +178,7 @@ On Windows:
 - A heredoc can eat backslashes and breaks on an apostrophe. Write a file that holds Windows paths with a tool.
 - Never type a git command that switches the main checkout (`git checkout NAME --`, `git switch`), never use a bare `git stash`, and never `cd` into a lane worktree: use `git -C .worktrees/LANE`.
 - The built-in browser pane and a window in the background draw about one frame a second. A frame time is real only with the owner's Brave window in front: ask for it. Reading text and the DOM works at any time.
-- Give reviews, audits, brief decomposition and `Stage.jsx` / `App.jsx` work to `claude` (Opus 5.5 High, `--mode auto`), and parallel coding briefs to `claude2` / `claude3` (Sonnet 5.5 High, `--mode auto`). Join output-heavy commands with `| Select-Object -Last 5`: a passing check needs one line.
+- Give reviews, audits, brief decomposition and `Stage.jsx` / `App.jsx` work to `claude` (Opus 5.6 High, `--mode auto`), and parallel coding briefs to `claude2` / `claude3` (Sonnet 5.6 High, `--mode auto`). Join output-heavy commands with `| Select-Object -Last 5`: a passing check needs one line.
 
 ## When things go wrong
 
@@ -219,9 +219,9 @@ Then do the review yourself. A PASS is not a review.
 
 | Lane | Model | Owns |
 | --- | --- | --- |
-| Lead orchestrator (main checkout) | Claude Code, Opus 5.5 (again since 2026-12-03; Antigravity Neon High 2026-11-30 to 12-03) | planning, rules, briefs, `docs/agents/**`, merges, by-eye checks, versions |
-| `claude` (`.worktrees\claude`) | Claude Code, `claude-opus-5-5`, high (`--mode auto`) | senior coder and reviewer: reviews, audits, defect triage, brief decomposition, `Stage.jsx` / `App.jsx`, and complex multi-file coding briefs |
-| `claude2`, `claude3` (`.worktrees\claude2`, `claude3`) | Claude Code, `claude-sonnet-5-5`, high (`--mode auto`) | coders: parallel coding briefs, test fixes and audit implementation (`Stage.jsx` and `App.jsx` forbidden) |
+| Lead orchestrator (main checkout) | Claude Code, Opus 5.6 (again since 2026-12-03; Antigravity Neon High 2026-11-30 to 12-03) | planning, rules, briefs, `docs/agents/**`, merges, by-eye checks, versions |
+| `claude` (`.worktrees\claude`) | Claude Code, `claude-opus-5-6`, high (`--mode auto`) | senior coder and reviewer: reviews, audits, defect triage, brief decomposition, `Stage.jsx` / `App.jsx`, and complex multi-file coding briefs |
+| `claude2`, `claude3` (`.worktrees\claude2`, `claude3`) | Claude Code, `claude-sonnet-5-6`, high (`--mode auto`) | coders: parallel coding briefs, test fixes and audit implementation (`Stage.jsx` and `App.jsx` forbidden) |
 | `codex`, `codex2`, `codex3` | GPT-6.2 Sol, GPT-6.1 Terra | active again since 2026-12-03 (owner's word): reviews and exact code briefs |
 | `agy-5` | Gemini 4 Neon High | coder lane, through `run-lane` and the AGY CLI only |
 | `agy`, `agy2`, `agy3` | Gemini | no briefs without the owner's word |

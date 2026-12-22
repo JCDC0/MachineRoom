@@ -158,10 +158,10 @@ it('keeps a new Claude sub when a removed Codex sub had the same id', async () =
 
   const answer = (await getJson(`${rig.url}/api/orchestrator?id=backend`)).body
   expect(answer.harness).toBe('claude')
-  expect(answer.model).toBe('claude-sonnet-5-5')
+  expect(answer.model).toBe('claude-sonnet-5-6')
   const restored = readChat(rig, 'backend')
   expect(restored.harness).toBe('claude')
-  expect(restored.model).toBe('claude-sonnet-5-5')
+  expect(restored.model).toBe('claude-sonnet-5-6')
   expect(restored.sessionId).toBeNull()
   expect(restored.mode).not.toBe('plan')
   expect(restored.currentConversationId).not.toBe('codex-conversation')

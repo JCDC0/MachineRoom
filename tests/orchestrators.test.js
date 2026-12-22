@@ -578,7 +578,7 @@ describe('the orchestrator registry', () => {
       id: 'orchestrator',
       name: 'Orchestrator',
       harness: 'claude',
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
       state: 'idle',
       scope: [],
       restricted: false,
@@ -880,7 +880,7 @@ describe('the orchestrator registry', () => {
     expect(noOwnerCompact.status).toBe(401)
     expect(noOwnerCompact.body).toEqual(ownerRefusal)
 
-    const noOwnerModel = await postJson(`${rig.url}/api/orchestrator/model`, { model: 'claude-sonnet-5-5', confirmed: true })
+    const noOwnerModel = await postJson(`${rig.url}/api/orchestrator/model`, { model: 'claude-sonnet-5-6', confirmed: true })
     expect(noOwnerModel.status).toBe(401)
     expect(noOwnerModel.body).toEqual(ownerRefusal)
 
@@ -930,17 +930,17 @@ describe('the orchestrator registry', () => {
 
     expect((await pagePost(`${rig.url}/api/orchestrator/harness`, { id: 'missing', harness: 'claude', model: 'claude-haiku-5-5', confirmed: true })).status).toBe(404)
 
-    const mainChanged = await pagePost(`${rig.url}/api/orchestrator/harness`, { harness: 'claude', model: 'claude-sonnet-5-5', confirmed: true })
+    const mainChanged = await pagePost(`${rig.url}/api/orchestrator/harness`, { harness: 'claude', model: 'claude-sonnet-5-6', confirmed: true })
     expect(mainChanged.status).toBe(200)
     expect(mainChanged.body).toMatchObject({
       id: 'orchestrator',
       harness: 'claude',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       contextWindow: null,
     })
     expect(rig.chat('orchestrator')).toMatchObject({
       harness: 'claude',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       contextWindow: null,
       sessionId: null,
     })
@@ -974,7 +974,7 @@ describe('the orchestrator registry', () => {
     const claudeEntry = list[0].harnesses.find((item) => item.harness === 'claude')
     expect(claudeEntry.models).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: 'claude-sonnet-5-5' }),
+        expect.objectContaining({ id: 'claude-sonnet-5-6' }),
       ])
     )
 
@@ -1081,7 +1081,7 @@ describe('the orchestrator registry', () => {
   })
 
   it('refuses a stale mode on a harness change and accepts a matching one', async () => {
-    const files = makeBase({ ladder: { subs: [{ id: 'frontend', name: 'Frontend', harness: 'claude', model: 'claude-sonnet-5-5', lanes: ['opencode'] }] } })
+    const files = makeBase({ ladder: { subs: [{ id: 'frontend', name: 'Frontend', harness: 'claude', model: 'claude-sonnet-5-6', lanes: ['opencode'] }] } })
     const lanes = {
       ...LANES,
       orchestrator: { ...LANES.orchestrator, cli: { ...LANES.orchestrator.cli, bin: process.execPath } },
@@ -1101,7 +1101,7 @@ describe('the orchestrator registry', () => {
     })
     expect(stale.status).toBe(409)
     expect(stale.body).toEqual({ error: HARNESS_MODE_CHANGED_PROBLEM })
-    expect(rig.chat('frontend')).toMatchObject({ harness: 'claude', model: 'claude-sonnet-5-5', mode: 'edits' })
+    expect(rig.chat('frontend')).toMatchObject({ harness: 'claude', model: 'claude-sonnet-5-6', mode: 'edits' })
 
     const matching = await pagePost(`${rig.url}/api/orchestrator/harness`, {
       id: 'frontend',
@@ -1357,7 +1357,7 @@ describe('the orchestrator registry', () => {
       id: 'frontend',
       name: 'Frontend',
       harness: 'claude',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       state: 'idle',
       lanes: ['opencode'],
       scope: ['src/ui/**'],
@@ -1367,7 +1367,7 @@ describe('the orchestrator registry', () => {
 
     const chat = await getJson(`${rig.url}/api/orchestrator?id=frontend`)
     expect(chat.status).toBe(200)
-    expect(chat.body).toMatchObject({ id: 'frontend', name: 'Frontend', parent: 'orchestrator', model: 'claude-sonnet-5-5' })
+    expect(chat.body).toMatchObject({ id: 'frontend', name: 'Frontend', parent: 'orchestrator', model: 'claude-sonnet-5-6' })
     expect(chat.body.messages).toEqual([])
     expect((await getJson(`${rig.url}/api/orchestrator?id=missing`)).status).toBe(404)
 

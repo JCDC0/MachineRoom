@@ -171,12 +171,12 @@ describe('no model is filled in that the owner did not choose', () => {
 
   it('reads a lane and a sub saved with an alias as the full model id', async () => {
     expect(MODEL_ALIASES).toEqual({
-      opus: 'claude-opus-5-5',
-      sonnet: 'claude-sonnet-5-5',
+      opus: 'claude-opus-5-6',
+      sonnet: 'claude-sonnet-5-6',
       haiku: 'claude-haiku-5-5',
     })
     const rig = makeOrchestrator({ orchestrator: ALIAS_LANE })
-    expect(rig.orchestrator.answer().model).toBe('claude-opus-5-5')
+    expect(rig.orchestrator.answer().model).toBe('claude-opus-5-6')
 
     const { registry, state } = makeRegistry()
     state.body = {
@@ -194,12 +194,12 @@ describe('no model is filled in that the owner did not choose', () => {
       new URL('http://127.0.0.1/api/orchestrator/ladder')
     )
     expect(state.answer.status).toBe(200)
-    expect(registry.getLadder().subs[0].model).toBe('claude-opus-5-5')
+    expect(registry.getLadder().subs[0].model).toBe('claude-opus-5-6')
   })
 
   it('reads a saved conversation model alias as the full id', () => {
     const rig = makeOrchestrator({}, { harness: 'claude', model: 'opus', sessionId: null, state: 'idle', messages: [], pending: [] })
-    expect(rig.orchestrator.answer().model).toBe('claude-opus-5-5')
+    expect(rig.orchestrator.answer().model).toBe('claude-opus-5-6')
   })
 
   it('writes no bare opus model value under server, src or config', () => {

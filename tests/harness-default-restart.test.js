@@ -75,7 +75,7 @@ it.each(['', 'opencode/deepseek-v4.1-flash-free'])('keeps a new sub model %j', a
 })
 
 it('uses the lane model only when the constructor model is absent', () => {
-  for (const [model, expected] of [[undefined, 'claude-opus-5-5'], [null, 'claude-opus-5-5'], ['', '']]) {
+  for (const [model, expected] of [[undefined, 'claude-opus-5-6'], [null, 'claude-opus-5-6'], ['', '']]) {
     const rig = makeRig()
     const orchestrator = createOrchestrator({ projectRoot: rig.base, runsFolder: rig.runs, lanes, model })
     expect(orchestrator.answer().model).toBe(expected)

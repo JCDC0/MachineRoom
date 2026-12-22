@@ -529,7 +529,7 @@ describe('the orchestrator lane', () => {
     expect(lanes.orchestrator).toEqual({
       name: 'Orchestrator',
       harness: 'Claude Code',
-      cli: { harness: 'claude', bin: 'claude', model: 'claude-opus-5-5' },
+      cli: { harness: 'claude', bin: 'claude', model: 'claude-opus-5-6' },
     })
     expect(briefProblems({ briefs: [], ids: ['K1'], laneKey: 'orchestrator', branchExists: () => false })).toEqual([
       'The orchestrator lane runs from the room, not from run-lane.',
@@ -548,7 +548,7 @@ describe('the orchestrator lane', () => {
 describe('one orchestrator turn', () => {
   it('starts Claude in the project with the filled prompt, then resumes the same session', async () => {
     const rig = makeRig()
-    expect(rig.answer()).toMatchObject({ state: 'idle', model: 'claude-opus-5-5', project: rig.projectRoot })
+    expect(rig.answer()).toMatchObject({ state: 'idle', model: 'claude-opus-5-6', project: rig.projectRoot })
     const first = rig.send('Build the room.')
     expect(first.status).toBe(202)
     expect(typeof first.body.id).toBe('string')
@@ -563,7 +563,7 @@ describe('one orchestrator turn', () => {
     expect(calls[0].args[1]).toBe('Build the room.')
     expect(valueAfter(calls[0].args, '--output-format')).toBe('stream-json')
     expect(calls[0].args).toContain('--verbose')
-    expect(valueAfter(calls[0].args, '--model')).toBe('claude-opus-5-5')
+    expect(valueAfter(calls[0].args, '--model')).toBe('claude-opus-5-6')
     expect(valueAfter(calls[0].args, '--permission-mode')).toBe('auto')
     expect(calls[0].args).not.toContain('--dangerously-skip-permissions')
     expect(calls[0].args).not.toContain('--resume')
@@ -1611,16 +1611,16 @@ describe('autocompact', () => {
       body: { error: MODEL_PROBLEM },
     })
 
-    expect(rig.orchestrator.setModel({ model: 'claude-sonnet-5-5', confirmed: true })).toEqual({
+    expect(rig.orchestrator.setModel({ model: 'claude-sonnet-5-6', confirmed: true })).toEqual({
       status: 200,
-      body: { id: 'orchestrator', model: 'claude-sonnet-5-5' },
+      body: { id: 'orchestrator', model: 'claude-sonnet-5-6' },
     })
-    expect(rig.answer().model).toBe('claude-sonnet-5-5')
+    expect(rig.answer().model).toBe('claude-sonnet-5-6')
 
     rig.send('Check the model.')
     await waitIdle(rig, 1)
     const turnArgs = rig.calls()[0].args
-    expect(valueAfter(turnArgs, '--model')).toBe('claude-sonnet-5-5')
+    expect(valueAfter(turnArgs, '--model')).toBe('claude-sonnet-5-6')
   })
 })
 
@@ -3611,7 +3611,7 @@ describe('orchestrator reasoning effort and sessions', () => {
     rig.send('A running turn')
     await waitFor(() => rig.calls().length === 1, { timeoutMs: 5000, what: 'the held turn' })
 
-    expect(rig.orchestrator.setModel({ model: 'claude-sonnet-5-5', confirmed: true })).toEqual({
+    expect(rig.orchestrator.setModel({ model: 'claude-sonnet-5-6', confirmed: true })).toEqual({
       status: 409,
       body: { error: COMPACT_RUNNING_PROBLEM },
     })
@@ -3622,8 +3622,8 @@ describe('orchestrator reasoning effort and sessions', () => {
 
     writeFileSync(rig.releaseFile, 'go')
     await waitIdle(rig, 1)
-    expect(rig.answer().model).toBe('claude-opus-5-5')
-    expect(recordsOf(rig).at(-1)).toMatchObject({ model: 'claude-opus-5-5' })
+    expect(rig.answer().model).toBe('claude-opus-5-6')
+    expect(recordsOf(rig).at(-1)).toMatchObject({ model: 'claude-opus-5-6' })
   })
 
   it('archives sessions, lists pinned first, resumes an open session, and updates fields', async () => {
@@ -4364,7 +4364,7 @@ describe('the orchestrator routes', () => {
     expect(health.body.orchestrator).toBe(true)
     const chat = await getJson(`${url}/api/orchestrator`)
     expect(chat.status).toBe(200)
-    expect(chat.body).toMatchObject({ state: 'idle', model: 'claude-opus-5-5', project: rig.projectRoot })
+    expect(chat.body).toMatchObject({ state: 'idle', model: 'claude-opus-5-6', project: rig.projectRoot })
     expect(Array.isArray(chat.body.messages)).toBe(true)
 
     expect((await pagePostJson(`${url}/api/orchestrator/messages`, { text: 'Build it' })).body).toEqual({
@@ -4603,14 +4603,14 @@ describe('the lane source and the orchestrator turn', () => {
       })
       expect(rig.answer().contextWindow).toBe(null)
 
-      rig.orchestrator.setModel({ model: 'claude-sonnet-5-5', confirmed: true })
+      rig.orchestrator.setModel({ model: 'claude-sonnet-5-6', confirmed: true })
       expect(rig.answer().contextWindow).toBe(null)
 
       const opencodeRes = rig.orchestrator.setHarness({ harness: 'opencode', model: 'opencode-go/qwen3.8-flash', confirmed: true })
       expect(opencodeRes.status).toBe(200)
       expect(rig.answer().contextWindow).toBe(null)
 
-      const claudeRes = rig.orchestrator.setHarness({ harness: 'claude', model: 'claude-opus-5-5', confirmed: true })
+      const claudeRes = rig.orchestrator.setHarness({ harness: 'claude', model: 'claude-opus-5-6', confirmed: true })
       expect(claudeRes.status).toBe(200)
       expect(rig.answer().contextWindow).toBe(null)
     })
