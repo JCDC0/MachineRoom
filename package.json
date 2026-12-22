@@ -49,6 +49,7 @@
     "src/model/fileIndex.js",
     "src/model/hierarchy.js",
     "src/model/laneStarter.js",
+    "src/model/log.js",
     "src/model/online.js",
     "src/model/paths.js",
     "src/model/parsers/agy.js",

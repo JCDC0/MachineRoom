@@ -54,7 +54,7 @@ it('updates CLI defaults while still rejecting unknown and Direct API models', a
 })
 
 const commands = {
-  claude: ['-p', 'prompt', '--output-format', 'stream-json', '--verbose', '--model', 'model', '--dangerously-skip-permissions'],
+  claude: ['-p', 'prompt', '--output-format', 'stream-json', '--verbose', '--model', 'model', '--dangerously-skip-permissions', '--effort', 'high'],
   opencode: ['run', '--standalone', '--format', 'json', '--model', 'model#high', '--auto', '--title', 'title', 'prompt'],
   hermes: ['-z', 'prompt', '-m', 'model', '--provider', 'provider', '--reasoning', 'high'],
   codex: ['exec', '--json', '--model', 'model', '--sandbox', 'workspace-write', '--skip-git-repo-check', '-c', 'model_reasoning_effort=high', 'prompt'],
