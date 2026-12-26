@@ -44,15 +44,18 @@ function makeRepo() {
 }
 
 function withDifferentOwner(fn) {
-  const prevOwner = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER
-  const prevKeys = Object.keys(process.env).filter((key) => key.toUpperCase() === 'GIT_OPTIONAL_LOCKS')
-  const prevLocks = prevKeys.map((key) => [key, process.env[key]])
-  for (const key of prevKeys) delete process.env[key]
-  process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1'
+  // GitHub's runners trust every folder in the system git config, so the reads must not see the machine's config.
+  const set = { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_SYSTEM: NO_GIT_CONFIG, GIT_CONFIG_GLOBAL: NO_GIT_CONFIG }
+  const names = [...Object.keys(set), 'GIT_OPTIONAL_LOCKS']
+  const clear = () => {
+    for (const key of Object.keys(process.env)) if (names.includes(key.toUpperCase())) delete process.env[key]
+  }
+  const before = Object.entries(process.env).filter(([key]) => names.includes(key.toUpperCase()))
+  clear()
+  Object.assign(process.env, set)
   const restore = () => {
-    if (prevOwner === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER
-    else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = prevOwner
-    for (const [key, value] of prevLocks) process.env[key] = value
+    clear()
+    Object.assign(process.env, Object.fromEntries(before))
   }
   try {
     const result = fn()
