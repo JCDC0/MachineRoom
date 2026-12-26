@@ -557,6 +557,9 @@ export function stopLane(laneKey, { platform = process.platform, list = listProc
     return 1
   }
   rmSync(`${path}.processes`, { force: true })
+  // Windows can give the dead run's id to another program at once, and its project lock would then look held.
+  const projectLock = holder.pid && holder.folder ? join(folder, `${projectLockName(holder.folder)}.lock`) : ''
+  if (projectLock && readLaneLock(projectLock).pid === holder.pid) rmSync(projectLock, { force: true })
   rmSync(path, { force: true })
   return reported || ended ? 0 : reportStop(null)
 }

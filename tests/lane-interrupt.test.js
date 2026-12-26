@@ -377,6 +377,17 @@ function fakeCliScript({ callsFile, releaseFile, stopAtCall = 0, writeWipOnFirst
   ].join('\n')
 }
 
+// Without this a refused run wakes the orchestrator, and the bridge would start the developer's real Claude Code.
+function silentOrchestrator() {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() })
+  queueMicrotask(() => {
+    child.emit('spawn')
+    child.stdout.end(`${JSON.stringify({ type: 'result', subtype: 'success', result: 'NO_REPORT' })}\n`)
+    child.emit('close', 0)
+  })
+  return child
+}
+
 async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness = 'opencode', laneKey = 'opencode', extraLanes = {}, ladder = null, orchestratorSpawn = null, orchestratorHarnessAvailable = null } = {}) {
   const base = tempDir('mr-lane-interrupt-')
   const runs = join(base, 'runs')
@@ -414,7 +425,7 @@ async function makeBridgeRig({ laneReplies = 'next-turn', script = '', harness =
     runsFolder: runs,
     orchestratorPrompt: promptFile,
     lanesSource: { folder: runs, lanes, repoRoot: project, pollMs: 20, quietMs: 60000 },
-    ...(typeof orchestratorSpawn === 'function' ? { orchestratorSpawn } : {}),
+    orchestratorSpawn: orchestratorSpawn ?? silentOrchestrator,
     ...(typeof orchestratorHarnessAvailable === 'function' ? { orchestratorHarnessAvailable } : {}),
   })
   cleanups.push(() => bridge.stop())

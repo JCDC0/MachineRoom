@@ -1,7 +1,7 @@
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { refuseRunningLane, stopLane, stopLeftovers } from '../scripts/run-lane.mjs'
+import { projectLockName, refuseRunningLane, stopLane, stopLeftovers } from '../scripts/run-lane.mjs'
 import { laneStopProblem } from '../src/briefs/run.js'
 import { makeTempDir, removeTempDir } from './helpers/tempRoot.js'
 
@@ -204,6 +204,26 @@ describe('refuseRunningLane leftover recheck', () => {
     } finally {
       print.mockRestore()
     }
+  })
+
+  it.each([
+    ['removes the project lock of the run it stopped', 4141, false],
+    ['keeps a project lock another run holds', 4242, true],
+  ])('%s', (_, lockPid, kept) => {
+    const runs = tempRuns()
+    const project = join(runs, 'project')
+    const projectLock = join(runs, `${projectLockName(project)}.lock`)
+    writeFileSync(join(runs, 'opencode.lock'), JSON.stringify({ pid: 4141, folder: project, projectRun: true }))
+    writeFileSync(projectLock, JSON.stringify({ pid: lockPid }))
+    vi.stubEnv('MACHINEROOM_RUNS', runs)
+    const print = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      expect(stopLane('opencode', { platform: 'linux', list: () => [{ pid: 4141, ppid: 1 }], kill: () => true, alive: () => false })).toBe(0)
+    } finally {
+      print.mockRestore()
+    }
+    expect(existsSync(join(runs, 'opencode.lock'))).toBe(false)
+    expect(existsSync(projectLock)).toBe(kept)
   })
 
   it('spares a live bridge turn via MACHINEROOM_BRIDGE_PID even when wrapped in a shell, and ignores invalid values', async () => {
