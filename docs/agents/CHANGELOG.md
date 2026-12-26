@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep the untrusted folder test off the machine's git config, because GitHub's runners trust every folder there and the test failed on both.
 - Remove the stopped run's `project-<hash>.lock` in `--stop`, because Windows can reuse the dead run's pid within the two seconds the lock check allows, which refused the continuation after an interrupt with `Another run is already going on`, and give the interrupt tests a fake orchestrator so a refused run cannot start the real Claude Code.
 - Keep reading a lane conversation while its run starts and offer Stop, show why a refused run was refused, describe the run that made the commit on the Merge card, count a merge made from the room in Lane results without orchestrator turns, and print local times (P1057, app audit 1).
 - Put the unlock field inside the first-run dialog, leave the dialog out of a room started without a pairing value, say there how to start one with it, show why a project switch was refused, let a served page use its own address after a saved preference, and fix the age, working count and overlaps app audit 1 found (P1058).
